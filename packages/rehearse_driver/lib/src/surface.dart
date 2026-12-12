@@ -1,0 +1,604 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'errors.dart';
+import 'keys.dart';
+import 'protocol.dart' as p;
+
+/// How the surface waits. The live driver waits on the clock; tests pass
+/// `tester.pump`, so frames are drawn while they wait.
+typedef Wait = Future<void> Function(Duration);
+
+/// One semantics node as last read, with the view it is on.
+final class Seen {
+  const Seen(this.node, this.view, this.element, this.data);
+  final SemanticsNode node;
+  final RenderView view;
+  final p.Element element;
+  final SemanticsData data;
+}
+
+/// The app as the driver sees and touches it: its semantics tree, and
+/// pointer, text and key input. Coordinates on the wire are the screen's
+/// pixels; Flutter's are logical pixels, so points are divided by the
+/// view's pixel ratio on the way in.
+final class Surface {
+  Surface({required Wait wait, Duration Function()? clock, bool Function()? drawn})
+    : _wait = wait, // ignore: prefer_initializing_formals (a private field, a public name)
+      _clock = clock ?? _stopwatch(),
+      _drawn = drawn ?? (() => WidgetsBinding.instance.firstFrameRasterized);
+
+  final Wait _wait;
+
+  /// Whether the first frame has reached the screen. Tests, which draw no
+  /// real frames, say so themselves.
+  final bool Function() _drawn;
+
+  /// Time since the driver started.
+  final Duration Function() _clock;
+
+  static Duration Function() _stopwatch() {
+    final s = Stopwatch()..start();
+    return () => s.elapsed;
+  }
+
+  int _pointer = 0;
+
+  /// How long the screen must stay still to count as settled.
+  static const still = Duration(milliseconds: 100);
+
+  /// A long press, unless the flow says how long.
+  static const longPressDefault = Duration(milliseconds: 800);
+
+  /// The longest an action waits for the frame it caused.
+  static const frameLimit = Duration(seconds: 1);
+
+  // The tree ----------------------------------------------------------------
+
+  /// Every view's semantics tree, in tree order.
+  List<Seen> read() {
+    final out = <Seen>[];
+    for (final view in RendererBinding.instance.renderViews) {
+      final root = view.owner?.semanticsOwner?.rootSemanticsNode;
+      if (root == null) continue;
+      final screen = Offset.zero & view.flutterView.physicalSize;
+      _walk(root, Matrix4.identity(), null, null, view, screen, out);
+    }
+    return out;
+  }
+
+  p.Tree tree() => p.Tree([for (final s in read()) s.element], settled: quiet);
+
+  /// Adds [node] and what is under it to [out].
+  ///
+  /// A node that holds nothing of its own (no words, no actions, no role)
+  /// around a single child is left out, and an identifier it carries is
+  /// given to the child: `Semantics(identifier: 'signIn', child: button)`
+  /// is the button, with that id, as its author meant.
+  void _walk(
+    SemanticsNode node,
+    Matrix4 above,
+    int? parent,
+    String? carried,
+    RenderView view,
+    ui.Rect screen,
+    List<Seen> out,
+  ) {
+    final transform = node.transform == null ? above : (above.clone()..multiply(node.transform!));
+    final rect = MatrixUtils.transformRect(transform, node.rect);
+    final data = node.getSemanticsData();
+    final children = <SemanticsNode>[];
+    if (!node.mergeAllDescendantsIntoThisNode) {
+      node.visitChildren((child) {
+        children.add(child);
+        return true;
+      });
+    }
+    final own = data.identifier.isEmpty ? null : data.identifier;
+    final id = own ?? carried;
+    final element = describe(node.id, parent, data, rect, screen, id: id);
+    if (children.length == 1 && element.role == 'group' && element.actions.isEmpty) {
+      final childId = children.single.getSemanticsData().identifier;
+      if (id == null || childId.isEmpty) {
+        _walk(children.single, transform, parent, id, view, screen, out);
+        return;
+      }
+    }
+    out.add(Seen(node, view, element, data));
+    for (final child in children) {
+      _walk(child, transform, node.id, null, view, screen, out);
+    }
+  }
+
+  /// One node as an element. [rect] is in the screen's pixels; [id] is the
+  /// identifier it carries, its own or one given to it.
+  static p.Element describe(int node, int? parent, SemanticsData data, ui.Rect rect, ui.Rect screen, {String? id}) {
+    final f = data.flagsCollection;
+    String? text(String s) => s.isEmpty ? null : s;
+    final scrolls = _scrollActions.any(data.hasAction);
+    final checked = f.isChecked != ui.CheckedState.none
+        ? f.isChecked == ui.CheckedState.isTrue
+        : f.isToggled != ui.Tristate.none
+        ? f.isToggled == ui.Tristate.isTrue
+        : null;
+    bool? tri(ui.Tristate t) => t == ui.Tristate.none ? null : t == ui.Tristate.isTrue;
+    final actions = <String>[
+      if (data.hasAction(SemanticsAction.tap) || f.isTextField) 'tap',
+      if (data.hasAction(SemanticsAction.longPress)) 'longPress',
+      if (f.isTextField && !f.isReadOnly) 'setText',
+      if (scrolls) 'scroll',
+    ];
+    final label = text(data.label);
+    return p.Element(
+      node: node,
+      parent: parent,
+      id: id ?? text(data.identifier),
+      role: _role(data, scrolls, label != null),
+      label: label,
+      value: text(data.value),
+      hint: text(data.hint),
+      states: p.States(
+        enabled: tri(f.isEnabled),
+        checked: checked,
+        focused: tri(f.isFocused),
+        selected: tri(f.isSelected),
+      ),
+      rect: p.Rect(rect.left, rect.top, rect.width, rect.height),
+      hidden: f.isHidden || rect.isEmpty || !rect.overlaps(screen),
+      actions: actions,
+    );
+  }
+
+  static const _scrollActions = [
+    SemanticsAction.scrollUp,
+    SemanticsAction.scrollDown,
+    SemanticsAction.scrollLeft,
+    SemanticsAction.scrollRight,
+  ];
+
+  /// The element's role, from its flags: one word from a fixed list that
+  /// every driver uses.
+  static String? _role(SemanticsData data, bool scrolls, bool labelled) {
+    final f = data.flagsCollection;
+    if (f.isTextField) return 'textField';
+    if (f.isSlider) return 'slider';
+    if (f.isChecked != ui.CheckedState.none) return f.isInMutuallyExclusiveGroup ? 'radio' : 'checkbox';
+    if (f.isToggled != ui.Tristate.none) return 'switch';
+    if (f.isButton) return 'button';
+    if (f.isLink) return 'link';
+    if (f.isImage) return 'image';
+    if (f.isHeader) return 'header';
+    if (scrolls || f.hasImplicitScrolling) return 'list';
+    if (data.hasAction(SemanticsAction.tap)) return 'button';
+    return labelled ? 'text' : 'group';
+  }
+
+  Seen _find(int node) {
+    for (final s in read()) {
+      if (s.node.id == node) return s;
+    }
+    throw DriverException(p.ErrorCodes.staleRef, 'node $node is no longer on screen');
+  }
+
+  // Settling ----------------------------------------------------------------
+
+  /// Whether the screen is still right now: the first frame is drawn, the app
+  /// is in front, and no frame or animation is due.
+  bool get quiet {
+    final b = WidgetsBinding.instance;
+    final state = b.lifecycleState;
+    final inFront = state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+    return _drawn() && inFront && !b.hasScheduledFrame && b.transientCallbackCount == 0;
+  }
+
+  /// Waits until the screen has been [quiet] for [still], or [budget] ends.
+  Future<bool> settle(Duration budget) async {
+    final started = _clock();
+    Duration? since;
+    while (true) {
+      final now = _clock();
+      if (quiet) {
+        since ??= now;
+        if (now - since >= still) return true;
+      } else {
+        since = null;
+      }
+      if (now - started >= budget) return false;
+      await _wait(const Duration(milliseconds: 16));
+    }
+  }
+
+  /// After an action: wait for the frame it caused, so what it changed is
+  /// told before the action's answer.
+  Future<void> _afterAction() async {
+    final b = SchedulerBinding.instance;
+    final started = _clock();
+    while (b.hasScheduledFrame && _clock() - started < frameLimit) {
+      await _wait(const Duration(milliseconds: 16));
+    }
+  }
+
+  // Acting ------------------------------------------------------------------
+
+  Future<void> act(p.Action action) async {
+    switch (action) {
+      case p.Tap(:final node, :final point, :final twice):
+        final at = await _target(node, point);
+        await _tap(at);
+        if (twice) {
+          await _wait(const Duration(milliseconds: 80));
+          await _tap(at);
+        }
+      case p.LongPress(:final node, :final point, :final durationMs):
+        final at = await _target(node, point);
+        await _press(at, durationMs == null ? longPressDefault : Duration(milliseconds: durationMs));
+      case p.SetText(:final node, :final text):
+        await _setText(node, text);
+      case p.TypeText(:final text):
+        _edit((v) {
+          final sel = _selection(v);
+          final out = v.text.replaceRange(sel.start, sel.end, text);
+          return TextEditingValue(
+            text: out,
+            selection: TextSelection.collapsed(offset: sel.start + text.length),
+          );
+        }, 'type into');
+      case p.Erase(:final count):
+        _edit((v) {
+          final sel = _selection(v);
+          if (!sel.isCollapsed) {
+            return TextEditingValue(
+              text: v.text.replaceRange(sel.start, sel.end, ''),
+              selection: TextSelection.collapsed(offset: sel.start),
+            );
+          }
+          final before = v.text.substring(0, sel.start).characters;
+          final kept = before.take(math.max(0, before.length - count)).toString();
+          return TextEditingValue(
+            text: kept + v.text.substring(sel.start),
+            selection: TextSelection.collapsed(offset: kept.length),
+          );
+        }, 'erase from');
+      case p.Scroll(:final node, :final direction):
+        await _scroll(node, direction);
+      case p.Swipe(:final from, :final to, :final durationMs):
+        final view = _firstView();
+        await _drag(_logical(view, from), _logical(view, to), Duration(milliseconds: durationMs));
+      case p.Key(:final key):
+        await _key(Chord.parse(key));
+    }
+    await _afterAction();
+  }
+
+  RenderView _firstView() {
+    final views = RendererBinding.instance.renderViews;
+    if (views.isEmpty) throw const DriverException(p.ErrorCodes.internal, 'the app has no view yet');
+    return views.first;
+  }
+
+  _Spot _logical(RenderView view, p.Point point) {
+    final ratio = view.flutterView.devicePixelRatio;
+    return _Spot(Offset(point.x / ratio, point.y / ratio), view.flutterView.viewId);
+  }
+
+  /// Where to touch: the centre of what shows of a node (scrolled into view
+  /// first), or a point.
+  Future<_Spot> _target(int? node, p.Point? point) async {
+    if (node == null) {
+      if (point == null) throw const FormatException('an action needs a node or a point');
+      return _logical(_firstView(), point);
+    }
+    final seen = await _bringIntoView(node);
+    final r = seen.element.rect;
+    final screen = Offset.zero & seen.view.flutterView.physicalSize;
+    final shown = ui.Rect.fromLTWH(r.x, r.y, r.width, r.height).intersect(screen);
+    if (seen.element.hidden || shown.isEmpty) {
+      throw DriverException(p.ErrorCodes.noMatch, 'node $node is off screen and could not be scrolled into view');
+    }
+    final ratio = seen.view.flutterView.devicePixelRatio;
+    return _Spot(shown.center / ratio, seen.view.flutterView.viewId);
+  }
+
+  /// Scrolls a node that is built but out of view into view: by its own
+  /// `showOnScreen` where it has one, else by scrolling the list it is in
+  /// towards it, a page at a time.
+  Future<Seen> _bringIntoView(int node) async {
+    var seen = _find(node);
+    if (!seen.element.hidden) return seen;
+    if (seen.data.hasAction(SemanticsAction.showOnScreen)) {
+      seen.view.owner?.semanticsOwner?.performAction(node, SemanticsAction.showOnScreen);
+      await settle(const Duration(seconds: 1));
+      seen = _find(node);
+    }
+    for (var page = 0; page < 20 && seen.element.hidden; page++) {
+      final byNode = {for (final s in read()) s.node.id: s};
+      final list = _scrollableAround(seen, byNode, down: false);
+      if (list == null) break;
+      final r = seen.element.rect;
+      final s = list.element.rect;
+      final direction = r.y >= s.y + s.height
+          ? p.Direction.down
+          : r.y + r.height <= s.y
+          ? p.Direction.up
+          : r.x >= s.x + s.width
+          ? p.Direction.right
+          : r.x + r.width <= s.x
+          ? p.Direction.left
+          : null;
+      if (direction == null || !_scrollOnce(list, direction)) break;
+      await settle(const Duration(milliseconds: 500));
+      seen = _find(node);
+    }
+    return seen;
+  }
+
+  /// The scrollable [seen] is, or is in; with [down], also one inside it,
+  /// nearest first (a node that only names a list holds it).
+  Seen? _scrollableAround(Seen seen, Map<int, Seen> byNode, {required bool down}) {
+    bool scrolls(Seen s) => _scrollActions.any(s.data.hasAction);
+    if (scrolls(seen)) return seen;
+    if (down) {
+      final inside = byNode.values.where((s) => scrolls(s) && _isInside(s, seen.node.id, byNode));
+      if (inside.isNotEmpty) return inside.first;
+    }
+    var at = seen;
+    for (var depth = 0; depth < byNode.length; depth++) {
+      final up = at.element.parent;
+      final above = up == null ? null : byNode[up];
+      if (above == null) return null;
+      if (scrolls(above)) return above;
+      at = above;
+    }
+    return null;
+  }
+
+  static bool _isInside(Seen s, int outer, Map<int, Seen> byNode) {
+    var up = s.element.parent;
+    for (var depth = 0; up != null && depth < byNode.length; depth++) {
+      if (up == outer) return true;
+      up = byNode[up]?.element.parent;
+    }
+    return false;
+  }
+
+  /// One page of scroll; false when the list is already at that end.
+  /// `down` shows what is further down, as a person's swipe up does.
+  bool _scrollOnce(Seen list, p.Direction direction) {
+    final action = switch (direction) {
+      p.Direction.down => SemanticsAction.scrollUp,
+      p.Direction.up => SemanticsAction.scrollDown,
+      p.Direction.right => SemanticsAction.scrollLeft,
+      p.Direction.left => SemanticsAction.scrollRight,
+    };
+    if (!list.data.hasAction(action)) return false;
+    list.view.owner?.semanticsOwner?.performAction(list.node.id, action);
+    return true;
+  }
+
+  Duration get _now => _clock();
+
+  void _send(PointerEvent e) => GestureBinding.instance.handlePointerEvent(e);
+
+  PointerDownEvent _down(int id, _Spot at) => PointerDownEvent(
+    timeStamp: _now,
+    pointer: id,
+    device: id,
+    kind: PointerDeviceKind.touch,
+    position: at.offset,
+    viewId: at.viewId,
+  );
+
+  PointerUpEvent _up(int id, _Spot at) => PointerUpEvent(
+    timeStamp: _now,
+    pointer: id,
+    device: id,
+    kind: PointerDeviceKind.touch,
+    position: at.offset,
+    viewId: at.viewId,
+  );
+
+  Future<void> _tap(_Spot at) => _press(at, const Duration(milliseconds: 30));
+
+  Future<void> _press(_Spot at, Duration hold) async {
+    final id = ++_pointer;
+    _send(_down(id, at));
+    await _wait(hold);
+    _send(_up(id, at));
+  }
+
+  Future<void> _drag(_Spot from, _Spot to, Duration over) async {
+    final id = ++_pointer;
+    const frame = Duration(milliseconds: 16);
+    final steps = math.max(2, over.inMicroseconds ~/ frame.inMicroseconds);
+    _send(_down(id, from));
+    var last = from.offset;
+    for (var i = 1; i <= steps; i++) {
+      await _wait(frame);
+      final at = Offset.lerp(from.offset, to.offset, i / steps)!;
+      _send(
+        PointerMoveEvent(
+          timeStamp: _now,
+          pointer: id,
+          device: id,
+          kind: PointerDeviceKind.touch,
+          position: at,
+          delta: at - last,
+          viewId: from.viewId,
+        ),
+      );
+      last = at;
+    }
+    _send(_up(id, _Spot(to.offset, from.viewId)));
+  }
+
+  // Text --------------------------------------------------------------------
+
+  Future<void> _setText(int node, String text) async {
+    final seen = _find(node);
+    if (!seen.data.flagsCollection.isTextField) {
+      throw DriverException(
+        p.ErrorCodes.unsupported,
+        'setText needs a text field; node $node is ${seen.element.role ?? 'not one'}',
+      );
+    }
+    await _tap(await _target(node, null));
+    await _afterAction();
+    final field = _focusedField();
+    if (field != null) {
+      field.userUpdateTextEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        ),
+        SelectionChangedCause.keyboard,
+      );
+      return;
+    }
+    // A field drawn by something other than EditableText: ask it through
+    // semantics, as a screen reader would.
+    final again = _find(node);
+    if (!again.data.hasAction(SemanticsAction.setText)) {
+      throw DriverException(p.ErrorCodes.unsupported, 'node $node did not take the focus, so its text cannot be set');
+    }
+    again.view.owner?.semanticsOwner?.performAction(node, SemanticsAction.setText, text);
+  }
+
+  /// The text field that has the focus, if any.
+  EditableTextState? _focusedField() {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return null;
+    if (context is StatefulElement && context.state is EditableTextState) return context.state as EditableTextState;
+    return context.findAncestorStateOfType<EditableTextState>();
+  }
+
+  static TextSelection _selection(TextEditingValue v) =>
+      v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+
+  /// Changes the focused field's text as a keyboard would: its formatters
+  /// and its `onChanged` run.
+  void _edit(TextEditingValue Function(TextEditingValue) change, String what) {
+    final field = _focusedField();
+    if (field == null) throw DriverException(p.ErrorCodes.noMatch, 'no text field has the focus to $what');
+    if (field.widget.readOnly) throw DriverException(p.ErrorCodes.unsupported, 'the focused field is read-only');
+    field.userUpdateTextEditingValue(change(field.textEditingValue), SelectionChangedCause.keyboard);
+  }
+
+  // Keys --------------------------------------------------------------------
+
+  Future<void> _key(Chord chord) async {
+    final field = _focusedField();
+    if (chord.isPlainEnter && field != null) {
+      // Enter submits a field through its input action, on every platform.
+      if (field.widget.maxLines != 1) {
+        _edit((v) {
+          final sel = _selection(v);
+          return TextEditingValue(
+            text: v.text.replaceRange(sel.start, sel.end, '\n'),
+            selection: TextSelection.collapsed(offset: sel.start + 1),
+          );
+        }, 'type into');
+      } else {
+        field.performAction(field.widget.textInputAction ?? TextInputAction.done);
+      }
+      return;
+    }
+    for (final m in chord.modifiers) {
+      _keyEvent(m, down: true);
+    }
+    _keyEvent(chord.key, down: true);
+    await _wait(const Duration(milliseconds: 20));
+    _keyEvent(chord.key, down: false);
+    for (final m in chord.modifiers.reversed) {
+      _keyEvent(m, down: false);
+    }
+  }
+
+  /// Sends a key event the way the engine's are delivered: to the keyboard's
+  /// state and handlers, then to the focused widget's shortcuts.
+  void _keyEvent(KeyPair key, {required bool down}) {
+    final KeyEvent event = down
+        ? KeyDownEvent(physicalKey: key.physical, logicalKey: key.logical, character: key.character, timeStamp: _now)
+        : KeyUpEvent(physicalKey: key.physical, logicalKey: key.logical, timeStamp: _now);
+    final keyboard = HardwareKeyboard.instance;
+    if (down && keyboard.physicalKeysPressed.contains(key.physical)) return;
+    if (!down && !keyboard.physicalKeysPressed.contains(key.physical)) return;
+    keyboard.handleKeyEvent(event);
+    // Focus and shortcuts still hear keys only through this handler, which the
+    // framework itself sets; it is deprecated in favour of one not yet built.
+    // ignore: deprecated_member_use
+    ServicesBinding.instance.keyEventManager.keyMessageHandler?.call(KeyMessage([event], null));
+  }
+
+  // Scrolling ---------------------------------------------------------------
+
+  /// Scrolls the list [node] is, holds or is in; else the largest list on
+  /// screen; with none, swipes across the screen. At the end of a list
+  /// nothing moves, as nothing would for a person.
+  Future<void> _scroll(int? node, p.Direction direction) async {
+    final seen = read();
+    final byNode = {for (final s in seen) s.node.id: s};
+    Seen? target;
+    if (node != null) {
+      final at = byNode[node] ?? (throw DriverException(p.ErrorCodes.staleRef, 'node $node is no longer on screen'));
+      target = _scrollableAround(at, byNode, down: true);
+    } else {
+      final lists = seen.where((s) => !s.element.hidden && _scrollActions.any(s.data.hasAction));
+      double area(Seen s) => s.element.rect.width * s.element.rect.height;
+      target = lists.fold<Seen?>(null, (best, s) => best == null || area(s) > area(best) ? s : best);
+    }
+    if (target != null) {
+      _scrollOnce(target, direction);
+      return;
+    }
+    final view = _firstView();
+    final size = view.flutterView.physicalSize / view.flutterView.devicePixelRatio;
+    final centre = size.center(Offset.zero);
+    final reach = Offset(size.width * 0.3, size.height * 0.3);
+    final delta = switch (direction) {
+      p.Direction.down => Offset(0, -reach.dy),
+      p.Direction.up => Offset(0, reach.dy),
+      p.Direction.right => Offset(-reach.dx, 0),
+      p.Direction.left => Offset(reach.dx, 0),
+    };
+    final id = view.flutterView.viewId;
+    await _drag(_Spot(centre - delta / 2, id), _Spot(centre + delta / 2, id), const Duration(milliseconds: 300));
+  }
+
+  // Pictures ----------------------------------------------------------------
+
+  /// What the app drew, as a PNG in the screen's pixels.
+  Future<Uint8List> screenshot() async {
+    final view = _firstView();
+    // The render view's own layer: the root of what the app draws. Reading a
+    // render object's layer is meant for the object itself, but it is the
+    // one way to the picture that works in a release build.
+    // ignore: invalid_use_of_protected_member
+    final layer = view.layer;
+    if (layer is! OffsetLayer) {
+      throw const DriverException(p.ErrorCodes.unsupported, 'nothing has been drawn yet');
+    }
+    // The layer scales by the pixel ratio itself, so bounds in the screen's
+    // pixels at a ratio of 1 give the picture at full size.
+    final image = await layer.toImage(Offset.zero & view.flutterView.physicalSize);
+    try {
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (png == null) throw const DriverException(p.ErrorCodes.internal, 'the picture could not be encoded');
+      return png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
+    } finally {
+      image.dispose();
+    }
+  }
+}
+
+final class _Spot {
+  const _Spot(this.offset, this.viewId);
+  final Offset offset;
+  final int viewId;
+}

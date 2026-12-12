@@ -1,0 +1,12 @@
+name: an uncaught error is noted, not failed
+app:
+  windows: build/windows/x64/runner/Release/rehearse_example.exe
+  linux: build/linux/x64/release/bundle/rehearse_example
+  macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - setText: { id: pin, to: "1234" }
+  - tap: { id: signIn }
+  - see: { text: Welcome back }
+  - tap: { id: break }
+  - see: { text: Welcome back }

@@ -1,0 +1,7 @@
+# Rehearse's own flows for the driver, run against this example app:
+#   flutter build windows -t lib/main_rehearse.dart   (or linux, macos)
+#   rehearse test
+# `cargo xtask driver` does both from the repo's root.
+flows: [flows/*.yaml]
+screenshots: all
+timeouts: { step: 10s }

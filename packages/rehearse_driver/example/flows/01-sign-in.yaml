@@ -1,0 +1,17 @@
+name: sign in
+tags: [smoke]
+app:
+  windows: build/windows/x64/runner/Release/rehearse_example.exe
+  linux: build/linux/x64/release/bundle/rehearse_example
+  macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - see: { id: pin, role: textField, text: PIN }
+  - tap: { role: checkbox, text: Remember me }
+  - see: { role: checkbox, text: Remember me, checked: true }
+  - screenshot: sign-in
+  - setText: { id: pin, to: "1234" }
+  - tap: { id: signIn }
+  - see: { text: Welcome back }
+  - notSee: { id: pin }
+  - screenshot: home

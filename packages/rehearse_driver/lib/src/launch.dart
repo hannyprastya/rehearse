@@ -1,0 +1,99 @@
+import 'protocol.dart';
+
+/// The names under which the runner hands an app its settings at launch:
+/// environment variables on a desktop, or `NAME=value` arguments to the
+/// Dart entry point where there are no environment variables to set
+/// (Android, through the launch intent).
+abstract final class LaunchNames {
+  static const url = 'REHEARSE_URL';
+  static const token = 'REHEARSE_TOKEN';
+  static const name = 'REHEARSE_NAME';
+  static const all = [url, token, name];
+}
+
+/// Where to dial, and as whom.
+final class LaunchSettings {
+  const LaunchSettings({required this.url, required this.token, required this.name});
+
+  /// The runner's WebSocket address, on this machine.
+  final Uri url;
+  final String token;
+
+  /// The app's name in the flow.
+  final String name;
+
+  /// The address to open, with the token and the name in its query.
+  Uri get dialUri => url.replace(queryParameters: {...url.queryParameters, queryToken: token, queryName: name});
+
+  @override
+  String toString() => 'LaunchSettings($url, name: $name, token: ***)';
+}
+
+/// What reading the launch settings found.
+final class LaunchRead {
+  const LaunchRead({this.settings, required this.appArgs, this.problem});
+
+  /// Where to dial; null when the app was not started by a runner, or
+  /// [problem] says why the settings can't be used.
+  final LaunchSettings? settings;
+
+  /// The app's own arguments, with the driver's taken out.
+  final List<String> appArgs;
+
+  /// Why settings were given but can't be used.
+  final String? problem;
+}
+
+/// Reads the settings from `NAME=value` arguments, else the environment.
+/// None given means the app was started by hand: the driver stays off.
+LaunchRead readLaunch(Map<String, String> environment, List<String> args) {
+  final found = <String, String>{};
+  final appArgs = <String>[];
+  for (final a in args) {
+    final eq = a.indexOf('=');
+    final key = eq < 0 ? a : a.substring(0, eq);
+    if (eq > 0 && LaunchNames.all.contains(key)) {
+      found[key] = a.substring(eq + 1);
+    } else {
+      appArgs.add(a);
+    }
+  }
+  for (final key in LaunchNames.all) {
+    final v = environment[key];
+    if (!found.containsKey(key) && v != null && v.isNotEmpty) found[key] = v;
+  }
+  if (found.isEmpty) return LaunchRead(appArgs: appArgs);
+
+  final missing = LaunchNames.all.where((k) => (found[k] ?? '').isEmpty).toList();
+  if (missing.isNotEmpty) {
+    return LaunchRead(appArgs: appArgs, problem: '${missing.join(' and ')} not given, so the driver stays off');
+  }
+  final raw = found[LaunchNames.url]!;
+  final url = Uri.tryParse(raw);
+  if (url == null || (url.scheme != 'ws') || url.host.isEmpty || !url.hasPort) {
+    return LaunchRead(appArgs: appArgs, problem: '${LaunchNames.url} must be ws://127.0.0.1:<port>/, not `$raw`');
+  }
+  if (!isLoopback(url.host)) {
+    return LaunchRead(
+      appArgs: appArgs,
+      problem: '${LaunchNames.url} names `${url.host}`; the driver dials only this machine (127.0.0.1)',
+    );
+  }
+  return LaunchRead(
+    appArgs: appArgs,
+    settings: LaunchSettings(url: url, token: found[LaunchNames.token]!, name: found[LaunchNames.name]!),
+  );
+}
+
+/// Whether [host] is this machine.
+bool isLoopback(String host) {
+  final h = host.toLowerCase();
+  if (h == 'localhost' || h == '::1' || h == '[::1]') return true;
+  final parts = h.split('.');
+  bool octet(String p) {
+    final n = int.tryParse(p);
+    return n != null && n >= 0 && n <= 255;
+  }
+
+  return parts.length == 4 && parts[0] == '127' && parts.every(octet);
+}

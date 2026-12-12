@@ -1,0 +1,30 @@
+name: rehearse_driver
+description: >-
+  Lets Rehearse drive a Flutter app through flows written in YAML. Compiled
+  into the app's test build only, from a separate entry point.
+version: 0.0.1
+publish_to: none # until v0.1 is released
+
+environment:
+  # The oldest tested. Older may work; CI will say which.
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  material_ui: ^1.13.0
+
+flutter:
+  plugin:
+    platforms:
+      # On Android the run's settings come in the launching intent, which a
+      # release build hands Dart only through native code: see android/.
+      android:
+        package: dev.rehearse.rehearse_driver
+        pluginClass: RehearseDriverPlugin

@@ -1,0 +1,21 @@
+name: typing and keys
+app:
+  windows: build/windows/x64/runner/Release/rehearse_example.exe
+  linux: build/linux/x64/release/bundle/rehearse_example
+  macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - tap: { id: pin }
+  - type: "12"
+  - type: "39"
+  - key: enter
+  - see: { id: error, text: Wrong PIN }
+  # Enter submitted the field, which let go of the focus, as it does for a person.
+  - tap: { id: pin }
+  - erase: 1
+  - type: "4"
+  - see: { id: pin, value: "1234" }
+  - key: enter
+  - see: { text: Welcome back }
+  - key: ctrl+s
+  - see: { id: status, text: Saved }

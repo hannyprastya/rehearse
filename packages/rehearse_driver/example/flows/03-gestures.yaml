@@ -1,0 +1,22 @@
+name: lists and gestures
+app:
+  windows: build/windows/x64/runner/Release/rehearse_example.exe
+  linux: build/linux/x64/release/bundle/rehearse_example
+  macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - setText: { id: pin, to: "1234" }
+  - tap: { id: signIn }
+  - see: { text: Welcome back }
+  - scroll: { until: { text: Item 22 } }
+  - tap: { text: Item 22 }
+  - see: { id: status, text: Opened Item 22 }
+  - longPress: { text: Item 21 }
+  - see: { id: status, text: Held Item 21 }
+  - read: { id: status, as: held }
+  - see: { text: "${held}" }
+  - scroll: { direction: up, until: { text: Item 1 } }
+  - doubleTap: { id: greeting }
+  - see: { id: status, text: Waved }
+  - swipe: { from: { id: items }, direction: up }
+  - notSee: { text: Item 1 }

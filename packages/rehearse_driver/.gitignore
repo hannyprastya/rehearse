@@ -1,0 +1,5 @@
+# Dart and Flutter tooling
+.dart_tool/
+build/
+# A library leaves its versions to the app; the example keeps its lockfile.
+/pubspec.lock

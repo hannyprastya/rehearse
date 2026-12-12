@@ -1,0 +1,213 @@
+// The example app: what Rehearse's own flows drive to test the driver.
+//
+// A sign-in screen (a PIN, a button, a checkbox), then a home screen (a
+// greeting, a list longer than the window, a sync button that calls the
+// app's backend, a shortcut). The backend is a small server the app starts
+// on this machine, so going offline has something real to cut off.
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// The PIN that signs in.
+const pin = '1234';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final backend = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  backend.listen((request) {
+    request.response
+      ..headers.contentType = ContentType.json
+      ..write('{"synced": true}')
+      ..close();
+  });
+  runApp(ExampleApp(backend: Uri.parse('http://127.0.0.1:${backend.port}/sync')));
+}
+
+class ExampleApp extends StatefulWidget {
+  const ExampleApp({super.key, required this.backend});
+  final Uri backend;
+
+  @override
+  State<ExampleApp> createState() => _ExampleAppState();
+}
+
+class _ExampleAppState extends State<ExampleApp> {
+  bool signedIn = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Rehearse example',
+      theme: ThemeData(colorSchemeSeed: Colors.teal),
+      home: signedIn
+          ? HomeScreen(backend: widget.backend, onSignOut: () => setState(() => signedIn = false))
+          : SignInScreen(onSignedIn: () => setState(() => signedIn = true)),
+    );
+  }
+}
+
+class SignInScreen extends StatefulWidget {
+  const SignInScreen({super.key, required this.onSignedIn});
+  final VoidCallback onSignedIn;
+
+  @override
+  State<SignInScreen> createState() => _SignInScreenState();
+}
+
+class _SignInScreenState extends State<SignInScreen> {
+  final TextEditingController entered = TextEditingController();
+  bool remember = false;
+  bool wrong = false;
+
+  @override
+  void dispose() {
+    entered.dispose();
+    super.dispose();
+  }
+
+  void signIn() {
+    if (entered.text == pin) {
+      debugPrint('signed in');
+      widget.onSignedIn();
+    } else {
+      debugPrint('wrong PIN: ${entered.text.length} digits');
+      setState(() => wrong = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Sign in')),
+      body: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              identifier: 'pin',
+              child: TextField(
+                controller: entered,
+                decoration: const InputDecoration(labelText: 'PIN', hintText: '4 digits'),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onSubmitted: (_) => signIn(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Semantics(
+              identifier: 'signIn',
+              child: FilledButton(onPressed: signIn, child: const Text('Sign in')),
+            ),
+            CheckboxListTile(
+              title: const Text('Remember me'),
+              value: remember,
+              onChanged: (v) => setState(() => remember = v ?? false),
+            ),
+            if (wrong) Semantics(identifier: 'error', child: const Text('Wrong PIN')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, required this.backend, required this.onSignOut});
+  final Uri backend;
+  final VoidCallback onSignOut;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  String status = 'Ready';
+  String? syncState;
+
+  void say(String s) {
+    debugPrint(s);
+    setState(() => status = s);
+  }
+
+  Future<void> sync() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final response = await (await client.getUrl(widget.backend)).close();
+      await response.drain<void>();
+      debugPrint('synced');
+      setState(() => syncState = 'Synced');
+    } on IOException catch (e) {
+      debugPrint('sync failed: offline ($e)');
+      setState(() => syncState = 'Offline');
+    } finally {
+      client.close();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): () => say('Saved')},
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('Home')),
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: GestureDetector(
+                  onDoubleTap: () => say('Waved'),
+                  child: Semantics(identifier: 'greeting', child: const Text('Signed in\nWelcome back')),
+                ),
+              ),
+              Semantics(identifier: 'status', child: Text(status)),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Semantics(
+                      identifier: 'sync',
+                      child: FilledButton(onPressed: sync, child: const Text('Sync')),
+                    ),
+                    if (syncState != null) Semantics(identifier: 'syncState', child: Text(syncState!)),
+                    Semantics(
+                      identifier: 'break',
+                      child: TextButton(
+                        onPressed: () => throw StateError('the Break button was pressed'),
+                        child: const Text('Break'),
+                      ),
+                    ),
+                    Semantics(
+                      identifier: 'signOut',
+                      child: OutlinedButton(onPressed: widget.onSignOut, child: const Text('Sign out')),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Semantics(
+                  identifier: 'items',
+                  child: ListView.builder(
+                    itemCount: 30,
+                    itemBuilder: (context, i) => ListTile(
+                      title: Text('Item ${i + 1}'),
+                      onTap: () => say('Opened Item ${i + 1}'),
+                      onLongPress: () => say('Held Item ${i + 1}'),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
