@@ -1,0 +1,637 @@
+//! Fakes of each contract, for testing the core with no app, and the
+//! contract app: a small app that every driver's tests can stand up.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use rehearse_flow::AppSpec;
+use rehearse_protocol::{
+    Ability, Action, Direction, DriverEvent, Element, ErrorCode, Hello, LogLevel, NodeId, PROTOCOL, Point, Rect, Size,
+    States, Tree,
+};
+use tokio::sync::{Notify, broadcast};
+
+use crate::{Device, DeviceError, Driver, DriverError, Endpoint, Hub, Launch, Running};
+
+/// The smallest valid PNG: one transparent pixel.
+pub const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49,
+    0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An app a fake driver serves: a tree, and what actions do to it.
+pub trait FakeApp: Send + std::fmt::Debug {
+    fn tree(&self) -> Vec<Element>;
+    fn act(&mut self, action: &Action) -> Result<(), DriverError>;
+    /// Lines the app prints after an action.
+    fn take_logs(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    fn set_network(&mut self, _online: bool) {}
+}
+
+/// The contract app. A sign-in screen (a PIN field, a sign-in button, a
+/// checkbox); signing in leads to a home screen with a greeting, a list of
+/// 30 items of which 8 show at a time, a sync button and a sign-out button.
+#[derive(Debug, Clone)]
+pub struct ContractApp {
+    screen: Screen,
+    pin: String,
+    remember: bool,
+    focused: Option<NodeId>,
+    scroll: usize,
+    online: bool,
+    synced: Option<bool>,
+    logs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    SignIn,
+    Home,
+}
+
+/// The contract app's nodes.
+pub mod nodes {
+    use rehearse_protocol::NodeId;
+    pub const FORM: NodeId = NodeId(1);
+    pub const PIN: NodeId = NodeId(2);
+    pub const SIGN_IN: NodeId = NodeId(3);
+    pub const REMEMBER: NodeId = NodeId(4);
+    pub const HOME: NodeId = NodeId(10);
+    pub const GREETING: NodeId = NodeId(11);
+    pub const LIST: NodeId = NodeId(12);
+    pub const SYNC: NodeId = NodeId(13);
+    pub const SYNC_STATE: NodeId = NodeId(14);
+    pub const SIGN_OUT: NodeId = NodeId(15);
+    /// Item `i` (from 1) is node `ITEM_BASE + i`.
+    pub const ITEM_BASE: u64 = 100;
+}
+
+/// The PIN that signs in.
+pub const CONTRACT_PIN: &str = "1234";
+
+impl Default for ContractApp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn el(node: NodeId, parent: Option<NodeId>, rect: (f64, f64, f64, f64)) -> Element {
+    Element { node, parent, rect: Rect { x: rect.0, y: rect.1, width: rect.2, height: rect.3 }, ..Default::default() }
+}
+
+impl ContractApp {
+    pub const ITEMS: usize = 30;
+    pub const VISIBLE: usize = 8;
+
+    pub fn new() -> Self {
+        Self {
+            screen: Screen::SignIn,
+            pin: String::new(),
+            remember: false,
+            focused: None,
+            scroll: 0,
+            online: true,
+            synced: None,
+            logs: Vec::new(),
+        }
+    }
+
+    fn sign_in(&mut self) {
+        if self.pin == CONTRACT_PIN {
+            self.screen = Screen::Home;
+            self.focused = None;
+            self.logs.push("signed in".into());
+        } else {
+            self.logs.push(format!("wrong PIN: {} digits", self.pin.len()));
+        }
+    }
+
+    fn tap_node(&mut self, node: NodeId) -> Result<(), DriverError> {
+        use nodes::*;
+        let present = self.tree().iter().any(|e| e.node == node);
+        if !present {
+            return Err(DriverError::new(ErrorCode::StaleRef, format!("node {} is no longer on screen", node.0)));
+        }
+        match node {
+            PIN => self.focused = Some(PIN),
+            SIGN_IN => self.sign_in(),
+            REMEMBER => self.remember = !self.remember,
+            SYNC => {
+                self.synced = Some(self.online);
+                self.logs.push(if self.online { "synced".into() } else { "sync failed: offline".into() });
+            }
+            SIGN_OUT => *self = ContractApp { online: self.online, ..ContractApp::new() },
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn node_at(&self, p: Point) -> Option<NodeId> {
+        // The last element in tree order is drawn on top.
+        self.tree()
+            .iter()
+            .rev()
+            .find(|e| {
+                !e.hidden
+                    && !e.actions.is_empty()
+                    && p.x >= e.rect.x
+                    && p.x < e.rect.right()
+                    && p.y >= e.rect.y
+                    && p.y < e.rect.bottom()
+            })
+            .map(|e| e.node)
+    }
+
+    fn target(&self, node: Option<NodeId>, point: Option<Point>) -> Result<Option<NodeId>, DriverError> {
+        match (node, point) {
+            (Some(n), _) => Ok(Some(n)),
+            (None, Some(p)) => Ok(self.node_at(p)),
+            (None, None) => Err(DriverError::new(ErrorCode::Internal, "an action needs a node or a point")),
+        }
+    }
+}
+
+impl FakeApp for ContractApp {
+    fn tree(&self) -> Vec<Element> {
+        use nodes::*;
+        match self.screen {
+            Screen::SignIn => vec![
+                Element { role: Some("group".into()), ..el(FORM, None, (0.0, 0.0, 400.0, 600.0)) },
+                Element {
+                    id: Some("pin".into()),
+                    role: Some("textField".into()),
+                    label: Some("PIN".into()),
+                    value: Some(self.pin.clone()),
+                    hint: Some("4 digits".into()),
+                    states: States {
+                        enabled: Some(true),
+                        focused: Some(self.focused == Some(PIN)),
+                        ..Default::default()
+                    },
+                    actions: vec!["tap".into(), "setText".into()],
+                    ..el(PIN, Some(FORM), (20.0, 100.0, 360.0, 48.0))
+                },
+                Element {
+                    id: Some("signIn".into()),
+                    role: Some("button".into()),
+                    label: Some("Sign in".into()),
+                    states: States { enabled: Some(true), ..Default::default() },
+                    actions: vec!["tap".into()],
+                    ..el(SIGN_IN, Some(FORM), (20.0, 180.0, 360.0, 48.0))
+                },
+                Element {
+                    role: Some("checkbox".into()),
+                    label: Some("Remember me".into()),
+                    states: States { enabled: Some(true), checked: Some(self.remember), ..Default::default() },
+                    actions: vec!["tap".into()],
+                    ..el(REMEMBER, Some(FORM), (20.0, 250.0, 200.0, 32.0))
+                },
+            ],
+            Screen::Home => {
+                let mut v = vec![
+                    Element { role: Some("group".into()), ..el(HOME, None, (0.0, 0.0, 400.0, 600.0)) },
+                    Element {
+                        id: Some("greeting".into()),
+                        label: Some("Signed in\nWelcome back".into()),
+                        ..el(GREETING, Some(HOME), (20.0, 20.0, 360.0, 40.0))
+                    },
+                    Element {
+                        id: Some("items".into()),
+                        role: Some("list".into()),
+                        actions: vec!["scroll".into()],
+                        ..el(LIST, Some(HOME), (0.0, 80.0, 400.0, 400.0))
+                    },
+                ];
+                for i in 1..=Self::ITEMS {
+                    let row = i as f64 - 1.0 - self.scroll as f64;
+                    let hidden = row < 0.0 || row >= Self::VISIBLE as f64;
+                    v.push(Element {
+                        role: Some("button".into()),
+                        label: Some(format!("Item {i}")),
+                        hidden,
+                        actions: vec!["tap".into()],
+                        ..el(NodeId(ITEM_BASE + i as u64), Some(LIST), (0.0, 80.0 + row * 50.0, 400.0, 50.0))
+                    });
+                }
+                v.push(Element {
+                    id: Some("sync".into()),
+                    role: Some("button".into()),
+                    label: Some("Sync".into()),
+                    actions: vec!["tap".into()],
+                    ..el(SYNC, Some(HOME), (20.0, 500.0, 170.0, 48.0))
+                });
+                if let Some(ok) = self.synced {
+                    v.push(Element {
+                        id: Some("syncState".into()),
+                        label: Some(if ok { "Synced" } else { "Offline" }.into()),
+                        ..el(SYNC_STATE, Some(HOME), (20.0, 560.0, 170.0, 30.0))
+                    });
+                }
+                v.push(Element {
+                    id: Some("signOut".into()),
+                    role: Some("button".into()),
+                    label: Some("Sign out".into()),
+                    actions: vec!["tap".into()],
+                    ..el(SIGN_OUT, Some(HOME), (210.0, 500.0, 170.0, 48.0))
+                });
+                v
+            }
+        }
+    }
+
+    fn act(&mut self, action: &Action) -> Result<(), DriverError> {
+        match action {
+            Action::Tap { node, point } | Action::DoubleTap { node, point } | Action::LongPress { node, point, .. } => {
+                match self.target(*node, *point)? {
+                    Some(n) => self.tap_node(n),
+                    None => Ok(()), // a tap on nothing does nothing, as on a real screen
+                }
+            }
+            Action::SetText { node, text } => {
+                if *node != nodes::PIN || self.screen != Screen::SignIn {
+                    return Err(DriverError::new(
+                        ErrorCode::StaleRef,
+                        format!("node {} is not a text field on screen", node.0),
+                    ));
+                }
+                self.focused = Some(nodes::PIN);
+                self.pin = text.clone();
+                Ok(())
+            }
+            Action::Type { text } => {
+                if self.focused == Some(nodes::PIN) {
+                    self.pin.push_str(text);
+                }
+                Ok(())
+            }
+            Action::Erase { count } => {
+                if self.focused == Some(nodes::PIN) {
+                    for _ in 0..*count {
+                        self.pin.pop();
+                    }
+                }
+                Ok(())
+            }
+            Action::Key { key } => {
+                if key == "enter" && self.focused == Some(nodes::PIN) {
+                    self.sign_in();
+                }
+                Ok(())
+            }
+            Action::Scroll { direction, .. } => {
+                if self.screen == Screen::Home {
+                    let max = Self::ITEMS - Self::VISIBLE;
+                    match direction {
+                        Direction::Down => self.scroll = (self.scroll + 4).min(max),
+                        Direction::Up => self.scroll = self.scroll.saturating_sub(4),
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
+            Action::Swipe { from, to, .. } => {
+                if self.screen == Screen::Home {
+                    let max = Self::ITEMS - Self::VISIBLE;
+                    if to.y < from.y {
+                        self.scroll = (self.scroll + 4).min(max);
+                    } else if to.y > from.y {
+                        self.scroll = self.scroll.saturating_sub(4);
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn take_logs(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.logs)
+    }
+
+    fn set_network(&mut self, online: bool) {
+        self.online = online;
+    }
+}
+
+/// The `hello` a fake driver gives.
+pub fn fake_hello(platform: &str) -> Hello {
+    Hello {
+        driver: "fake".into(),
+        version: "0.0.0".into(),
+        protocols: vec![PROTOCOL.into()],
+        platform: platform.into(),
+        locale: Some("en".into()),
+        screen: Size { width: 400.0, height: 600.0, scale: 1.0 },
+        abilities: vec![
+            Ability::Tree,
+            Ability::Act,
+            Ability::Settle,
+            Ability::Screenshot,
+            Ability::Network,
+            Ability::Logs,
+        ],
+        actions: ["tap", "doubleTap", "longPress", "setText", "type", "erase", "scroll", "swipe", "key"]
+            .map(String::from)
+            .to_vec(),
+    }
+}
+
+/// How a fake driver misbehaves, when a test asks it to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Faults {
+    /// The screen never stops moving.
+    pub never_settles: bool,
+    /// The app has gone: every call fails as crashed.
+    pub crashed: bool,
+    /// The app stopped answering: every call waits forever.
+    pub hung: bool,
+}
+
+/// A driver over a [`FakeApp`], in this process.
+#[derive(Debug)]
+pub struct FakeDriver {
+    hello: Hello,
+    app: Mutex<Box<dyn FakeApp>>,
+    events: broadcast::Sender<DriverEvent>,
+    actions: Mutex<Vec<Action>>,
+    faults: Mutex<Faults>,
+    connected: AtomicBool,
+}
+
+impl FakeDriver {
+    pub fn new(app: impl FakeApp + 'static) -> Arc<Self> {
+        Self::with_hello(app, fake_hello("windows"))
+    }
+
+    pub fn with_hello(app: impl FakeApp + 'static, hello: Hello) -> Arc<Self> {
+        let (events, _) = broadcast::channel(256);
+        Arc::new(Self {
+            hello,
+            app: Mutex::new(Box::new(app)),
+            events,
+            actions: Mutex::new(Vec::new()),
+            faults: Mutex::new(Faults::default()),
+            connected: AtomicBool::new(true),
+        })
+    }
+
+    /// The actions done so far.
+    pub fn actions(&self) -> Vec<Action> {
+        lock(&self.actions).clone()
+    }
+
+    pub fn set_faults(&self, faults: Faults) {
+        *lock(&self.faults) = faults;
+        if faults.crashed {
+            self.connected.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Something the app printed.
+    pub fn print(&self, message: &str) {
+        let _ = self.events.send(DriverEvent::Log { level: LogLevel::Info, message: message.into() });
+    }
+
+    async fn check(&self) -> Result<(), DriverError> {
+        let f = *lock(&self.faults);
+        if f.crashed {
+            return Err(DriverError::new(ErrorCode::AppCrashed, "the app's connection closed"));
+        }
+        if f.hung {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Driver for FakeDriver {
+    fn hello(&self) -> &Hello {
+        &self.hello
+    }
+
+    async fn tree(&self) -> Result<Tree, DriverError> {
+        self.check().await?;
+        let settled = !lock(&self.faults).never_settles;
+        Ok(Tree { elements: lock(&self.app).tree(), settled })
+    }
+
+    async fn act(&self, action: Action) -> Result<(), DriverError> {
+        self.check().await?;
+        lock(&self.actions).push(action.clone());
+        let logs = {
+            let mut app = lock(&self.app);
+            app.act(&action)?;
+            app.take_logs()
+        };
+        for l in logs {
+            self.print(&l);
+        }
+        let _ = self.events.send(DriverEvent::Changed);
+        Ok(())
+    }
+
+    async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
+        self.check().await?;
+        if lock(&self.faults).never_settles {
+            tokio::time::sleep(budget).await;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
+        self.check().await?;
+        Ok(PNG_1X1.to_vec())
+    }
+
+    async fn set_network(&self, online: bool) -> Result<(), DriverError> {
+        self.check().await?;
+        lock(&self.app).set_network(online);
+        Ok(())
+    }
+
+    async fn ping(&self) -> Result<(), DriverError> {
+        self.check().await
+    }
+
+    fn events(&self) -> broadcast::Receiver<DriverEvent> {
+        self.events.subscribe()
+    }
+
+    fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::SeqCst)
+    }
+}
+
+/// A hub whose apps connect when a [`FakeDevice`] launches them.
+#[derive(Debug, Default)]
+pub struct FakeHub {
+    drivers: Mutex<HashMap<String, Arc<dyn Driver>>>,
+    arrived: Notify,
+}
+
+impl FakeHub {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn connect(&self, name: &str, driver: Arc<dyn Driver>) {
+        lock(&self.drivers).insert(name.into(), driver);
+        self.arrived.notify_waiters();
+    }
+}
+
+#[async_trait]
+impl Hub for FakeHub {
+    fn endpoint(&self) -> Endpoint {
+        Endpoint { url: "ws://127.0.0.1:1/fake".into(), token: "fake-token".into() }
+    }
+
+    async fn wait_for(&self, name: &str, timeout: Duration) -> Result<Arc<dyn Driver>, DriverError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.arrived.notified();
+            if let Some(d) = lock(&self.drivers).get(name) {
+                return Ok(d.clone());
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Err(DriverError::new(ErrorCode::NotConnected, format!("app `{name}` did not connect")));
+            }
+        }
+    }
+
+    async fn forget(&self, name: &str) {
+        lock(&self.drivers).remove(name);
+    }
+}
+
+type Factory = Box<dyn Fn(&str) -> Option<Arc<FakeDriver>> + Send + Sync>;
+
+/// A device whose launches connect fake drivers to a [`FakeHub`].
+pub struct FakeDevice {
+    platform: String,
+    hub: Arc<FakeHub>,
+    factory: Factory,
+    /// What it was asked to do, in order: `clear <app>`, `launch <name> <args…>`, `stop <name>`,
+    /// `open [ports]`, `close [ports]`.
+    pub log: Arc<Mutex<Vec<String>>>,
+    /// Running apps, by name, so a test can make one exit.
+    pub running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+}
+
+impl std::fmt::Debug for FakeDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeDevice").field("platform", &self.platform).finish()
+    }
+}
+
+impl FakeDevice {
+    /// `factory` gives the driver for an app's name; `None` means the app
+    /// starts but never connects.
+    pub fn new(
+        platform: &str,
+        hub: Arc<FakeHub>,
+        factory: impl Fn(&str) -> Option<Arc<FakeDriver>> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            platform: platform.into(),
+            hub,
+            factory: Box::new(factory),
+            log: Default::default(),
+            running: Default::default(),
+        }
+    }
+
+    pub fn log(&self) -> Vec<String> {
+        lock(&self.log).clone()
+    }
+
+    /// Makes a running app's process end, as a crash would.
+    pub fn exit(&self, name: &str) {
+        if let Some(flag) = lock(&self.running).get(name) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct FakeRunning {
+    name: String,
+    exited: Arc<AtomicBool>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl Running for FakeRunning {
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+    async fn exited(&self) -> Option<String> {
+        self.exited.load(Ordering::SeqCst).then(|| "exited".to_string())
+    }
+    async fn stop(&self) -> Result<(), DeviceError> {
+        if !self.exited.swap(true, Ordering::SeqCst) {
+            lock(&self.log).push(format!("stop {}", self.name));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Device for FakeDevice {
+    fn platform(&self) -> &str {
+        &self.platform
+    }
+
+    fn can_run(&self, app: &AppSpec) -> bool {
+        app.platforms().contains(&self.platform.as_str())
+    }
+
+    async fn clear_state(&self, app: &AppSpec, _base: &std::path::Path) -> Result<(), DeviceError> {
+        let build = app.desktop_build(&self.platform).unwrap_or("?");
+        lock(&self.log).push(format!("clear {build}"));
+        Ok(())
+    }
+
+    async fn launch(&self, _app: &AppSpec, launch: &Launch) -> Result<Box<dyn Running>, DeviceError> {
+        let mut line = format!("launch {}", launch.name);
+        for a in &launch.args {
+            line.push(' ');
+            line.push_str(a);
+        }
+        lock(&self.log).push(line);
+        let exited = Arc::new(AtomicBool::new(false));
+        lock(&self.running).insert(launch.name.clone(), exited.clone());
+        if let Some(d) = (self.factory)(&launch.name) {
+            self.hub.connect(&launch.name, d);
+        }
+        Ok(Box::new(FakeRunning { name: launch.name.clone(), exited, log: self.log.clone() }))
+    }
+
+    async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("open {ports:?}"));
+        Ok(())
+    }
+
+    async fn close_ports(&self, ports: &[u16]) {
+        lock(&self.log).push(format!("close {ports:?}"));
+    }
+}
+
+impl FakeDriver {
+    /// An uncaught error in the app.
+    pub fn error(&self, message: &str) {
+        let _ = self.events.send(DriverEvent::Error { message: message.into(), stack: None });
+    }
+}

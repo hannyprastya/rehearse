@@ -1,0 +1,19 @@
+//! What a person writes: flows, selectors, and the steps a flow takes.
+//!
+//! This crate reads YAML and checks it. It does no other I/O: reading the
+//! files a flow names, running it and resolving `${…}` belong to the core.
+
+mod error;
+mod flow;
+mod selector;
+mod step;
+pub mod steps;
+mod values;
+mod workspace;
+
+pub use error::FlowError;
+pub use flow::{AndroidBuild, AppSpec, Command, DeviceSpec, Flow, Ready, SetupCommand};
+pub use selector::{Selector, TextMatch};
+pub use step::{Condition, Step, StepKind};
+pub use values::{Dur, Text};
+pub use workspace::{Screenshots, Timeouts, Workspace};

@@ -1,0 +1,169 @@
+//! The core's events: the only thing it outputs. Every result file, the
+//! console and `--json` are made from these, in the order they happen.
+
+use std::sync::Arc;
+
+use rehearse_protocol::{ErrorCode, LogLevel};
+use serde::{Deserialize, Serialize};
+
+/// The version of the results' format.
+pub const RESULTS_VERSION: &str = "rehearse-results/1";
+
+/// Where a step sits: `[3]` is the third step; `[3, 2]` the second step
+/// inside it (in a `repeat` or `retry`). Counted from 1.
+pub type StepPath = Vec<usize>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StepStatus {
+    Passed,
+    Failed,
+    /// It failed and was `optional`.
+    Warned,
+    /// Its `when:` did not hold.
+    Skipped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FlowStatus {
+    Passed,
+    Failed,
+    /// An app's process ended.
+    Crashed,
+    /// An app stopped answering.
+    Hung,
+    /// It never got to its first step.
+    Error,
+}
+
+/// What went wrong, as the results carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Failure {
+    pub code: ErrorCode,
+    pub message: String,
+    /// For `no_match` and `several_match`: the elements it might have meant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nearest: Vec<String>,
+}
+
+/// A file a step made: a screenshot, a tree. The bytes go to the results
+/// folder; the event's JSON carries only the path.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Artifact {
+    /// Relative to the run's folder, with `/` between parts.
+    pub path: String,
+    pub kind: ArtifactKind,
+    #[serde(skip)]
+    pub bytes: Arc<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Artifact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Artifact")
+            .field("path", &self.path)
+            .field("kind", &self.kind)
+            .field("bytes", &self.bytes.len())
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArtifactKind {
+    Screenshot,
+    Tree,
+    Step,
+    Log,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Event {
+    RunStarted {
+        version: String,
+        rehearse: String,
+        run: String,
+        time: String,
+        platform: String,
+    },
+    FlowStarted {
+        flow: usize,
+        name: String,
+        file: String,
+        time: String,
+    },
+    SetupStarted {
+        flow: usize,
+        entry: usize,
+        command: Vec<String>,
+    },
+    SetupFinished {
+        flow: usize,
+        entry: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<Failure>,
+    },
+    AppConnected {
+        flow: usize,
+        app: String,
+        driver: String,
+        driver_version: String,
+        platform: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locale: Option<String>,
+    },
+    StepStarted {
+        flow: usize,
+        step: StepPath,
+        verb: String,
+        /// The step as the flow wrote it, or its `label`.
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+    Log {
+        flow: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<StepPath>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+        level: LogLevel,
+        message: String,
+    },
+    Artifact {
+        flow: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<StepPath>,
+        artifact: Artifact,
+    },
+    StepFinished {
+        flow: usize,
+        step: StepPath,
+        verb: String,
+        status: StepStatus,
+        duration_ms: u64,
+        /// The screen was still moving when the step went on.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unsettled: bool,
+        /// The element the step acted on, described.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        element: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<Failure>,
+    },
+    FlowFinished {
+        flow: usize,
+        status: FlowStatus,
+        duration_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<Failure>,
+    },
+    RunFinished {
+        passed: usize,
+        failed: usize,
+        duration_ms: u64,
+    },
+}

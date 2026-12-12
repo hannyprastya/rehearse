@@ -1,0 +1,2 @@
+{ "about": "An uncaught error", "type": "event",
+  "json": { "event": "error", "message": "Bad state: No element", "stack": "#0 main (package:till/main.dart:12)" } }

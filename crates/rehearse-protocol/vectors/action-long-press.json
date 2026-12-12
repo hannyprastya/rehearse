@@ -1,0 +1,1 @@
+{ "about": "A long press of a set length", "type": "action", "json": { "action": "longPress", "node": 3, "durationMs": 1000 } }

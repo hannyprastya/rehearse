@@ -1,0 +1,2 @@
+{ "about": "A swipe between two points", "type": "action",
+  "json": { "action": "swipe", "from": { "x": 200, "y": 500 }, "to": { "x": 200, "y": 100 }, "durationMs": 400 } }

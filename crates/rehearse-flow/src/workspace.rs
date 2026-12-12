@@ -1,0 +1,221 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::Value;
+
+use crate::{Dur, FlowError};
+
+/// When `rehearse test` takes a screenshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Screenshots {
+    /// After every step that touches an app.
+    #[default]
+    All,
+    /// Only for a failed step.
+    Failures,
+    None,
+}
+
+/// How long things may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Timeouts {
+    /// A step finding its selector.
+    #[serde(default = "Timeouts::default_step")]
+    pub step: Dur,
+    /// The screen settling before a step.
+    #[serde(default = "Timeouts::default_settle")]
+    pub settle: Dur,
+    /// An app dialling in after it starts.
+    #[serde(default = "Timeouts::default_launch")]
+    pub launch: Dur,
+    /// A `start` command's `ready` check.
+    #[serde(default = "Timeouts::default_ready")]
+    pub ready: Dur,
+    /// A `run` command or step.
+    #[serde(default = "Timeouts::default_command")]
+    pub command: Dur,
+}
+
+impl Timeouts {
+    fn default_step() -> Dur {
+        Dur(std::time::Duration::from_secs(10))
+    }
+    fn default_settle() -> Dur {
+        Dur(std::time::Duration::from_secs(2))
+    }
+    fn default_launch() -> Dur {
+        Dur(std::time::Duration::from_secs(30))
+    }
+    fn default_ready() -> Dur {
+        Dur(std::time::Duration::from_secs(30))
+    }
+    fn default_command() -> Dur {
+        Dur(std::time::Duration::from_secs(300))
+    }
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            step: Self::default_step(),
+            settle: Self::default_settle(),
+            launch: Self::default_launch(),
+            ready: Self::default_ready(),
+            command: Self::default_command(),
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `rehearse.yaml`: what a project's flows share.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Workspace {
+    /// What `rehearse test` runs when given no paths.
+    #[serde(default = "Workspace::default_flows")]
+    pub flows: Vec<String>,
+    #[serde(default)]
+    pub vars: BTreeMap<String, Value>,
+    /// The only environment variables flows may read, as `${env.NAME}`.
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// Variables (`name`) and environment variables (`env.NAME`) whose
+    /// values are shown as `***` in results and logs.
+    #[serde(default)]
+    pub secrets: Vec<String>,
+    /// Where results go.
+    #[serde(default = "Workspace::default_output")]
+    pub output: String,
+    #[serde(default)]
+    pub timeouts: Timeouts,
+    #[serde(default)]
+    pub screenshots: Screenshots,
+    #[serde(default = "yes")]
+    pub continue_on_failure: bool,
+    /// An uncaught error in the app fails the step it came during.
+    #[serde(default)]
+    pub fail_on_app_error: bool,
+    #[serde(default)]
+    pub include_tags: Vec<String>,
+    #[serde(default)]
+    pub exclude_tags: Vec<String>,
+    /// The platform to run on when more than one could: `windows`, `macos`,
+    /// `linux` or `android`. `--platform` wins over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            flows: Self::default_flows(),
+            vars: BTreeMap::new(),
+            env: Vec::new(),
+            secrets: Vec::new(),
+            output: Self::default_output(),
+            timeouts: Timeouts::default(),
+            screenshots: Screenshots::default(),
+            continue_on_failure: true,
+            fail_on_app_error: false,
+            include_tags: Vec::new(),
+            exclude_tags: Vec::new(),
+            platform: None,
+        }
+    }
+}
+
+impl Workspace {
+    /// The file's name.
+    pub const FILE: &'static str = "rehearse.yaml";
+
+    fn default_flows() -> Vec<String> {
+        vec!["flows/**/*.yaml".into()]
+    }
+    fn default_output() -> String {
+        "rehearse-results".into()
+    }
+
+    pub fn from_yaml(text: &str) -> Result<Workspace, FlowError> {
+        let w: Workspace = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
+        w.validate().map_err(FlowError::new)?;
+        Ok(w)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        for name in &self.env {
+            let ok = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !ok {
+                return Err(format!("`{name}` can't be an environment variable's name"));
+            }
+        }
+        for name in self.vars.keys() {
+            crate::steps::check_variable_name(name)?;
+        }
+        for s in &self.secrets {
+            match s.strip_prefix("env.") {
+                Some(e) if !self.env.contains(&e.to_string()) => {
+                    return Err(format!("secret `{s}`: `{e}` is not listed under `env:`, so no flow can read it"));
+                }
+                Some(_) => {}
+                None => crate::steps::check_variable_name(s).map_err(|e| format!("secret: {e}"))?,
+            }
+        }
+        if self.flows.is_empty() {
+            return Err("`flows` needs at least one pattern".into());
+        }
+        if let Some(p) = &self.platform {
+            if !Self::PLATFORMS.contains(&p.as_str()) {
+                return Err(format!("`platform: {p}` is not a platform: {}", Self::PLATFORMS.join(", ")));
+            }
+        }
+        Ok(())
+    }
+
+    /// The platforms an app can have a build for.
+    pub const PLATFORMS: &'static [&'static str] = &["windows", "macos", "linux", "android"];
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_a_full_file() {
+        let w = Workspace::from_yaml("{}").unwrap();
+        assert_eq!(w, Workspace::default());
+        assert_eq!(w.timeouts.step.0.as_secs(), 10);
+        let w = Workspace::from_yaml(
+            "flows: [\"flows/*.yaml\"]\nvars: { server: http://localhost:8080 }\nenv: [PASSWORD]\nsecrets: [env.PASSWORD, token]\ntimeouts: { step: 5s }\nscreenshots: failures\ncontinueOnFailure: false\n",
+        )
+        .unwrap();
+        assert_eq!(w.timeouts.step.0.as_secs(), 5);
+        assert_eq!(w.timeouts.settle.0.as_secs(), 2);
+        assert_eq!(w.screenshots, Screenshots::Failures);
+        assert!(!w.continue_on_failure);
+    }
+
+    #[test]
+    fn a_secret_from_the_environment_must_be_listed() {
+        let e = Workspace::from_yaml("secrets: [env.PASSWORD]").unwrap_err().to_string();
+        assert!(e.contains("not listed under `env:`"), "{e}");
+    }
+
+    #[test]
+    fn a_default_platform_must_be_one() {
+        assert_eq!(Workspace::from_yaml("platform: android").unwrap().platform.as_deref(), Some("android"));
+        let e = Workspace::from_yaml("platform: amiga").unwrap_err().to_string();
+        assert!(e.contains("not a platform"), "{e}");
+    }
+
+    #[test]
+    fn unknown_keys_are_refused() {
+        let e = Workspace::from_yaml("flowz: []").unwrap_err().to_string();
+        assert!(e.contains("unknown field `flowz`"), "{e}");
+    }
+}

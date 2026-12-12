@@ -1,0 +1,365 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::Value;
+
+use crate::{Dur, FlowError, Step, StepKind, Text};
+
+/// A program and its arguments, with no shell between them. Where the
+/// operating systems must differ: `{ windows: […], unix: […] }`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Command {
+    Same(Vec<Text>),
+    PerOs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        windows: Option<Vec<Text>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unix: Option<Vec<Text>>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PerOs {
+    #[serde(default)]
+    windows: Option<Vec<Text>>,
+    #[serde(default)]
+    unix: Option<Vec<Text>>,
+}
+
+impl<'de> Deserialize<'de> for Command {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        match Value::deserialize(d)? {
+            v @ Value::Sequence(_) => serde_yaml_ng::from_value(v).map(Command::Same).map_err(D::Error::custom),
+            v @ Value::Mapping(_) => {
+                let p: PerOs = serde_yaml_ng::from_value(v).map_err(D::Error::custom)?;
+                Ok(Command::PerOs { windows: p.windows, unix: p.unix })
+            }
+            Value::String(s) => Err(D::Error::custom(format!(
+                "a command is a list, not a line: write `[{}]`. No shell reads it; for a shell's features, name the shell: [sh, -c, \"…\"]",
+                s.split_whitespace().collect::<Vec<_>>().join(", ")
+            ))),
+            _ => Err(D::Error::custom("a command is a list: the program, then its arguments")),
+        }
+    }
+}
+impl Default for Command {
+    fn default() -> Self {
+        Command::Same(Vec::new())
+    }
+}
+
+impl Command {
+    pub fn validate(&self) -> Result<(), String> {
+        let lists: Vec<&Vec<Text>> = match self {
+            Command::Same(l) => vec![l],
+            Command::PerOs { windows, unix } => {
+                if windows.is_none() && unix.is_none() {
+                    return Err("a command per OS needs `windows`, `unix`, or both".into());
+                }
+                windows.iter().chain(unix.iter()).collect()
+            }
+        };
+        for l in lists {
+            if l.first().is_none_or(|p| p.as_str().trim().is_empty()) {
+                return Err(
+                    "a command is a list: the program, then its arguments, such as [server, --seed, demo]".into()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The list for this OS, if the command has one.
+    pub fn for_this_os(&self) -> Option<&[Text]> {
+        match self {
+            Command::Same(l) => Some(l),
+            Command::PerOs { windows, unix } => {
+                if cfg!(windows) {
+                    windows.as_deref()
+                } else {
+                    unix.as_deref()
+                }
+            }
+        }
+    }
+}
+
+/// When a started command counts as ready.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    /// An address that answers with a status below 400.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<Text>,
+    /// A port on this machine that accepts a connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// A line in the command's output that contains this text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<Text>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<Dur>,
+}
+
+/// One entry of `setup:`: a command run to its end, or one left running.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupCommand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Command>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Command>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<Ready>,
+}
+
+impl SetupCommand {
+    fn validate(&self) -> Result<(), String> {
+        match (&self.run, &self.start) {
+            (Some(c), None) => {
+                if self.ready.is_some() {
+                    return Err("`ready` goes with `start`: a `run` is ready when it ends".into());
+                }
+                c.validate()
+            }
+            (None, Some(c)) => {
+                c.validate()?;
+                if let Some(r) = &self.ready {
+                    if r.http.is_none() && r.port.is_none() && r.line.is_none() {
+                        return Err("`ready` needs `http`, `port` or `line`".into());
+                    }
+                    if let Some(h) = &r.http {
+                        let s = h.as_str();
+                        if !(s.starts_with("http://") || s.starts_with("${")) {
+                            return Err(format!("`ready: http` checks an http:// address on this machine, not `{s}`"));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            (Some(_), Some(_)) => Err("a setup entry is a `run` or a `start`, not both".into()),
+            (None, None) => Err("a setup entry needs `run` or `start`".into()),
+        }
+    }
+}
+
+/// An Android app's build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AndroidBuild {
+    pub apk: String,
+    pub package: String,
+}
+
+/// An app: its build per platform, and how to start it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android: Option<AndroidBuild>,
+    /// The app's own arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<Text>,
+    /// The app's translation files (ARB or JSON), as a pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texts: Option<String>,
+    /// Folders holding a desktop app's stored data, per OS, cleared before each flow.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, Vec<String>>,
+    /// Which device, by its name in `devices:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Keep the app's stored data from one flow to the next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_state: bool,
+}
+
+impl AppSpec {
+    pub fn platforms(&self) -> Vec<&'static str> {
+        let mut p = Vec::new();
+        if self.windows.is_some() {
+            p.push("windows");
+        }
+        if self.macos.is_some() {
+            p.push("macos");
+        }
+        if self.linux.is_some() {
+            p.push("linux");
+        }
+        if self.android.is_some() {
+            p.push("android");
+        }
+        p
+    }
+
+    /// The desktop executable for a platform.
+    pub fn desktop_build(&self, platform: &str) -> Option<&str> {
+        match platform {
+            "windows" => self.windows.as_deref(),
+            "macos" => self.macos.as_deref(),
+            "linux" => self.linux.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// A device a flow names.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceSpec {
+    /// The screen lock the runner sets, and puts back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
+}
+
+/// A flow, as read from its file.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// The one app, when the flow has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<AppSpec>,
+    /// Several apps, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub apps: BTreeMap<String, AppSpec>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub devices: BTreeMap<String, DeviceSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup: Vec<SetupCommand>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, Value>,
+    /// Ports of this machine an Android device should reach.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reverse: Vec<u16>,
+    pub steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teardown: Vec<Step>,
+}
+
+/// The name a flow's single `app:` goes by.
+pub const SINGLE_APP: &str = "app";
+
+impl Flow {
+    /// Reads and checks a flow.
+    pub fn from_yaml(text: &str) -> Result<Flow, FlowError> {
+        let flow: Flow = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
+        flow.validate().map_err(FlowError::new)?;
+        Ok(flow)
+    }
+
+    /// The flow as YAML.
+    pub fn to_yaml(&self) -> Result<String, FlowError> {
+        serde_yaml_ng::to_string(self).map_err(|e| FlowError::new(e.to_string()))
+    }
+
+    /// The flow's apps by name: `app:` is named `app`.
+    pub fn all_apps(&self) -> BTreeMap<String, &AppSpec> {
+        let mut out: BTreeMap<String, &AppSpec> = self.apps.iter().map(|(k, v)| (k.clone(), v)).collect();
+        if let Some(a) = &self.app {
+            out.insert(SINGLE_APP.into(), a);
+        }
+        out
+    }
+
+    /// What serde can't check.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.trim().is_empty() {
+            return Err("a flow needs a `name`".into());
+        }
+        if self.app.is_some() && !self.apps.is_empty() {
+            return Err("a flow has `app` (one app) or `apps` (several by name), not both".into());
+        }
+        let apps = self.all_apps();
+        for (name, app) in &apps {
+            if app.platforms().is_empty() {
+                return Err(format!("app `{name}` has no build: give `windows`, `macos`, `linux` or `android`"));
+            }
+            if let Some(d) = &app.device {
+                if !self.devices.contains_key(d) {
+                    return Err(format!("app `{name}` names device `{d}`, which `devices:` does not list"));
+                }
+            }
+            for os in app.data.keys() {
+                if !["windows", "macos", "linux"].contains(&os.as_str()) {
+                    return Err(format!(
+                        "app `{name}`: `data` is listed per desktop OS (windows, macos, linux), not `{os}`"
+                    ));
+                }
+            }
+        }
+        for (i, s) in self.setup.iter().enumerate() {
+            s.validate().map_err(|e| format!("setup entry {}: {e}", i + 1))?;
+        }
+        for name in self.vars.keys() {
+            crate::steps::check_variable_name(name)?;
+        }
+        let multi = apps.len() > 1;
+        for (where_, steps) in [("steps", &self.steps), ("teardown", &self.teardown)] {
+            walk(steps, &mut |step: &Step, n: usize| check_step(step, n, where_, &apps, multi))?;
+        }
+        if self.steps.is_empty() {
+            return Err("a flow needs at least one step".into());
+        }
+        Ok(())
+    }
+}
+
+fn check_step(
+    step: &Step,
+    n: usize,
+    where_: &str,
+    apps: &BTreeMap<String, &AppSpec>,
+    multi: bool,
+) -> Result<(), String> {
+    let needs_app =
+        !matches!(step.kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_));
+    match &step.on {
+        Some(on) if !apps.contains_key(on) => {
+            let names: Vec<&str> = apps.keys().map(String::as_str).collect();
+            Err(format!(
+                "{where_} {n} ({}): `on: {on}` names no app; the apps are: {}",
+                step.kind.verb(),
+                names.join(", ")
+            ))
+        }
+        None if multi && needs_app => Err(format!(
+            "{where_} {n} ({}): this flow has several apps, so the step needs `on:` to say which",
+            step.kind.verb()
+        )),
+        None if apps.is_empty() && needs_app => {
+            Err(format!("{where_} {n} ({}): the step needs an app, and the flow has no `app:`", step.kind.verb()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Visits every step, those held by `repeat` and `retry` included. `n`
+/// counts top-level steps from 1.
+fn walk(steps: &[Step], f: &mut dyn FnMut(&Step, usize) -> Result<(), String>) -> Result<(), String> {
+    fn go(steps: &[Step], n: usize, f: &mut dyn FnMut(&Step, usize) -> Result<(), String>) -> Result<(), String> {
+        for s in steps {
+            f(s, n)?;
+            go(s.kind.inner_steps(), n, f)?;
+        }
+        Ok(())
+    }
+    for (i, s) in steps.iter().enumerate() {
+        f(s, i + 1)?;
+        go(s.kind.inner_steps(), i + 1, f)?;
+    }
+    Ok(())
+}

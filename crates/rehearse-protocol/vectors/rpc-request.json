@@ -1,0 +1,2 @@
+{ "about": "The runner asks for an action", "type": "rpc",
+  "json": { "jsonrpc": "2.0", "id": 7, "method": "act", "params": { "action": "tap", "node": 3 } } }

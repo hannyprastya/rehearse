@@ -1,0 +1,15 @@
+[package]
+name = "rehearse-protocol"
+description = "What crosses the socket between Rehearse's runner and a driver inside an app: messages, elements, abilities, error codes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,79 @@
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use rehearse_protocol::{Ability, Action, DriverEvent, ErrorCode, Hello, Tree};
+use tokio::sync::broadcast;
+
+/// A driver's failure, with the code the results carry.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct DriverError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl DriverError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
+/// What touches an app: one per connected app.
+///
+/// A driver is thin: it reports the tree and does what it is told. Matching
+/// selectors, waiting and resolving translation keys are the core's.
+#[async_trait]
+pub trait Driver: Send + Sync + fmt::Debug {
+    /// What it said in `hello`.
+    fn hello(&self) -> &Hello;
+    async fn tree(&self) -> Result<Tree, DriverError>;
+    async fn act(&self, action: Action) -> Result<(), DriverError>;
+    /// Waits until the screen is still, or the budget ends; says which.
+    async fn settle(&self, budget: Duration) -> Result<bool, DriverError>;
+    /// A PNG.
+    async fn screenshot(&self) -> Result<Vec<u8>, DriverError>;
+    async fn set_network(&self, online: bool) -> Result<(), DriverError>;
+    async fn ping(&self) -> Result<(), DriverError>;
+    /// What the driver says without being asked: tree changes, logs, errors.
+    fn events(&self) -> broadcast::Receiver<DriverEvent>;
+    /// Whether the connection is still there.
+    fn is_connected(&self) -> bool;
+
+    fn abilities(&self) -> BTreeSet<Ability> {
+        self.hello().abilities.iter().copied().collect()
+    }
+    fn can(&self, ability: Ability) -> bool {
+        self.hello().abilities.contains(&ability)
+    }
+    fn does(&self, action: &str) -> bool {
+        self.hello().actions.iter().any(|a| a == action)
+    }
+}
+
+/// Where apps dial: an address on this machine, and the run's token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub url: String,
+    pub token: String,
+}
+
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The token is a secret: never in a log.
+        f.debug_struct("Endpoint").field("url", &self.url).field("token", &"***").finish()
+    }
+}
+
+/// Where drivers inside apps connect to the core.
+#[async_trait]
+pub trait Hub: Send + Sync + fmt::Debug {
+    fn endpoint(&self) -> Endpoint;
+    /// The driver of the app that connected under this name, once it has
+    /// connected and said hello. Fails with `not_connected` at the timeout.
+    async fn wait_for(&self, name: &str, timeout: Duration) -> Result<Arc<dyn Driver>, DriverError>;
+    /// Forgets a name, so the app can connect again (after a restart).
+    async fn forget(&self, name: &str);
+}

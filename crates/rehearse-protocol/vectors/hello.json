@@ -1,0 +1,14 @@
+{
+  "about": "The Flutter driver answers hello on Windows",
+  "type": "hello",
+  "json": {
+    "driver": "rehearse_driver",
+    "version": "0.0.1",
+    "protocols": ["rehearse/1"],
+    "platform": "windows",
+    "locale": "en",
+    "screen": { "width": 1280, "height": 800, "scale": 1.25 },
+    "abilities": ["tree", "act", "settle", "screenshot", "network", "logs", "lifecycle"],
+    "actions": ["tap", "doubleTap", "longPress", "setText", "type", "erase", "scroll", "swipe", "key"]
+  }
+}

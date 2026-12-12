@@ -1,0 +1,17 @@
+[package]
+name = "rehearse-process"
+description = "Starting programs with no shell between, finding them as a flow names them, and ending them with everything they started."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

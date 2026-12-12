@@ -1,0 +1,200 @@
+//! The repo's own chores. `cargo xtask check` is what CI runs, so passing
+//! it at a desk means passing in CI.
+
+use std::collections::BTreeMap;
+use std::process::{Command, ExitCode};
+
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+
+/// Which of our crates each crate may depend on (normal dependencies; tests
+/// may use more). The rule: clients know the core; the core knows the
+/// contracts; adapters know the contracts; nothing knows an adapter but the
+/// binary that hands adapters to the core.
+const ALLOWED: &[(&str, &[&str])] = &[
+    ("rehearse-protocol", &[]),
+    ("rehearse-flow", &[]),
+    ("rehearse-process", &[]),
+    ("rehearse-ports", &["rehearse-protocol", "rehearse-flow"]),
+    ("rehearse-core", &["rehearse-protocol", "rehearse-flow", "rehearse-ports", "rehearse-process"]),
+    ("rehearse-remote", &["rehearse-protocol", "rehearse-ports"]),
+    ("rehearse-platform-desktop", &["rehearse-protocol", "rehearse-flow", "rehearse-ports", "rehearse-process"]),
+    ("rehearse-platform-android", &["rehearse-protocol", "rehearse-flow", "rehearse-ports", "rehearse-process"]),
+    ("rehearse-results", &["rehearse-protocol", "rehearse-ports"]),
+    ("rehearse-fake-app", &["rehearse-protocol", "rehearse-ports"]),
+    (
+        "rehearse-cli",
+        &[
+            "rehearse-core",
+            "rehearse-flow",
+            "rehearse-ports",
+            "rehearse-remote",
+            "rehearse-platform-desktop",
+            "rehearse-platform-android",
+            "rehearse-results",
+        ],
+    ),
+    ("xtask", &[]),
+];
+
+fn cargo() -> String {
+    std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+}
+
+fn run(what: &str, args: &[&str]) -> Result<()> {
+    println!("==> {what}");
+    let status =
+        Command::new(cargo()).args(args).status().with_context(|| format!("running cargo {}", args.join(" ")))?;
+    if !status.success() {
+        bail!("{what} failed");
+    }
+    Ok(())
+}
+
+/// Every one of our crates' normal dependencies on another of ours, checked against [`ALLOWED`].
+fn dependency_rule() -> Result<()> {
+    println!("==> the dependency rule");
+    let out = Command::new(cargo()).args(["metadata", "--format-version", "1", "--no-deps"]).output()?;
+    if !out.status.success() {
+        bail!("cargo metadata failed");
+    }
+    let meta: Value = serde_json::from_slice(&out.stdout)?;
+    let allowed: BTreeMap<&str, &[&str]> = ALLOWED.iter().copied().collect();
+    let mut broken = Vec::new();
+    for p in meta["packages"].as_array().context("no packages")? {
+        let name = p["name"].as_str().unwrap_or_default();
+        let Some(may) = allowed.get(name) else {
+            broken.push(format!("{name} is not in xtask's ALLOWED table: say what it may depend on"));
+            continue;
+        };
+        for d in p["dependencies"].as_array().into_iter().flatten() {
+            let dep = d["name"].as_str().unwrap_or_default();
+            let normal = d["kind"].is_null();
+            if normal && dep.starts_with("rehearse-") && !may.contains(&dep) {
+                broken.push(format!("{name} depends on {dep}, which the architecture does not allow"));
+            }
+        }
+    }
+    if !broken.is_empty() {
+        for b in &broken {
+            eprintln!("  {b}");
+        }
+        bail!("the dependency rule is broken");
+    }
+    Ok(())
+}
+
+/// The repo's root: xtask lives one folder down.
+fn root() -> std::path::PathBuf {
+    let here = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    here.parent().map(std::path::Path::to_path_buf).unwrap_or(here)
+}
+
+/// Runs Flutter's `flutter` or `dart`, found on the PATH (on Windows, as
+/// the `.bat` files Flutter ships), in `dir` (from the root).
+fn flutter(what: &str, tool: &str, dir: &str, args: &[&str]) -> Result<()> {
+    println!("==> {what}");
+    let program = if cfg!(windows) { format!("{tool}.bat") } else { tool.to_string() };
+    let status = Command::new(&program)
+        .args(args)
+        .current_dir(root().join(dir))
+        .status()
+        .with_context(|| format!("running {program}: is Flutter installed, with its bin folder on the PATH?"))?;
+    if !status.success() {
+        bail!("{what} failed");
+    }
+    Ok(())
+}
+
+/// This machine's desktop, as `flutter build` names it.
+fn desktop() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        _ => "linux",
+    }
+}
+
+/// The Dart driver: its analysis and unit tests, then the example app built
+/// for this desktop with the driver in it, and Rehearse's flows run on it.
+fn driver() -> Result<()> {
+    const PACKAGE: &str = "packages/rehearse_driver";
+    const EXAMPLE: &str = "packages/rehearse_driver/example";
+    flutter("the driver's formatting", "dart", PACKAGE, &["format", "--set-exit-if-changed", "--output=none", "."])?;
+    flutter("the driver's analysis", "flutter", PACKAGE, &["analyze"])?;
+    flutter("the driver's unit tests", "flutter", PACKAGE, &["test"])?;
+    flutter("the example's analysis", "flutter", EXAMPLE, &["analyze"])?;
+    let build = ["build", desktop(), "-t", "lib/main_rehearse.dart"];
+    flutter("the example, built with the driver", "flutter", EXAMPLE, &build)?;
+    let android = android_device();
+    let mut tests = vec!["test", "-p", "rehearse-cli", "--test", "flutter", "--", "--ignored"];
+    if android {
+        let apk = ["build", "apk", "--release", "-t", "lib/main_rehearse.dart"];
+        flutter("the example's APK, built with the driver", "flutter", EXAMPLE, &apk)?;
+    } else {
+        tests.extend(["--skip", "android"]);
+    }
+    run("the example's flows, end to end", &tests)?;
+    if !android {
+        println!("note: no Android device or emulator is attached, so the Android flows were not run");
+    }
+    Ok(())
+}
+
+/// Whether `adb` (from the Android SDK, or on the PATH) has a device ready.
+fn android_device() -> bool {
+    let exe = format!("adb{}", std::env::consts::EXE_SUFFIX);
+    let mut candidates: Vec<std::path::PathBuf> = ["ANDROID_HOME", "ANDROID_SDK_ROOT", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(std::path::PathBuf::from)
+        .map(|p| if p.ends_with("Local") { p.join("Android").join("Sdk") } else { p })
+        .map(|sdk| sdk.join("platform-tools").join(&exe))
+        .collect();
+    if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        for sdk in [home.join("Library/Android/sdk"), home.join("Android/Sdk")] {
+            candidates.push(sdk.join("platform-tools").join(&exe));
+        }
+    }
+    candidates.push(exe.into());
+    candidates.iter().any(|adb| {
+        Command::new(adb).arg("devices").output().is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout).lines().skip(1).any(|l| l.split_whitespace().nth(1) == Some("device"))
+        })
+    })
+}
+
+fn check() -> Result<()> {
+    run("formatting", &["fmt", "--all", "--check"])?;
+    dependency_rule()?;
+    run("lints", &["clippy", "--workspace", "--all-targets", "--quiet", "--", "-D", "warnings"])?;
+    // The end-to-end tests start the fake app as a program, so build every binary first.
+    run("build", &["build", "--workspace", "--quiet"])?;
+    run("tests", &["test", "--workspace", "--quiet"])?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let task = std::env::args().nth(1).unwrap_or_default();
+    let result = match task.as_str() {
+        "check" => check(),
+        "deps" => dependency_rule(),
+        "driver" => driver(),
+        _ => {
+            eprintln!(
+                "usage: cargo xtask <check | deps>\n  check  formatting, the dependency rule, lints, build, tests: what CI runs\n  deps   the dependency rule alone"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => {
+            println!("all good");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("xtask: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -1,0 +1,20 @@
+//! One file per step verb: its arguments, how they are read, how they are
+//! written back. How a step is carried out is the core's, in its own
+//! `steps/` folder, one file per verb as here.
+
+mod gesture;
+mod input;
+mod look;
+mod other;
+mod shared;
+
+pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};
+pub use input::{Erase, Key, SetText, Type};
+pub use look::{NotSee, Read, See};
+pub use other::{Network, Repeat, Retry, Run, Screenshot, Wait};
+pub use shared::{Coord, Direction, PointSpec, StepArgs};
+
+/// Whether a name can be a variable's.
+pub fn check_variable_name(name: &str) -> Result<(), String> {
+    shared::variable_name(name)
+}

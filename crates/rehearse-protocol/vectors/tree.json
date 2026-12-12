@@ -1,0 +1,18 @@
+{
+  "about": "A sign-in screen: a field inside a form, a button with an id, a checkbox",
+  "type": "tree",
+  "json": {
+    "settled": true,
+    "elements": [
+      { "node": 1, "role": "group", "rect": { "x": 0, "y": 0, "width": 400, "height": 600 } },
+      { "node": 2, "parent": 1, "id": "pin", "role": "textField", "label": "PIN", "value": "", "hint": "4 digits",
+        "states": { "enabled": true, "focused": false }, "rect": { "x": 20, "y": 100, "width": 360, "height": 48 },
+        "actions": ["tap", "setText"] },
+      { "node": 3, "parent": 1, "id": "signIn", "role": "button", "label": "Sign in",
+        "states": { "enabled": true }, "rect": { "x": 20, "y": 180, "width": 360, "height": 48 }, "actions": ["tap"] },
+      { "node": 4, "parent": 1, "role": "checkbox", "label": "Remember me",
+        "states": { "enabled": true, "checked": false }, "rect": { "x": 20, "y": 250, "width": 200, "height": 32 } },
+      { "node": 5, "parent": 1, "label": "Off screen", "hidden": true, "rect": { "x": 20, "y": 900, "width": 200, "height": 32 } }
+    ]
+  }
+}

@@ -1,0 +1,253 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use rehearse_flow::steps::{Coord, Direction, PointSpec};
+use rehearse_flow::{Command, Flow, StepKind};
+
+const FULL: &str = r#"
+name: The till sells
+tags: [smoke]
+app:
+  windows: till.exe
+  android: { apk: till.apk, package: dev.rehearse.till }
+  args: ["--server=${server}"]
+  texts: lib/l10n/*.arb
+  data: { windows: ["%APPDATA%/till"] }
+setup:
+  - run: [server, --reset]
+    cwd: server
+  - start: [server]
+    cwd: server
+    ready: { http: "${server}/health", timeout: 20s }
+vars:
+  server: http://localhost:8080
+steps:
+  - tap: { t: till.signIn }
+  - setText: { id: pin, to: 1234 }
+  - tap: { text: Coffee beans 250 g, index: 1 }
+  - tap: { point: "50%,50%" }
+  - doubleTap: { id: logo }
+  - longPress: { id: row, duration: 1s }
+  - swipe: left
+  - swipe: { start: "10,10", end: "100,10", duration: 300ms }
+  - swipe: { from: { id: card }, direction: up }
+  - scroll: { until: { text: Tea } }
+  - scroll: up
+  - type: "hello"
+  - erase: 4
+  - key: ctrl+s
+  - see: { t: till.sale.paid, inside: { id: receipt } }
+    timeout: 20s
+  - notSee: { text: "/Error.*/" }
+  - read: { id: total, as: total }
+  - screenshot: receipts/after-sale
+  - wait: 500ms
+  - network: offline
+  - network: online
+  - run: [tool, --check]
+  - run: { command: { windows: [cmd, /c, ver], unix: [uname] }, as: os }
+  - repeat:
+      times: 3
+      while: { see: { id: more } }
+      steps:
+        - tap: { id: more }
+  - retry:
+      times: 2
+      steps:
+        - tap: { id: sync }
+    label: Sync, tried again
+    optional: true
+  - tap: { id: help }
+    when: { platform: windows }
+  - tap: { id: next }
+    when: "${count > 2}"
+teardown:
+  - tap: { id: signOut }
+"#;
+
+#[test]
+fn a_full_flow_reads() {
+    let flow = Flow::from_yaml(FULL).unwrap();
+    assert_eq!(flow.name, "The till sells");
+    assert_eq!(flow.steps.len(), 27);
+    assert_eq!(flow.setup.len(), 2);
+    let verbs: Vec<&str> = flow.steps.iter().map(|s| s.kind.verb()).collect();
+    assert_eq!(&verbs[..3], &["tap", "setText", "tap"]);
+
+    let StepKind::SetText(s) = &flow.steps[1].kind else { panic!() };
+    assert_eq!(s.to.as_str(), "1234", "a number to type is text");
+
+    let StepKind::Tap(t) = &flow.steps[3].kind else { panic!() };
+    assert!(t.selector.is_empty());
+    assert_eq!(t.point, Some(PointSpec { x: Coord::Percent(50.0), y: Coord::Percent(50.0) }));
+
+    let StepKind::Swipe(s) = &flow.steps[6].kind else { panic!() };
+    assert_eq!(s.direction, Some(Direction::Left));
+
+    let see = &flow.steps[14];
+    assert_eq!(see.timeout.unwrap().0.as_secs(), 20);
+
+    let retry = &flow.steps[24];
+    assert!(retry.optional);
+    assert_eq!(retry.label.as_deref(), Some("Sync, tried again"));
+    assert_eq!(retry.kind.inner_steps().len(), 1);
+
+    let StepKind::Run(r) = &flow.steps[22].kind else { panic!() };
+    assert!(matches!(r.command, Command::PerOs { .. }));
+    assert_eq!(r.into.as_deref(), Some("os"));
+}
+
+#[test]
+fn a_flow_written_back_reads_the_same() {
+    let flow = Flow::from_yaml(FULL).unwrap();
+    let yaml = flow.to_yaml().unwrap();
+    let again = Flow::from_yaml(&yaml).unwrap_or_else(|e| panic!("{e}\n---\n{yaml}"));
+    assert_eq!(flow, again);
+}
+
+#[test]
+fn every_verb_is_listed_once() {
+    let mut verbs = StepKind::VERBS.to_vec();
+    verbs.sort();
+    verbs.dedup();
+    assert_eq!(verbs.len(), StepKind::VERBS.len());
+}
+
+fn error(yaml: &str) -> String {
+    match Flow::from_yaml(yaml) {
+        Ok(_) => panic!("expected an error for:\n{yaml}"),
+        Err(e) => e.to_string(),
+    }
+}
+
+fn one_step(step: &str) -> String {
+    error(&format!("name: x\napp: {{ windows: a.exe }}\nsteps:\n  - {step}\n"))
+}
+
+#[test]
+fn a_misspelt_verb_is_named_with_the_nearest() {
+    let e = one_step("tapp: { id: pay }");
+    assert!(e.contains("`tapp` is not a step. Did you mean `tap`?"), "{e}");
+}
+
+#[test]
+fn errors_say_where() {
+    let e = error("name: x\napp: { windows: a.exe }\nsteps:\n  - tap: { id: pay }\n  - tapp: { id: pay }\n");
+    assert!(e.starts_with("line "), "{e}");
+}
+
+#[test]
+fn a_step_has_one_verb() {
+    let e = one_step("{ tap: { id: a }, see: { id: b } }");
+    assert!(e.contains("has `tap` and `see`"), "{e}");
+}
+
+#[test]
+fn a_step_without_a_verb() {
+    let e = one_step("{ timeout: 2s }");
+    assert!(e.contains("no verb"), "{e}");
+}
+
+#[test]
+fn an_unknown_selector_key_lists_the_real_ones() {
+    let e = one_step("tap: { name: pay }");
+    assert!(e.contains("`name` is not a selector key") && e.contains("leftOf"), "{e}");
+}
+
+#[test]
+fn set_text_needs_to_and_a_selector() {
+    assert!(one_step("setText: { id: pin }").contains("needs `to`"));
+    assert!(one_step("setText: { to: x }").contains("needs a selector"));
+}
+
+#[test]
+fn a_bad_regular_expression_is_caught() {
+    let e = one_step("see: { text: \"/a(/\" }");
+    assert!(e.contains("is not a regular expression"), "{e}");
+}
+
+#[test]
+fn ref_stands_alone() {
+    let e = one_step("tap: { ref: e1, id: pay }");
+    assert!(e.contains("`ref` names one element by itself"), "{e}");
+}
+
+#[test]
+fn screenshot_names_stay_inside_the_results() {
+    for bad in ["../x", "/etc/x", "a/../../b", ".hidden", "a\\\\b", "C:/x"] {
+        let e = one_step(&format!("screenshot: \"{bad}\""));
+        assert!(e.contains("can't be a screenshot's name"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn a_length_of_time_needs_its_unit() {
+    let e = one_step("wait: 500");
+    assert!(e.contains("needs a unit"), "{e}");
+}
+
+#[test]
+fn retry_and_repeat_have_bounds() {
+    assert!(one_step("retry: { times: 0, steps: [ { tap: { id: a } } ] }").contains("1 to 10"));
+    assert!(one_step("repeat: { steps: [ { tap: { id: a } } ] }").contains("needs `times`, `while`"));
+}
+
+#[test]
+fn swipe_takes_a_direction_or_two_points() {
+    assert!(one_step("swipe: { start: \"1,1\" }").contains("both `start` and `end`"));
+    assert!(one_step("swipe: { direction: up, start: \"1,1\", end: \"2,2\" }").contains("not both"));
+    assert!(one_step("swipe: sideways").contains("not a direction"));
+}
+
+#[test]
+fn keys_are_checked() {
+    assert!(one_step("key: hyper+s").contains("not a modifier"));
+    assert!(one_step("key: enterr").contains("is not a key"));
+    for good in ["enter", "ctrl+shift+s", "f5", "a"] {
+        let yaml = format!("name: x\napp: {{ windows: a.exe }}\nsteps:\n  - key: \"{good}\"\n");
+        Flow::from_yaml(&yaml).unwrap_or_else(|e| panic!("{good}: {e}"));
+    }
+}
+
+#[test]
+fn a_command_is_a_list() {
+    assert!(one_step("run: \"server --reset\"").contains("write `[server, --reset]`"));
+    assert!(one_step("run: []").contains("a command is a list"));
+}
+
+#[test]
+fn several_apps_need_on() {
+    let base = "name: x\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n";
+    let e = error(&format!("{base}  - tap: {{ id: x }}\n"));
+    assert!(e.contains("needs `on:`"), "{e}");
+    let e = error(&format!("{base}  - on: c\n    tap: {{ id: x }}\n"));
+    assert!(e.contains("`on: c` names no app; the apps are: a, b"), "{e}");
+    Flow::from_yaml(&format!("{base}  - on: a\n    tap: {{ id: x }}\n  - wait: 1s\n")).unwrap();
+}
+
+#[test]
+fn steps_held_by_others_are_checked_too() {
+    let e = error(
+        "name: x\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n  - repeat: { times: 2, steps: [ { tap: { id: x } } ] }\n",
+    );
+    assert!(e.contains("needs `on:`"), "{e}");
+}
+
+#[test]
+fn the_flows_shape_is_checked() {
+    assert!(error("name: x\nsteps: []\n").contains("at least one step"));
+    assert!(error("name: x\nsteps:\n  - tap: { id: a }\n").contains("flow has no `app:`"));
+    assert!(
+        error("name: x\napp: { windows: a }\napps: { b: { windows: b } }\nsteps:\n  - wait: 1s\n").contains("not both")
+    );
+    assert!(error("name: x\napp: {}\nsteps:\n  - wait: 1s\n").contains("has no build"));
+    assert!(
+        error("name: x\napp: { windows: a }\nsetup:\n  - run: [a]\n    ready: { port: 1 }\nsteps:\n  - wait: 1s\n")
+            .contains("`ready` goes with `start`")
+    );
+    assert!(
+        error("name: x\napp: { windows: a }\nvars: { 1x: 2 }\nsteps:\n  - wait: 1s\n")
+            .contains("can't be a variable's name")
+    );
+    assert!(
+        error("name: x\napp: { windows: a }\nsurprise: 1\nsteps:\n  - wait: 1s\n").contains("unknown field `surprise`")
+    );
+}

@@ -1,0 +1,4 @@
+/target
+# Where runs write their results, in any workspace; not the crate that writes them.
+rehearse-results/
+!/crates/rehearse-results/

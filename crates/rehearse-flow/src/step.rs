@@ -1,0 +1,245 @@
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::SerializeMap};
+use serde_yaml_ng::{Mapping, Value};
+
+use crate::steps::*;
+use crate::{Dur, Selector, Text};
+
+/// Declares every step verb once. From this list come the `StepKind` type
+/// the rest of the code matches on, the parser, and the list of verbs that
+/// the CLI, MCP and the docs show. A verb with no file in the core's
+/// `steps/` does not compile, because the core's match would have a gap.
+macro_rules! steps {
+    ($($verb:literal => $name:ident),* $(,)?) => {
+        /// What a step does: its verb and the verb's own arguments.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum StepKind { $($name($name)),* }
+
+        impl StepKind {
+            /// Every verb, as a flow spells it.
+            pub const VERBS: &'static [&'static str] = &[$($verb),*];
+
+            pub fn verb(&self) -> &'static str {
+                match self { $(StepKind::$name(_) => $verb),* }
+            }
+
+            fn parse(verb: &str, args: Value) -> Result<Self, String> {
+                match verb {
+                    $($verb => <$name as StepArgs>::parse(args).map(StepKind::$name),)*
+                    other => Err(unknown_verb(other)),
+                }
+            }
+
+            fn args_value(&self) -> Result<Value, String> {
+                match self { $(StepKind::$name(a) => a.to_value(),)* }
+            }
+
+            /// The steps this one holds (`repeat`, `retry`), for checks that walk a flow.
+            pub fn inner_steps(&self) -> &[Step] {
+                match self { $(StepKind::$name(a) => a.inner_steps(),)* }
+            }
+        }
+    };
+}
+
+steps! {
+    "tap" => Tap,
+    "doubleTap" => DoubleTap,
+    "longPress" => LongPress,
+    "swipe" => Swipe,
+    "scroll" => Scroll,
+    "setText" => SetText,
+    "type" => Type,
+    "erase" => Erase,
+    "key" => Key,
+    "see" => See,
+    "notSee" => NotSee,
+    "read" => Read,
+    "screenshot" => Screenshot,
+    "wait" => Wait,
+    "network" => Network,
+    "run" => Run,
+    "repeat" => Repeat,
+    "retry" => Retry,
+}
+
+fn unknown_verb(verb: &str) -> String {
+    let nearest = StepKind::VERBS
+        .iter()
+        .map(|v| (strsim::jaro_winkler(&verb.to_lowercase(), &v.to_lowercase()), *v))
+        .filter(|(score, _)| *score > 0.8)
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    match nearest {
+        Some((_, v)) => format!("`{verb}` is not a step. Did you mean `{v}`?"),
+        None => format!("`{verb}` is not a step. The steps are: {}", StepKind::VERBS.join(", ")),
+    }
+}
+
+/// When a step runs. Every key given must hold.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Condition {
+    /// Something matches now (looked at once, not waited for).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub see: Option<Selector>,
+    /// Nothing matches now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_see: Option<Selector>,
+    /// `windows`, `macos`, `linux`, `android`, `ios` or `web`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// A `${…}` expression that must be true.
+    #[serde(default, rename = "true", skip_serializing_if = "Option::is_none")]
+    pub expression: Option<Text>,
+}
+
+pub(crate) fn condition_from_value(v: Value) -> Result<Condition, String> {
+    Condition::from_value(v)
+}
+
+impl Condition {
+    fn from_value(v: Value) -> Result<Self, String> {
+        match v {
+            // `when: ${attempts < 3}`
+            Value::String(s) => Ok(Condition { expression: Some(Text(s)), ..Default::default() }),
+            v @ Value::Mapping(_) => {
+                let c: Condition = serde_yaml_ng::from_value(v).map_err(|e| e.to_string())?;
+                if c == Condition::default() {
+                    return Err("a condition needs `see`, `notSee`, `platform` or an expression".into());
+                }
+                for s in [&c.see, &c.not_see].into_iter().flatten() {
+                    s.validate()?;
+                }
+                Ok(c)
+            }
+            other => Err(format!("a condition is a map or a `${{…}}` expression, not {}", crate::values::kind(&other))),
+        }
+    }
+}
+
+/// One step of a flow: a verb, and the keys beside it that say how it runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub kind: StepKind,
+    /// Which app, when the flow has several.
+    pub on: Option<String>,
+    /// How long to wait for the step's selector.
+    pub timeout: Option<Dur>,
+    /// How long to let the screen settle first.
+    pub settle: Option<Dur>,
+    /// Only when this holds; skipped otherwise.
+    pub when: Option<Condition>,
+    /// Its name in the report, in place of its values.
+    pub label: Option<String>,
+    /// A failure is a warning, and the flow goes on.
+    pub optional: bool,
+}
+
+impl Step {
+    /// The keys that may sit beside a step's verb.
+    pub const MODIFIERS: &'static [&'static str] = &["on", "timeout", "settle", "when", "label", "optional"];
+
+    pub fn new(kind: StepKind) -> Self {
+        Step { kind, on: None, timeout: None, settle: None, when: None, label: None, optional: false }
+    }
+
+    fn from_mapping(map: Mapping) -> Result<Self, String> {
+        let mut verb: Option<(String, Value)> = None;
+        let mut step_on = None;
+        let mut timeout = None;
+        let mut settle = None;
+        let mut when = None;
+        let mut label = None;
+        let mut optional = false;
+        for (k, v) in map {
+            let Value::String(key) = k else { return Err("a step's keys are words".into()) };
+            match key.as_str() {
+                "on" => step_on = Some(string(v, "on")?),
+                "timeout" => timeout = Some(dur(v, "timeout")?),
+                "settle" => settle = Some(dur(v, "settle")?),
+                "when" => when = Some(Condition::from_value(v)?),
+                "label" => label = Some(string(v, "label")?),
+                "optional" => {
+                    optional = match v {
+                        Value::Bool(b) => b,
+                        _ => return Err("`optional` is true or false".into()),
+                    }
+                }
+                _ => {
+                    if let Some((first, _)) = &verb {
+                        return Err(format!(
+                            "a step has one verb, and this one has `{first}` and `{key}`. Beside the verb go only: {}",
+                            Step::MODIFIERS.join(", ")
+                        ));
+                    }
+                    verb = Some((key, v));
+                }
+            }
+        }
+        let Some((verb, args)) = verb else {
+            return Err(format!("this step has no verb. The steps are: {}", StepKind::VERBS.join(", ")));
+        };
+        let kind = StepKind::parse(&verb, args)
+            .map_err(|e| if e.starts_with('`') && e.contains("is not a step") { e } else { format!("{verb}: {e}") })?;
+        Ok(Step { kind, on: step_on, timeout, settle, when, label, optional })
+    }
+
+    /// The step as a flow would write it.
+    pub fn to_value(&self) -> Result<Value, String> {
+        let mut map = Mapping::new();
+        if let Some(on) = &self.on {
+            map.insert("on".into(), on.clone().into());
+        }
+        map.insert(self.kind.verb().into(), self.kind.args_value()?);
+        if let Some(t) = &self.timeout {
+            map.insert("timeout".into(), t.to_string().into());
+        }
+        if let Some(t) = &self.settle {
+            map.insert("settle".into(), t.to_string().into());
+        }
+        if let Some(w) = &self.when {
+            map.insert("when".into(), serde_yaml_ng::to_value(w).map_err(|e| e.to_string())?);
+        }
+        if let Some(l) = &self.label {
+            map.insert("label".into(), l.clone().into());
+        }
+        if self.optional {
+            map.insert("optional".into(), true.into());
+        }
+        Ok(Value::Mapping(map))
+    }
+}
+
+fn string(v: Value, key: &str) -> Result<String, String> {
+    match v {
+        Value::String(s) => Ok(s),
+        other => Err(format!("`{key}` is text, not {}", crate::values::kind(&other))),
+    }
+}
+
+fn dur(v: Value, key: &str) -> Result<Dur, String> {
+    serde_yaml_ng::from_value(v).map_err(|e| format!("`{key}`: {e}"))
+}
+
+impl<'de> Deserialize<'de> for Step {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::Mapping(map) => Step::from_mapping(map).map_err(D::Error::custom),
+            other => Err(D::Error::custom(format!(
+                "a step is a map with one verb, such as `tap: {{ id: pay }}`, not {}",
+                crate::values::kind(&other)
+            ))),
+        }
+    }
+}
+
+impl Serialize for Step {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let v = self.to_value().map_err(serde::ser::Error::custom)?;
+        let Value::Mapping(map) = v else { return Err(serde::ser::Error::custom("a step writes as a map")) };
+        let mut out = s.serialize_map(Some(map.len()))?;
+        for (k, v) in &map {
+            out.serialize_entry(k, v)?;
+        }
+        out.end()
+    }
+}

@@ -1,0 +1,2 @@
+{ "about": "A node that has gone", "type": "rpc",
+  "json": { "jsonrpc": "2.0", "id": 7, "error": { "code": -32000, "message": "node 3 is no longer on screen", "data": { "code": "stale_ref" } } } }

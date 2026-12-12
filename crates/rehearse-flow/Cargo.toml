@@ -1,0 +1,18 @@
+[package]
+name = "rehearse-flow"
+description = "What a person writes for Rehearse: flows, selectors and the list of steps. Reads YAML and validates it; no other I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+serde_yaml_ng.workspace = true
+strsim.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
