@@ -2,11 +2,11 @@
 
 Rehearse runs an app through flows, steps written in YAML, and checks what it shows and what its backend recorded. Its first driver sits inside a Flutter app's test build, so one flow runs the same on Windows, macOS, Linux, Android, iOS and the web. Claude Code and other agents use it through an MCP server: an agent explores the running app, writes the flow, and the flow then replays with no agent in the loop, in CI or on a laptop.
 
-Status: design, before v0.1. Licence: Apache-2.0.
+Status: design, before v0.1. Licence: AGPL-3.0 for the runner, CLI and MCP server; MPL-2.0 for the Dart driver (see the README).
 
 ## Why
 
-- **Desktop.** Maestro, the closest tool, doesn't drive Flutter desktop apps. Flutter's own `integration_test` does, but its tests are Dart compiled into the app, rebuilt on each change, and no agent can poke at the app between steps.
+- **Desktop.** Flutter apps run on Windows, macOS and Linux as well as phones, and the tools that drive apps from outside mostly stop at phones. Flutter's own `integration_test` reaches desktops, but its tests are Dart compiled into the app, rebuilt on each change, and no agent can poke at the app between steps.
 - **Agents.** An agent writing a UI test today guesses at the screen. Rehearse gives it the app's element tree and a screenshot at every step, and the same calls the flow will make, so what it writes is what it saw work.
 - **The whole job.** A sale at a till is only done when the server holds it. Flows start the backend, seed it, drive the app, and check the backend's API in the same file.
 - **Several people, real screens.** Many journeys take two people: one asks, another approves on their own device, sometimes through the device's own PIN prompt. Tests that script one side away miss the part most likely to break, and tools that find buttons by their words break when the words change. Rehearse runs several apps in one flow, finds what the app shows by stable ids or translation keys, and drives the system's own screens too.
@@ -31,8 +31,8 @@ Status: design, before v0.1. Licence: Apache-2.0.
 
 | Part | Language | Published as |
 | --- | --- | --- |
-| Driver | Dart | `rehearse_driver` on pub.dev |
-| Runner and CLI | Rust | crate `rehearse-cli` (command `rehearse`), and a binary per OS on GitHub Releases |
+| Driver | Dart | `rehearse_driver` on pub.dev, under MPL-2.0 |
+| Runner and CLI | Rust | crate `rehearse-cli` (command `rehearse`), and a binary per OS on GitHub Releases, under AGPL-3.0 |
 | MCP server | Rust | `rehearse mcp`, a subcommand of the same binary |
 | Flow schema | JSON Schema | `schema/flow.schema.json`, for editors and agents |
 
@@ -182,12 +182,39 @@ A device's screen lock and its settings (animations off, the keyboard's suggesti
 | `rehearse inspect` | Starts the app and prints its tree as it changes: for people writing a flow by hand |
 | `rehearse mcp` | The MCP server, over stdio |
 | `rehearse check [paths…]` | Validates flows against the schema, without running them |
+| `rehearse session …`, `tree`, `tap`, `see`, `http`, `steps` | A session an agent explores in, as below |
+| `rehearse schema`, `rehearse help --json` | The flow schema and the commands, for agents |
 
-Launching: a desktop app by its executable; Android by `adb install` and `am start` with the run's address and token passed through `adb reverse`. Every step's result, timing, screenshot and the app's logs go to `rehearse-results/<run>/`:
+Every command takes `--json`.
 
+Launching: a desktop app by its executable; Android by `adb install` and `am start` with the run's address and token passed through `adb reverse`. What a run did goes to `rehearse-results/<run>/` (see Results), with `report.html`, the steps and their screenshots, for people.
+
+## Built for Agents
+
+One core, three ways in, each complete on its own:
+
+| Way in | For | What it gives |
+| --- | --- | --- |
+| The CLI | Agents with a shell, CI, people | Every command, with `--json` (JSON Lines while it runs), stable exit codes, no prompts |
+| `rehearse mcp` | Agents that use tools | The same calls as MCP tools, with the app kept open between calls |
+| The skill | Any agent that reads instructions | `skills/rehearse/SKILL.md`: how to explore, draft, run and fix a flow, with the commands for each step |
+
+- **Sessions in the CLI too.** `rehearse session start` starts an app (and a flow's setup) and prints a session id; `rehearse tree`, `rehearse tap`, `rehearse see`, `rehearse http` and `rehearse steps` act on it; `rehearse session stop` ends it. An agent without MCP explores exactly as one with it.
+- **The loop an agent follows**, which the skill teaches: start a session, read the tree, act, read what changed; `steps` turns what it did into a flow; `rehearse test` runs that flow from a fresh start; on failure it reads the step's bundle (the step, the error, the tree, the screen, the log) and fixes the flow or reports the app's fault.
+- **Small answers.** The tree comes compact (one line per element: a short ref such as `e12`, role, label, value, id), and after an action only what changed. A ref holds for the session, so an agent says `tap e12` without writing a selector; `steps` writes the selector the ref was found by. Screenshots come when asked for, or with a failure.
+- **Errors that say what to do.** A selector that matches nothing names the nearest matches; one that matches several names them and suggests an `index` or a relation; a flow that fails `rehearse check` says which line and why.
+- **Discoverable.** `rehearse schema` prints the flow schema, `rehearse help --json` the commands and their options, so an agent needs nothing but the binary.
+
+## Results
+
+Every run, from `rehearse test` or a session, writes `rehearse-results/<run>/`:
+
+- `run.json`: the run, versioned (`rehearse-results/1`): the flows, each step with its status, timing, the selector it used, its screenshot and its log lines, and the device and versions it ran on;
+- `events.jsonl`: the same as it happened, one event per line, which `--json` prints too;
 - `junit.xml`, for any CI;
-- `report.html`, the steps with their screenshots;
-- per failed step, a bundle an agent can read: `step.json` (the step, its selector, the error), `tree.json` (the settled tree), `screen.png`, and `log.txt`.
+- per failed step, its bundle: `step.json`, `tree.json`, `screen.png`, `log.txt`.
+
+`run.json` and `events.jsonl` are the contract everything else reads, and change only with their version: the HTML report, an agent, and later a GUI.
 
 ## The MCP Server
 
@@ -222,6 +249,8 @@ crates/
 packages/
   rehearse_driver/            # the Dart driver, on pub.dev
 schema/flow.schema.json
+schema/results.schema.json
+skills/rehearse/SKILL.md      # the skill agents read
 examples/
   shop/                       # a till app (Flutter, desktop and Android) and its small server
   team/                       # two apps, a manager's and staff's (Flutter, Android)
@@ -233,14 +262,14 @@ docs/
 
 ## v0.1
 
-Done when the example apps' flows pass from `rehearse test`: the shop till on Windows against its local server (an offline sale, synced, checked through the server's API), and the team apps on an Android emulator (two people on one device, an invitation code passed from one app to the other, a manager's approval through the device's PIN prompt); and an agent in Claude Code can write a working flow for an example app through `rehearse mcp`.
+Done when the example apps' flows pass from `rehearse test`: the shop till on Windows against its local server (an offline sale, synced, checked through the server's API), and the team apps on an Android emulator (two people on one device, an invitation code passed from one app to the other, a manager's approval through the device's PIN prompt); and an agent in Claude Code can write a working flow for an example app, through `rehearse mcp` and through the CLI with the skill.
 
 1. The protocol crate, with its vectors.
 2. The driver: hello, tree, find, act (tap, setText, scroll, key), wait, screenshot, network, logs; tested against the example apps with `flutter test`.
 3. The runner on desktop (Windows, macOS, Linux): launching, setup and teardown, the steps above, `http`, reports.
 4. Android: `adb` launching and `adb reverse`, two users on one device, the device's settings, and `system:` steps through UIAutomator.
 5. Several apps in one flow (`apps:`, `on:`, `read`), and `t` selectors through the app's `texts`.
-6. `rehearse mcp`, with `steps_so_far`.
+6. Agents: `rehearse mcp` with `steps_so_far`, the CLI's sessions and `--json`, `run.json` and `events.jsonl`, and the skill.
 7. CI on GitHub Actions, releases per OS, `rehearse_driver` on pub.dev. Then the repo goes public.
 
 ## Later
@@ -249,3 +278,4 @@ Done when the example apps' flows pass from `rehearse test`: the shop till on Wi
 - Video of a run, devices in parallel, sharding a suite.
 - Drivers for apps not built with Flutter, behind the same protocol: Windows UI Automation, macOS AX, Android UIAutomator, iOS XCUITest.
 - Recording a flow from a person's taps (`rehearse record`).
+- A GUI, reading only `run.json` and `events.jsonl`: first `rehearse ui`, a local web page over the results folder (runs, steps with their screens and trees, a flow's history and its flaky steps); then a website where a team's CI runs collect, for tracking them over time.
