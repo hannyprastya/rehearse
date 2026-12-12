@@ -1,0 +1,529 @@
+//! An Android device, through `adb`, as a Rehearse device.
+//!
+//! An app is installed from its APK (again only when the APK changed), its
+//! data cleared with `pm clear`, and started with `am start`, which carries
+//! the run's settings as extras in the launch intent, for the driver's Android
+//! part to read. The driver dials the run's
+//! port on the device's `localhost`, which `adb reverse` carries to this
+//! machine. What the app logs comes from `logcat`, for its process alone.
+//!
+//! While an app runs, the device's animations are off, so screens settle
+//! as soon as they are drawn; they are put back when it stops.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
+
+use async_trait::async_trait;
+use rehearse_flow::AppSpec;
+use rehearse_ports::{Device, DeviceError, Launch, Running};
+use rehearse_protocol::launch;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Child;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The longest one `adb` command may take. Installing a large APK is the slow one.
+const ADB_LIMIT: Duration = Duration::from_secs(180);
+
+/// The intent extra the app's own arguments travel in.
+const ARGS_EXTRA: &str = "REHEARSE_ARGS";
+
+/// The device shell's line that starts an app with the run's settings.
+///
+/// They travel as intent extras, which the driver's Android part reads: a
+/// release build of Flutter hands Dart's entry point the intent's own
+/// arguments (`dart_entrypoint_args`) only when the app sent the intent itself.
+pub fn start_command(activity: &str, url: &str, token: &str, name: &str, args: &[String]) -> String {
+    let mut line = format!(
+        "am start -W -n {} --es {} {} --es {} {} --es {} {}",
+        shell_quote(activity),
+        launch::URL,
+        shell_quote(url),
+        launch::TOKEN,
+        shell_quote(token),
+        launch::NAME,
+        shell_quote(name),
+    );
+    if !args.is_empty() {
+        line.push_str(&format!(" --esal {ARGS_EXTRA} {}", shell_quote(&string_list(args))));
+    }
+    line
+}
+
+/// The settings that make a device's animations run, each `0` while an app runs.
+const ANIMATIONS: [&str; 3] = ["window_animation_scale", "transition_animation_scale", "animator_duration_scale"];
+
+/// The `adb` program.
+#[derive(Debug, Clone)]
+pub struct Adb {
+    program: PathBuf,
+}
+
+impl Adb {
+    pub fn new(program: PathBuf) -> Self {
+        Self { program }
+    }
+
+    /// `adb` from the Android SDK: `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, the
+    /// SDK's usual place for this OS, else the PATH.
+    pub fn find() -> Option<Self> {
+        let exe = format!("adb{}", std::env::consts::EXE_SUFFIX);
+        let mut sdks: Vec<PathBuf> =
+            ["ANDROID_HOME", "ANDROID_SDK_ROOT"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            sdks.push(PathBuf::from(local).join("Android").join("Sdk"));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            sdks.push(home.join("Library").join("Android").join("sdk"));
+            sdks.push(home.join("Android").join("Sdk"));
+        }
+        sdks.into_iter()
+            .map(|sdk| sdk.join("platform-tools").join(&exe))
+            .find(|p| p.is_file())
+            .or_else(|| rehearse_process::resolve("adb", Path::new(".")).ok())
+            .map(Self::new)
+    }
+
+    /// Runs `adb [-s serial] args…` to its end and returns what it printed.
+    pub async fn run(&self, serial: Option<&str>, args: &[&str]) -> Result<String, DeviceError> {
+        let mut all: Vec<String> = Vec::new();
+        if let Some(s) = serial {
+            all.extend(["-s".to_string(), s.to_string()]);
+        }
+        all.extend(args.iter().map(|a| a.to_string()));
+        let cwd = std::env::temp_dir();
+        let out = tokio::time::timeout(ADB_LIMIT, rehearse_process::command(&self.program, &all, &cwd).output())
+            .await
+            .map_err(|_| DeviceError(format!("`adb {}` took over {}s", args.join(" "), ADB_LIMIT.as_secs())))?
+            .map_err(|e| DeviceError(format!("can't run {}: {e}", self.program.display())))?;
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        if !out.status.success() {
+            return Err(DeviceError(format!("`adb {}` failed: {}", args.join(" "), text.trim())));
+        }
+        Ok(text)
+    }
+
+    /// The serials of the devices ready to use.
+    pub async fn devices(&self) -> Result<Vec<String>, DeviceError> {
+        Ok(parse_devices(&self.run(None, &["devices"]).await?))
+    }
+}
+
+/// The serials `adb devices` lists as ready (not offline, not unauthorized).
+pub fn parse_devices(out: &str) -> Vec<String> {
+    out.lines()
+        .skip_while(|l| !l.starts_with("List of devices"))
+        .skip(1)
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace();
+            match (parts.next(), parts.next()) {
+                (Some(serial), Some("device")) => Some(serial.to_string()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// One argument for the device's shell, which `adb shell` hands a single line to.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// A list for `am start --esal`, which splits on commas: each comma in a value escaped.
+pub fn string_list(values: &[String]) -> String {
+    values.iter().map(|v| v.replace(',', "\\,")).collect::<Vec<_>>().join(",")
+}
+
+/// The port in a WebSocket address such as `ws://127.0.0.1:4100/`.
+pub fn port_of(url: &str) -> Option<u16> {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?']).next()?;
+    authority.rsplit_once(':')?.1.parse().ok()
+}
+
+/// What the device says of why it can't start an app now, if anything:
+/// from `dumpsys user` and `dumpsys trust`.
+pub fn locked_reason(users: &str, trust: &str) -> Option<String> {
+    if users.contains("RUNNING_LOCKED") {
+        return Some(
+            "the device has not been unlocked since it started, so Android starts no app: unlock it once \
+             (or, for an emulator, use one with no screen lock)"
+                .into(),
+        );
+    }
+    if trust.contains("deviceLocked=1") {
+        return Some("the device's screen is locked: unlock it, or remove its screen lock".into());
+    }
+    None
+}
+
+/// The shell line that puts a global setting back as it was: `settings get`
+/// says `null` for one never set, which must be deleted, not set to `null`.
+pub fn restore_setting(name: &str, was: &str) -> String {
+    if was == "null" {
+        format!("settings delete global {name}")
+    } else {
+        format!("settings put global {name} {}", shell_quote(was))
+    }
+}
+
+/// The activity a launcher starts, from `cmd package resolve-activity --brief`.
+pub fn parse_activity(out: &str) -> Option<String> {
+    out.lines().map(str::trim).rfind(|l| l.contains('/') && !l.contains(' ')).map(str::to_string)
+}
+
+/// An Android device or emulator, by its serial.
+#[derive(Debug)]
+pub struct AndroidDevice {
+    adb: Adb,
+    serial: String,
+    /// The APKs installed by this run, by package: their size and time, so a
+    /// changed build is installed again.
+    installed: Mutex<BTreeMap<String, (u64, Option<SystemTime>)>>,
+}
+
+impl AndroidDevice {
+    pub fn new(adb: Adb, serial: String) -> Self {
+        Self { adb, serial, installed: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// Every device `adb` has ready, or only `$ANDROID_SERIAL` when it is set.
+    /// None when there is no `adb`.
+    pub async fn connected() -> Vec<AndroidDevice> {
+        let Some(adb) = Adb::find() else { return Vec::new() };
+        let serials = adb.devices().await.unwrap_or_default();
+        let only = std::env::var("ANDROID_SERIAL").ok();
+        serials
+            .into_iter()
+            .filter(|s| only.as_deref().is_none_or(|o| o == s))
+            .map(|s| AndroidDevice::new(adb.clone(), s))
+            .collect()
+    }
+
+    pub fn serial(&self) -> &str {
+        &self.serial
+    }
+
+    async fn adb(&self, args: &[&str]) -> Result<String, DeviceError> {
+        self.adb.run(Some(&self.serial), args).await
+    }
+
+    async fn shell(&self, line: &str) -> Result<String, DeviceError> {
+        self.adb(&["shell", line]).await
+    }
+
+    fn package(app: &AppSpec) -> Result<&rehearse_flow::AndroidBuild, DeviceError> {
+        app.android.as_ref().ok_or_else(|| DeviceError("the app has no android build".into()))
+    }
+
+    /// Installs the app's APK, unless this run installed the same one already.
+    async fn install(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError> {
+        let build = Self::package(app)?;
+        let apk = if Path::new(&build.apk).is_absolute() { PathBuf::from(&build.apk) } else { base.join(&build.apk) };
+        let meta = std::fs::metadata(&apk).map_err(|_| {
+            DeviceError(format!(
+                "the app's APK is not at {}: build it with `flutter build apk --target lib/main_rehearse.dart`",
+                apk.display()
+            ))
+        })?;
+        let stamp = (meta.len(), meta.modified().ok());
+        if lock(&self.installed).get(&build.package) == Some(&stamp) {
+            return Ok(());
+        }
+        let path = apk.to_string_lossy().to_string();
+        let out = self.adb(&["install", "-r", &path]).await?;
+        if !out.contains("Success") {
+            return Err(DeviceError(format!("installing {}: {}", apk.display(), out.trim())));
+        }
+        lock(&self.installed).insert(build.package.clone(), stamp);
+        Ok(())
+    }
+
+    /// Fails, saying why, when the device can't start an app now.
+    async fn check_unlocked(&self) -> Result<(), DeviceError> {
+        // A swipe-only lock screen goes; one with a PIN stays, and is reported.
+        let _ = self.shell("wm dismiss-keyguard").await;
+        let users = self.shell("dumpsys user").await?;
+        let trust = self.shell("dumpsys trust").await.unwrap_or_default();
+        match locked_reason(&users, &trust) {
+            Some(why) => Err(DeviceError(format!("{}: {why}", self.serial))),
+            None => Ok(()),
+        }
+    }
+
+    /// Turns the animations off; returns what they were, to put back.
+    async fn animations_off(&self) -> Vec<(String, String)> {
+        let mut before = Vec::new();
+        for name in ANIMATIONS {
+            if let Ok(v) = self.shell(&format!("settings get global {name}")).await {
+                let v = v.trim().to_string();
+                if v != "0" && v != "0.0" {
+                    let _ = self.shell(&format!("settings put global {name} 0")).await;
+                    before.push((name.to_string(), v));
+                }
+            }
+        }
+        before
+    }
+
+    async fn pid_of(&self, package: &str) -> Result<Option<u32>, DeviceError> {
+        // `pidof` exits 1 when there is no such process: that is an answer, not a failure.
+        let out = self.shell(&format!("pidof {} || true", shell_quote(package))).await?;
+        Ok(out.split_whitespace().next().and_then(|p| p.parse().ok()))
+    }
+}
+
+#[async_trait]
+impl Device for AndroidDevice {
+    fn platform(&self) -> &str {
+        "android"
+    }
+
+    fn can_run(&self, app: &AppSpec) -> bool {
+        app.android.is_some()
+    }
+
+    async fn clear_state(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError> {
+        // Before anything is installed: a locked device takes the app but won't run it.
+        self.check_unlocked().await?;
+        self.install(app, base).await?;
+        let package = &Self::package(app)?.package;
+        let out = self.shell(&format!("pm clear {}", shell_quote(package))).await?;
+        if !out.contains("Success") {
+            return Err(DeviceError(format!("`pm clear {package}`: {}", out.trim())));
+        }
+        Ok(())
+    }
+
+    async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
+        let package = Self::package(app)?.package.clone();
+        self.check_unlocked().await?;
+        self.install(app, &l.base).await?;
+        let port = port_of(&l.endpoint.url)
+            .ok_or_else(|| DeviceError(format!("no port in the run's address {}", l.endpoint.url)))?;
+        let rule = format!("tcp:{port}");
+        self.adb(&["reverse", &rule, &rule]).await?;
+        self.shell(&format!("am force-stop {}", shell_quote(&package))).await?;
+        let found = self
+            .shell(&format!(
+                "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {}",
+                shell_quote(&package)
+            ))
+            .await?;
+        let activity = parse_activity(&found)
+            .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))?;
+
+        let animations = self.animations_off().await;
+        let line = start_command(&activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
+        let started = self.shell(&line).await?;
+        if started.contains("Error") {
+            return Err(DeviceError(format!("`am start` for {activity}: {}", started.trim())));
+        }
+
+        let mut pid = None;
+        for _ in 0..50 {
+            pid = self.pid_of(&package).await?;
+            if pid.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let pid = pid.ok_or_else(|| DeviceError(format!("{package} started, but no process of it is running")))?;
+
+        let output: Arc<Mutex<VecDeque<String>>> = Default::default();
+        let logcat = self.follow_log(pid, &output);
+        Ok(Box::new(AndroidRunning {
+            device: AndroidDevice::new(self.adb.clone(), self.serial.clone()),
+            package,
+            pid,
+            port,
+            animations,
+            logcat: Mutex::new(logcat),
+            output,
+            stopped: Mutex::new(false),
+        }))
+    }
+
+    async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {
+        for p in ports {
+            let rule = format!("tcp:{p}");
+            self.adb(&["reverse", &rule, &rule]).await?;
+        }
+        Ok(())
+    }
+
+    async fn close_ports(&self, ports: &[u16]) {
+        for p in ports {
+            let _ = self.adb(&["reverse", "--remove", &format!("tcp:{p}")]).await;
+        }
+    }
+}
+
+const KEEP_LINES: usize = 5000;
+
+impl AndroidDevice {
+    /// Follows `logcat` for one process: what the app's Dart code printed
+    /// before the driver connected, and every error (a Java crash among them).
+    fn follow_log(&self, pid: u32, output: &Arc<Mutex<VecDeque<String>>>) -> Option<Child> {
+        let args: Vec<String> =
+            ["-s", &self.serial, "logcat", &format!("--pid={pid}"), "-v", "tag", "flutter:V", "*:E"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        let mut child = rehearse_process::command(&self.adb.program, &args, &std::env::temp_dir()).spawn().ok()?;
+        if let Some(out) = child.stdout.take() {
+            let o = output.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(out).lines();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    if l.starts_with("--------- beginning of") {
+                        continue;
+                    }
+                    let mut q = lock(&o);
+                    if q.len() == KEEP_LINES {
+                        q.pop_front();
+                    }
+                    q.push_back(l);
+                }
+            });
+        }
+        Some(child)
+    }
+}
+
+#[derive(Debug)]
+struct AndroidRunning {
+    device: AndroidDevice,
+    package: String,
+    pid: u32,
+    port: u16,
+    animations: Vec<(String, String)>,
+    logcat: Mutex<Option<Child>>,
+    output: Arc<Mutex<VecDeque<String>>>,
+    stopped: Mutex<bool>,
+}
+
+#[async_trait]
+impl Running for AndroidRunning {
+    fn pid(&self) -> Option<u32> {
+        Some(self.pid)
+    }
+
+    async fn exited(&self) -> Option<String> {
+        if *lock(&self.stopped) {
+            return Some("stopped".into());
+        }
+        match self.device.pid_of(&self.package).await {
+            Ok(Some(p)) if p == self.pid => None,
+            Ok(Some(p)) => Some(format!("its process {} ended, and another ({p}) took its place", self.pid)),
+            Ok(None) => Some(format!("its process {} ended", self.pid)),
+            Err(e) => Some(format!("the device stopped answering: {e}")),
+        }
+    }
+
+    async fn stop(&self) -> Result<(), DeviceError> {
+        {
+            let mut stopped = lock(&self.stopped);
+            if *stopped {
+                return Ok(());
+            }
+            *stopped = true;
+        }
+        let result = self.device.shell(&format!("am force-stop {}", shell_quote(&self.package))).await.map(|_| ());
+        let _ = self.device.adb(&["reverse", "--remove", &format!("tcp:{}", self.port)]).await;
+        for (name, value) in &self.animations {
+            let _ = self.device.shell(&restore_setting(name, value)).await;
+        }
+        let child = lock(&self.logcat).take();
+        if let Some(mut c) = child {
+            let _ = c.kill().await;
+        }
+        result
+    }
+
+    fn take_output(&self) -> Vec<String> {
+        lock(&self.output).drain(..).collect()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devices_ready_to_use() {
+        let out = "* daemon started successfully\nList of devices attached\nemulator-5554\tdevice\n\
+                   R58M\tunauthorized\n192.168.1.4:5555\toffline\nPIXEL7\tdevice product:x model:Pixel_7\n\n";
+        assert_eq!(parse_devices(out), ["emulator-5554", "PIXEL7"]);
+        assert!(parse_devices("List of devices attached\n\n").is_empty());
+    }
+
+    #[test]
+    fn arguments_reach_the_device_shell_as_one_word_each() {
+        assert_eq!(shell_quote("plain"), "'plain'");
+        assert_eq!(shell_quote("it's; rm -rf /"), "'it'\\''s; rm -rf /'");
+        assert_eq!(shell_quote("$HOME `x`"), "'$HOME `x`'");
+    }
+
+    #[test]
+    fn a_list_for_am_start_escapes_its_commas() {
+        let v = vec!["REHEARSE_URL=ws://127.0.0.1:4100/".to_string(), "--names=a,b".to_string()];
+        assert_eq!(string_list(&v), "REHEARSE_URL=ws://127.0.0.1:4100/,--names=a\\,b");
+    }
+
+    #[test]
+    fn the_start_line_carries_the_settings_as_extras() {
+        let line = start_command("dev.x/.MainActivity", "ws://127.0.0.1:4100/", "t0k", "till", &[]);
+        assert_eq!(
+            line,
+            "am start -W -n 'dev.x/.MainActivity' --es REHEARSE_URL 'ws://127.0.0.1:4100/' \
+             --es REHEARSE_TOKEN 't0k' --es REHEARSE_NAME 'till'"
+        );
+        let with_args = start_command("a/.B", "u", "t", "n", &["--server=x".into(), "a,b".into()]);
+        assert!(with_args.ends_with(" --esal REHEARSE_ARGS '--server=x,a\\,b'"), "{with_args}");
+    }
+
+    #[test]
+    fn the_port_of_the_runs_address() {
+        assert_eq!(port_of("ws://127.0.0.1:4100/"), Some(4100));
+        assert_eq!(port_of("ws://127.0.0.1:4100"), Some(4100));
+        assert_eq!(port_of("ws://localhost:80/?a=b"), Some(80));
+        assert_eq!(port_of("ws://127.0.0.1/"), None);
+    }
+
+    #[test]
+    fn a_locked_device_says_so() {
+        let locked = "Users:\n  UserInfo{0:Owner:4c13} running\n    State: RUNNING_LOCKED\n";
+        assert!(locked_reason(locked, "").unwrap().contains("not been unlocked since it started"));
+        let screen = " User \"Owner\" (id=0) (current): trustState=UNTRUSTED, deviceLocked=1, strongAuth=0";
+        assert!(locked_reason("State: RUNNING_UNLOCKED", screen).unwrap().contains("screen is locked"));
+        assert_eq!(locked_reason("State: RUNNING_UNLOCKED", "deviceLocked=0"), None);
+    }
+
+    #[test]
+    fn a_setting_never_set_is_deleted_not_set_to_null() {
+        assert_eq!(
+            restore_setting("animator_duration_scale", "null"),
+            "settings delete global animator_duration_scale"
+        );
+        assert_eq!(
+            restore_setting("window_animation_scale", "1.0"),
+            "settings put global window_animation_scale '1.0'"
+        );
+    }
+
+    #[test]
+    fn the_launcher_activity() {
+        assert_eq!(
+            parse_activity("priority=0 preferredOrder=0 match=0x108000\ndev.rehearse.x/.MainActivity\n").as_deref(),
+            Some("dev.rehearse.x/.MainActivity")
+        );
+        assert_eq!(parse_activity("No activity found\n"), None);
+    }
+}

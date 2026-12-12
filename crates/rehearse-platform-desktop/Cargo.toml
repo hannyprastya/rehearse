@@ -1,0 +1,23 @@
+[package]
+name = "rehearse-platform-desktop"
+description = "This machine as a Rehearse device: starting desktop apps with the run's settings, and clearing what they stored."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rehearse-flow.workspace = true
+rehearse-ports.workspace = true
+rehearse-process.workspace = true
+rehearse-protocol.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+rehearse-remote.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

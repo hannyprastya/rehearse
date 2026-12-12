@@ -1,0 +1,19 @@
+[package]
+name = "rehearse-platform-android"
+description = "An Android device, through adb, as a Rehearse device: installing, clearing and starting apps with the run's settings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rehearse-flow.workspace = true
+rehearse-ports.workspace = true
+rehearse-process.workspace = true
+rehearse-protocol.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

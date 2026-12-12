@@ -1,0 +1,459 @@
+//! What happens around every step, written once: `when`, which app,
+//! settling, timing, logs, screenshots, `optional`, and the failure bundle.
+//! A verb's own file says only what is its own.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+use rehearse_flow::{Condition, Screenshots, Selector, Step, StepKind};
+use rehearse_ports::events::{Artifact, ArtifactKind, Failure, StepPath, StepStatus};
+use rehearse_ports::{Driver, DriverError, Event};
+use rehearse_protocol::{Ability, DriverEvent, Element, ErrorCode, Tree};
+
+use crate::run::{FlowRun, fail};
+use crate::select::{self, MatchCx};
+
+/// How long a driver may take to answer one call before the app counts as hung.
+pub(crate) const CALL_LIMIT: Duration = Duration::from_secs(5);
+
+/// What a step reports when it is done.
+#[derive(Debug, Default)]
+pub(crate) struct Done {
+    /// The element it acted on, described.
+    pub element: Option<String>,
+    /// Its `when:` did not hold.
+    pub skipped: bool,
+}
+
+pub(crate) type StepResult = Result<Done, Failure>;
+
+/// What a wait wants of a selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Want {
+    /// Exactly one element, to act on (hidden ones too, when no shown one matches).
+    One,
+    /// At least one shown element.
+    Any,
+    /// No shown element.
+    None,
+}
+
+fn path_text(p: &[usize]) -> String {
+    p.iter().map(|n| format!("{n:03}")).collect::<Vec<_>>().join(".")
+}
+
+/// Whether a verb touches an app.
+pub(crate) fn needs_app(kind: &StepKind) -> bool {
+    !matches!(kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_))
+}
+
+/// The step as one line, for the report: its label, or its verb and arguments.
+fn step_text(step: &Step) -> String {
+    if let Some(l) = &step.label {
+        return l.clone();
+    }
+    let args = step.to_value().ok().and_then(|v| v.as_mapping().and_then(|m| m.get(step.kind.verb()).cloned()));
+    let args = args.and_then(|a| serde_json::to_string(&a).ok()).unwrap_or_default();
+    format!("{} {args}", step.kind.verb())
+}
+
+impl FlowRun<'_> {
+    /// Runs steps in order; the first failure stops them.
+    pub(crate) fn run_steps<'a>(
+        &'a mut self,
+        steps: &'a [Step],
+        prefix: StepPath,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Failure>> + Send + 'a>> {
+        self.run_steps_from(steps, prefix, 0)
+    }
+
+    /// The same, numbering from `offset + 1`.
+    pub(crate) fn run_steps_from<'a>(
+        &'a mut self,
+        steps: &'a [Step],
+        prefix: StepPath,
+        offset: usize,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Failure>> + Send + 'a>> {
+        Box::pin(async move {
+            for (i, step) in steps.iter().enumerate() {
+                let mut path = prefix.clone();
+                path.push(offset + i + 1);
+                self.run_step(step, path).await?;
+            }
+            Ok(())
+        })
+    }
+
+    async fn run_step(&mut self, step: &Step, path: StepPath) -> Result<(), Failure> {
+        let started = Instant::now();
+        let app = if needs_app(&step.kind) || step.on.is_some() { self.app_name(step).ok() } else { None };
+        self.bus.emit(Event::StepStarted {
+            flow: self.index,
+            step: path.clone(),
+            verb: step.kind.verb().into(),
+            text: step_text(step),
+            app: app.clone(),
+        });
+        self.step_logs.clear();
+        self.app_error = None;
+
+        let mut unsettled = false;
+        let result: StepResult = async {
+            if self.opts.cancelled() {
+                return Err(fail(ErrorCode::Internal, "the run was stopped"));
+            }
+            if let Some(c) = &step.when {
+                if !self.condition(c, step).await? {
+                    return Ok(Done { element: None, skipped: true });
+                }
+            }
+            if needs_app(&step.kind) {
+                let name = self.app_name(step)?;
+                self.check_alive(&name).await?;
+                self.check_abilities(&name, &step.kind)?;
+                let budget = step.settle.unwrap_or(self.opts.workspace.timeouts.settle).0;
+                unsettled = !self.settle(&name, budget).await?;
+            }
+            crate::steps::execute(self, step, &path).await
+        }
+        .await;
+
+        let logs = self.report_events(Some(&path));
+        self.step_logs.extend(logs);
+        let mut result = result;
+        if result.is_ok() && self.opts.workspace.fail_on_app_error {
+            if let Some(e) = self.app_error.take() {
+                result = Err(fail(ErrorCode::AppError, format!("the app threw: {e}")));
+            }
+        }
+
+        let (status, element, failure) = match result {
+            Ok(Done { skipped: true, .. }) => (StepStatus::Skipped, None, None),
+            Ok(done) => {
+                if self.opts.workspace.screenshots == Screenshots::All && needs_app(&step.kind) {
+                    self.take_screenshot(step, &path, &format!("{}/steps/{}.png", self.slug, path_text(&path))).await;
+                }
+                (StepStatus::Passed, done.element, None)
+            }
+            Err(f) if step.optional => (StepStatus::Warned, None, Some(f)),
+            Err(f) => {
+                self.write_bundle(step, &path, &f).await;
+                (StepStatus::Failed, None, Some(f))
+            }
+        };
+        self.bus.emit(Event::StepFinished {
+            flow: self.index,
+            step: path,
+            verb: step.kind.verb().into(),
+            status,
+            duration_ms: started.elapsed().as_millis() as u64,
+            unsettled,
+            element,
+            failure: failure.clone(),
+        });
+        match (status, failure) {
+            (StepStatus::Failed, Some(f)) => Err(f),
+            _ => Ok(()),
+        }
+    }
+
+    /// Which app a step is for.
+    pub(crate) fn app_name(&self, step: &Step) -> Result<String, Failure> {
+        if let Some(on) = &step.on {
+            return Ok(on.clone());
+        }
+        let mut names = self.flow.all_apps().into_keys();
+        match (names.next(), names.next()) {
+            (Some(only), None) => Ok(only),
+            _ => Err(fail(ErrorCode::BadFlow, "this flow has several apps, so the step needs `on:`")),
+        }
+    }
+
+    pub(crate) fn driver(&self, app: &str) -> Result<Arc<dyn Driver>, Failure> {
+        self.apps
+            .get(app)
+            .map(|a| a.driver.clone())
+            .ok_or_else(|| fail(ErrorCode::NotConnected, format!("app `{app}` is not running")))
+    }
+
+    fn check_abilities(&self, app: &str, kind: &StepKind) -> Result<(), Failure> {
+        let d = self.driver(app)?;
+        let unsupported = |what: &str| {
+            fail(
+                ErrorCode::Unsupported,
+                format!("app `{app}`'s driver ({} on {}) can't {what}", d.hello().driver, d.hello().platform),
+            )
+        };
+        let needs: &[Ability] = match kind {
+            StepKind::Network(_) => &[Ability::Network],
+            StepKind::Screenshot(_) => &[Ability::Screenshot],
+            _ => &[Ability::Tree],
+        };
+        for a in needs {
+            if !d.can(*a) {
+                return Err(unsupported(&format!("{a:?}").to_lowercase()));
+            }
+        }
+        let action = match kind {
+            StepKind::Tap(_) => "tap",
+            StepKind::DoubleTap(_) => "doubleTap",
+            StepKind::LongPress(_) => "longPress",
+            StepKind::SetText(_) => "setText",
+            StepKind::Type(_) => "type",
+            StepKind::Erase(_) => "erase",
+            StepKind::Key(_) => "key",
+            StepKind::Scroll(_) => "scroll",
+            StepKind::Swipe(_) => "swipe",
+            _ => return Ok(()),
+        };
+        if !d.does(action) {
+            return Err(unsupported(action));
+        }
+        Ok(())
+    }
+
+    /// Fails as crashed when an app's process has ended.
+    async fn check_alive(&self, app: &str) -> Result<(), Failure> {
+        if let Some(a) = self.apps.get(app) {
+            if let Some(how) = a.running.exited().await {
+                return Err(fail(ErrorCode::AppCrashed, format!("app `{app}`'s process ended ({how})")));
+            }
+        }
+        Ok(())
+    }
+
+    /// One call to a driver, with the runner keeping time: no answer within
+    /// `limit` is a hung app; a lost connection is a crashed one.
+    pub(crate) async fn call<T>(
+        &self,
+        app: &str,
+        limit: Duration,
+        fut: impl Future<Output = Result<T, DriverError>>,
+    ) -> Result<T, Failure> {
+        match tokio::time::timeout(limit, fut).await {
+            Err(_) => Err(fail(
+                ErrorCode::AppHung,
+                format!("app `{app}` stopped answering: no reply in {}s", limit.as_secs()),
+            )),
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => {
+                if matches!(e.code, ErrorCode::AppCrashed | ErrorCode::NotConnected)
+                    || !self.driver(app).is_ok_and(|d| d.is_connected())
+                {
+                    self.check_alive(app).await?;
+                    return Err(fail(ErrorCode::AppCrashed, format!("app `{app}`: {}", e.message)));
+                }
+                Err(Failure { code: e.code, message: e.message, nearest: Vec::new() })
+            }
+        }
+    }
+
+    async fn settle(&mut self, app: &str, budget: Duration) -> Result<bool, Failure> {
+        let d = self.driver(app)?;
+        if !d.can(Ability::Settle) {
+            return Ok(true);
+        }
+        self.call(app, budget + CALL_LIMIT, d.settle(budget)).await
+    }
+
+    pub(crate) async fn tree(&mut self, app: &str) -> Result<Tree, Failure> {
+        let d = self.driver(app)?;
+        let tree = self.call(app, CALL_LIMIT, d.tree()).await?;
+        if let Some(a) = self.apps.get_mut(app) {
+            a.last_tree = Some(tree.clone());
+        }
+        Ok(tree)
+    }
+
+    fn match_cx(&self, app: &str) -> (Option<crate::texts::Texts>, Option<String>) {
+        let a = self.apps.get(app);
+        (a.and_then(|a| a.texts.clone()), a.and_then(|a| a.driver.hello().locale.clone()))
+    }
+
+    pub(crate) fn resolve_selector(&self, sel: &Selector) -> Result<Selector, Failure> {
+        self.vars.resolve_selector(sel).map_err(|e| fail(ErrorCode::ScriptError, e))
+    }
+
+    pub(crate) fn resolve(&self, t: &rehearse_flow::Text) -> Result<String, Failure> {
+        self.vars.resolve(t).map_err(|e| fail(ErrorCode::ScriptError, e))
+    }
+
+    /// Waits, until the deadline, for a selector to be as `want` says.
+    pub(crate) async fn wait_for(
+        &mut self,
+        app: &str,
+        sel: &Selector,
+        want: Want,
+        timeout: Duration,
+    ) -> Result<Option<Element>, Failure> {
+        let deadline = Instant::now() + timeout;
+        let sel = self.resolve_selector(sel)?;
+        let (texts, locale) = self.match_cx(app);
+        let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
+        loop {
+            if self.opts.cancelled() {
+                return Err(fail(ErrorCode::Internal, "the run was stopped"));
+            }
+            let tree = self.tree(app).await?;
+            let shown = select::find(&tree, &sel, cx, false).map_err(|e| fail(ErrorCode::BadFlow, e.0))?;
+            match want {
+                Want::Any if !shown.is_empty() => return Ok(shown.first().map(|e| (*e).clone())),
+                Want::None if shown.is_empty() => return Ok(None),
+                Want::One => {
+                    let found = if shown.is_empty() {
+                        select::find(&tree, &sel, cx, true).map_err(|e| fail(ErrorCode::BadFlow, e.0))?
+                    } else {
+                        shown
+                    };
+                    match found.len() {
+                        0 => {}
+                        1 => return Ok(found.first().map(|e| (*e).clone())),
+                        n => {
+                            return Err(Failure {
+                                code: ErrorCode::SeveralMatch,
+                                message: format!(
+                                    "`{}` matches {n} elements: add an `index`, or a relation such as `below`",
+                                    sel.describe()
+                                ),
+                                nearest: found.iter().take(5).map(|e| select::describe(e)).collect(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if Instant::now() >= deadline {
+                let waited = rehearse_flow::Dur(timeout);
+                return Err(match want {
+                    Want::None => Failure {
+                        code: ErrorCode::CheckFailed,
+                        message: format!("`{}` still shows after {waited}", sel.describe()),
+                        nearest: select::find(&tree, &sel, cx, false)
+                            .unwrap_or_default()
+                            .iter()
+                            .take(3)
+                            .map(|e| select::describe(e))
+                            .collect(),
+                    },
+                    _ => Failure {
+                        code: ErrorCode::NoMatch,
+                        message: format!("nothing matches `{}` after {waited}", sel.describe()),
+                        nearest: select::nearest(&tree, &sel, cx),
+                    },
+                });
+            }
+            self.wait_change(app, deadline).await;
+        }
+    }
+
+    /// Waits for the app's tree to change, a short while, or the deadline.
+    async fn wait_change(&mut self, app: &str, deadline: Instant) {
+        let until = deadline.min(Instant::now() + Duration::from_millis(250));
+        let Some(a) = self.apps.get_mut(app) else { return };
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            match tokio::time::timeout(left, a.events.recv()).await {
+                Ok(Ok(DriverEvent::Changed)) => return,
+                Ok(Ok(other)) => self.pending.push((app.to_string(), other)),
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => return,
+                Ok(Err(_)) | Err(_) => return,
+            }
+        }
+    }
+
+    /// How long a step may wait on the app.
+    pub(crate) fn timeout(&self, step: &Step) -> Duration {
+        step.timeout.unwrap_or(self.opts.workspace.timeouts.step).0
+    }
+
+    /// Whether a `when:` (or `while:`) holds now. Selectors are looked at once.
+    pub(crate) async fn condition(&mut self, c: &Condition, step: &Step) -> Result<bool, Failure> {
+        if let Some(p) = &c.platform {
+            if *p != self.platform {
+                return Ok(false);
+            }
+        }
+        for (sel, want_shown) in [(&c.see, true), (&c.not_see, false)] {
+            if let Some(sel) = sel {
+                let app = self.app_name(step)?;
+                let sel = self.resolve_selector(sel)?;
+                let tree = self.tree(&app).await?;
+                let (texts, locale) = self.match_cx(&app);
+                let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
+                let shown =
+                    !select::find(&tree, &sel, cx, false).map_err(|e| fail(ErrorCode::BadFlow, e.0))?.is_empty();
+                if shown != want_shown {
+                    return Ok(false);
+                }
+            }
+        }
+        if let Some(e) = &c.expression {
+            if !self.vars.truthy(e).map_err(|e| fail(ErrorCode::ScriptError, e))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn artifact(&mut self, path: &[usize], file: String, kind: ArtifactKind, bytes: Vec<u8>) {
+        self.bus.emit(Event::Artifact {
+            flow: self.index,
+            step: Some(path.to_vec()),
+            artifact: Artifact { path: file, kind, bytes: Arc::new(bytes) },
+        });
+    }
+
+    async fn take_screenshot(&mut self, step: &Step, path: &[usize], file: &str) {
+        let Ok(app) = self.app_name(step) else { return };
+        let Ok(d) = self.driver(&app) else { return };
+        if !d.can(Ability::Screenshot) {
+            return;
+        }
+        if let Ok(png) = self.call(&app, CALL_LIMIT, d.screenshot()).await {
+            self.artifact(path, file.to_string(), ArtifactKind::Screenshot, png);
+        }
+    }
+
+    /// The failure bundle: the step, the error, the tree, the screen, the log.
+    async fn write_bundle(&mut self, step: &Step, path: &[usize], f: &Failure) {
+        let dir = format!("{}/failures/{}", self.slug, path_text(path));
+        let step_json = serde_json::json!({
+            "step": step.to_value().ok().and_then(|v| serde_json::to_value(v).ok()),
+            "failure": f,
+        });
+        self.artifact(
+            path,
+            format!("{dir}/step.json"),
+            ArtifactKind::Step,
+            serde_json::to_vec_pretty(&step_json).unwrap_or_default(),
+        );
+        let log = self.step_logs.join("\n");
+        self.artifact(path, format!("{dir}/log.txt"), ArtifactKind::Log, log.into_bytes());
+        let Ok(app) = self.app_name(step) else { return };
+        if !self.apps.contains_key(&app) {
+            return;
+        }
+        // A crashed or hung app can't be asked: keep the last tree it gave.
+        let alive = !matches!(f.code, ErrorCode::AppCrashed | ErrorCode::AppHung);
+        let tree = if alive { self.tree(&app).await.ok() } else { None };
+        let tree = tree.or_else(|| self.apps.get(&app).and_then(|a| a.last_tree.clone()));
+        if let Some(t) = tree {
+            self.artifact(
+                path,
+                format!("{dir}/tree.json"),
+                ArtifactKind::Tree,
+                serde_json::to_vec_pretty(&t).unwrap_or_default(),
+            );
+        }
+        if alive {
+            self.take_screenshot(step, path, &format!("{dir}/screen.png")).await;
+        }
+    }
+}

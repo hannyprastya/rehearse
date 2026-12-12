@@ -1,0 +1,286 @@
+//! This machine as a device: Windows, macOS or Linux.
+//!
+//! An app is started by its executable, with the run's address, token and
+//! the app's name in its environment, its own arguments after. What it
+//! prints is kept, for the report. Its stored data is cleared from the
+//! folders its block lists under `data:`, and never from a folder that is,
+//! or holds, the home folder, the workspace or a drive's root.
+
+use std::collections::VecDeque;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use async_trait::async_trait;
+use rehearse_flow::AppSpec;
+use rehearse_ports::{Device, DeviceError, Launch, Running};
+use rehearse_protocol::launch;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Child;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// This machine.
+#[derive(Debug, Clone)]
+pub struct Desktop {
+    platform: &'static str,
+}
+
+impl Desktop {
+    pub fn this_machine() -> Self {
+        Self { platform: platform() }
+    }
+}
+
+/// `windows`, `macos` or `linux`.
+pub fn platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "macos",
+        "windows" => "windows",
+        _ => "linux",
+    }
+}
+
+/// Replaces `%NAME%` (Windows), `$NAME`, `${NAME}` and a leading `~` with their values.
+pub fn expand(path: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut s = path.to_string();
+    if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
+        let home = env("HOME").or_else(|| env("USERPROFILE")).ok_or("`~` needs HOME to be set")?;
+        s = format!("{home}{}", &s[1..]);
+    }
+    let mut out = String::new();
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find(['%', '$']) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let (name, used) = if let Some(t) = tail.strip_prefix('%') {
+            match t.find('%') {
+                Some(end) => (&t[..end], end + 2),
+                None => return Err(format!("`{path}`: a `%` with no closing `%`")),
+            }
+        } else if let Some(t) = tail.strip_prefix("${") {
+            match t.find('}') {
+                Some(end) => (&t[..end], end + 3),
+                None => return Err(format!("`{path}`: a `${{` with no `}}`")),
+            }
+        } else {
+            let t = &tail[1..];
+            let end = t.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(t.len());
+            (&t[..end], end + 1)
+        };
+        if name.is_empty() {
+            return Err(format!("`{path}`: an empty variable name"));
+        }
+        out.push_str(&env(name).ok_or_else(|| format!("`{path}`: `{name}` is not set"))?);
+        rest = &tail[used..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// A path with `.` and `..` worked out, and links followed where it exists.
+fn settle_path(p: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(p) {
+        return c;
+    }
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Why a folder may not be deleted, if it may not.
+pub fn refuse_to_clear(folder: &Path, protect: &[PathBuf]) -> Option<String> {
+    if !folder.is_absolute() {
+        return Some(format!("{} is not a full path", folder.display()));
+    }
+    let f = settle_path(folder);
+    if f.parent().is_none() || f.components().count() <= 2 && cfg!(windows) || f.components().count() <= 1 {
+        return Some(format!("{} is a drive's root", f.display()));
+    }
+    for p in protect {
+        let p = settle_path(p);
+        if p.starts_with(&f) {
+            return Some(format!("{} is, or holds, {}", f.display(), p.display()));
+        }
+    }
+    None
+}
+
+/// The folders to protect: the home folder and the workspace.
+fn protected(base: &Path) -> Vec<PathBuf> {
+    let mut v = vec![base.to_path_buf()];
+    for var in ["HOME", "USERPROFILE"] {
+        if let Some(h) = std::env::var_os(var) {
+            v.push(PathBuf::from(h));
+        }
+    }
+    v
+}
+
+#[derive(Debug)]
+struct DesktopRunning {
+    pid: Option<u32>,
+    child: Mutex<Option<Child>>,
+    output: Arc<Mutex<VecDeque<String>>>,
+}
+
+const KEEP_LINES: usize = 5000;
+
+fn read_output(child: &mut Child, output: &Arc<Mutex<VecDeque<String>>>) {
+    let push = |o: Arc<Mutex<VecDeque<String>>>, line: String| {
+        let mut q = lock(&o);
+        if q.len() == KEEP_LINES {
+            q.pop_front();
+        }
+        q.push_back(line);
+    };
+    if let Some(out) = child.stdout.take() {
+        let o = output.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                push(o.clone(), l);
+            }
+        });
+    }
+    if let Some(err) = child.stderr.take() {
+        let o = output.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                push(o.clone(), l);
+            }
+        });
+    }
+}
+
+#[async_trait]
+impl Running for DesktopRunning {
+    fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    async fn exited(&self) -> Option<String> {
+        let mut c = lock(&self.child);
+        match c.as_mut() {
+            None => Some("stopped".into()),
+            Some(child) => match child.try_wait() {
+                Ok(Some(status)) => Some(status.to_string()),
+                Ok(None) => None,
+                Err(e) => Some(e.to_string()),
+            },
+        }
+    }
+
+    async fn stop(&self) -> Result<(), DeviceError> {
+        let child = lock(&self.child).take();
+        if let Some(mut c) = child {
+            rehearse_process::kill_tree(&mut c).await;
+        }
+        Ok(())
+    }
+
+    fn take_output(&self) -> Vec<String> {
+        lock(&self.output).drain(..).collect()
+    }
+}
+
+#[async_trait]
+impl Device for Desktop {
+    fn platform(&self) -> &str {
+        self.platform
+    }
+
+    fn can_run(&self, app: &AppSpec) -> bool {
+        app.desktop_build(self.platform).is_some()
+    }
+
+    async fn clear_state(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError> {
+        let Some(folders) = app.data.get(self.platform) else { return Ok(()) };
+        let env = |n: &str| std::env::var(n).ok();
+        let protect = protected(base);
+        for raw in folders {
+            let expanded = expand(raw, &env).map_err(DeviceError)?;
+            let folder = PathBuf::from(&expanded);
+            if let Some(why) = refuse_to_clear(&folder, &protect) {
+                return Err(DeviceError(format!("won't delete `{raw}`: {why}")));
+            }
+            match tokio::fs::remove_dir_all(&folder).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(DeviceError(format!("can't delete {}: {e}", folder.display()))),
+            }
+        }
+        Ok(())
+    }
+
+    async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
+        let build =
+            app.desktop_build(self.platform).ok_or_else(|| DeviceError(format!("no {} build", self.platform)))?;
+        let exe = if Path::new(build).is_absolute() { PathBuf::from(build) } else { l.base.join(build) };
+        if !exe.is_file() {
+            return Err(DeviceError(format!(
+                "the app's build is not at {}: build it with `flutter build {} --target lib/main_rehearse.dart`",
+                exe.display(),
+                self.platform
+            )));
+        }
+        let cwd = exe.parent().map(Path::to_path_buf).unwrap_or_else(|| l.base.clone());
+        let mut cmd = rehearse_process::command(&exe, &l.args, &cwd);
+        cmd.env(launch::URL, &l.endpoint.url).env(launch::TOKEN, &l.endpoint.token).env(launch::NAME, &l.name);
+        let mut child = cmd.spawn().map_err(|e| DeviceError(format!("{} could not start: {e}", exe.display())))?;
+        let output: Arc<Mutex<VecDeque<String>>> = Default::default();
+        read_output(&mut child, &output);
+        Ok(Box::new(DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output }))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn env(n: &str) -> Option<String> {
+        match n {
+            "APPDATA" => Some("C:\\Users\\me\\AppData\\Roaming".into()),
+            "HOME" => Some("/home/me".into()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn variables_in_paths() {
+        assert_eq!(expand("%APPDATA%/till", &env).unwrap(), "C:\\Users\\me\\AppData\\Roaming/till");
+        assert_eq!(expand("~/.local/share/till", &env).unwrap(), "/home/me/.local/share/till");
+        assert_eq!(expand("$HOME/x", &env).unwrap(), "/home/me/x");
+        assert_eq!(expand("${HOME}/x", &env).unwrap(), "/home/me/x");
+        assert!(expand("%NOPE%/x", &env).unwrap_err().contains("`NOPE` is not set"));
+        assert!(expand("%APPDATA/x", &env).unwrap_err().contains("no closing"));
+    }
+
+    #[test]
+    fn folders_that_are_never_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let ws = home.join("project");
+        std::fs::create_dir_all(&ws).unwrap();
+        let protect = vec![home.clone(), ws.clone()];
+        assert!(refuse_to_clear(&home, &protect).is_some(), "the home folder");
+        assert!(refuse_to_clear(&ws, &protect).is_some(), "the workspace");
+        assert!(refuse_to_clear(dir.path(), &protect).is_some(), "a folder holding the home folder");
+        assert!(refuse_to_clear(&ws.join("sub").join(".."), &protect).is_some(), "`..` is worked out first");
+        assert!(refuse_to_clear(Path::new("relative/x"), &protect).is_some());
+        let root = if cfg!(windows) { PathBuf::from("C:\\") } else { PathBuf::from("/") };
+        assert!(refuse_to_clear(&root, &protect).is_some(), "a drive's root");
+        assert!(refuse_to_clear(&home.join("AppData").join("till"), &protect).is_none(), "an app's own folder is fine");
+    }
+}

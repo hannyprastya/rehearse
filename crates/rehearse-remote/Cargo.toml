@@ -1,0 +1,27 @@
+[package]
+name = "rehearse-remote"
+description = "The socket drivers inside apps dial, JSON-RPC over it, and a Driver standing for each connected app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+rehearse-ports.workspace = true
+rehearse-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+
+[dev-dependencies]
+rehearse-fake-app = { path = "../rehearse-fake-app" }
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true

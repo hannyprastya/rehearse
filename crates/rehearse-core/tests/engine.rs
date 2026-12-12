@@ -1,0 +1,630 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! The engine against fakes: every verb, every way a flow can end.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
+use rehearse_flow::{Flow, Workspace};
+use rehearse_ports::events::{ArtifactKind, FlowStatus, StepStatus};
+use rehearse_ports::fake::{ContractApp, FakeApp, FakeDevice, FakeDriver, FakeHub, Faults, fake_hello};
+use rehearse_ports::{DriverError, Event, Sink};
+use rehearse_protocol::{Ability, Action, Element, ErrorCode, NodeId, Rect};
+
+#[derive(Debug, Default, Clone)]
+struct Collect(Arc<Mutex<Vec<Event>>>);
+
+impl Sink for Collect {
+    fn event(&mut self, e: &Event) -> std::io::Result<()> {
+        self.0.lock().unwrap().push(e.clone());
+        Ok(())
+    }
+}
+
+impl Collect {
+    fn events(&self) -> Vec<Event> {
+        self.0.lock().unwrap().clone()
+    }
+    fn steps(&self) -> Vec<(Vec<usize>, String, StepStatus, Option<ErrorCode>)> {
+        self.events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::StepFinished { step, verb, status, failure, .. } => {
+                    Some((step, verb, status, failure.map(|f| f.code)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    fn flow_status(&self) -> Vec<FlowStatus> {
+        self.events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::FlowFinished { status, .. } => Some(status),
+                _ => None,
+            })
+            .collect()
+    }
+    fn failure_message(&self) -> String {
+        self.events()
+            .into_iter()
+            .rev()
+            .find_map(|e| match e {
+                Event::FlowFinished { failure: Some(f), .. } => {
+                    Some(format!("{}: {} {:?}", f.code, f.message, f.nearest))
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+    fn artifacts(&self) -> Vec<(String, ArtifactKind, Vec<u8>)> {
+        self.events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Artifact { artifact, .. } => {
+                    Some((artifact.path.clone(), artifact.kind, artifact.bytes.to_vec()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+struct Rig {
+    engine: Engine,
+    device: Arc<FakeDevice>,
+    drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>>,
+}
+
+/// An engine whose device launches the contract app for any name, unless `make` says otherwise.
+fn rig_with(make: impl Fn(&str) -> Option<Arc<FakeDriver>> + Send + Sync + 'static) -> Rig {
+    let hub = FakeHub::new();
+    let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+    let d2 = drivers.clone();
+    let device = Arc::new(FakeDevice::new("windows", hub.clone(), move |name| {
+        let d = make(name)?;
+        d2.lock().unwrap().insert(name.into(), d.clone());
+        Some(d)
+    }));
+    let engine = Engine::new(hub, vec![device.clone()]);
+    Rig { engine, device, drivers }
+}
+
+fn rig() -> Rig {
+    rig_with(|_| Some(FakeDriver::new(ContractApp::new())))
+}
+
+fn options() -> RunOptions {
+    let mut ws = Workspace::default();
+    ws.timeouts.step = rehearse_flow::Dur(Duration::from_secs(2));
+    ws.screenshots = rehearse_flow::Screenshots::Failures;
+    RunOptions::new(ws, std::env::temp_dir())
+}
+
+async fn run(rig: &Rig, yaml: &str, opts: &RunOptions) -> Collect {
+    run_many(rig, &[yaml], opts).await
+}
+
+async fn run_many(rig: &Rig, yamls: &[&str], opts: &RunOptions) -> Collect {
+    let c = Collect::default();
+    let mut bus = Bus::new(vec![Box::new(c.clone())]);
+    let flows: Vec<FlowSource> = yamls
+        .iter()
+        .map(|y| FlowSource {
+            file: "flow.yaml".into(),
+            flow: Flow::from_yaml(y).unwrap_or_else(|e| panic!("{e}\n{y}")),
+        })
+        .collect();
+    rig.engine.run_flows(&flows, opts, &mut bus).await;
+    c
+}
+
+const HEAD: &str = "name: Contract\napp: { windows: app.exe }\n";
+
+fn flow(steps: &str) -> String {
+    format!("{HEAD}steps:\n{steps}")
+}
+
+const SIGN_IN: &str = "  - setText: { id: pin, to: \"1234\" }\n  - tap: { id: signIn }\n";
+
+#[tokio::test]
+async fn a_whole_flow_passes() {
+    let r = rig();
+    let yaml = flow(&format!(
+        "{SIGN_IN}  - see: {{ text: Welcome back }}\n  - read: {{ id: greeting, as: hi }}\n  - notSee: {{ id: signIn }}\n  - scroll: {{ until: {{ text: Item 25 }} }}\n  - tap: {{ text: Item 25 }}\n  - network: offline\n  - tap: {{ id: sync }}\n  - see: {{ text: Offline }}\n  - network: online\n  - tap: {{ id: sync }}\n  - see: {{ id: syncState, text: Synced }}\n  - screenshot: home\n  - swipe: down\n  - wait: 10ms\n  - tap: {{ id: signOut }}\n  - setText: {{ id: pin, to: \"12\" }}\n  - tap: {{ id: pin }}\n  - type: \"34\"\n  - key: enter\n  - see: {{ text: Signed in }}\n"
+    ));
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let steps = c.steps();
+    assert_eq!(steps.len(), 22);
+    assert!(steps.iter().all(|s| s.2 == StepStatus::Passed), "{steps:?}");
+    let arts = c.artifacts();
+    assert!(
+        arts.iter().any(|(p, k, _)| p == "01-contract/screenshots/home.png" && *k == ArtifactKind::Screenshot),
+        "{arts:?}"
+    );
+    assert_eq!(r.device.log(), ["clear app.exe", "launch app", "stop app"]);
+    let d = r.drivers.lock().unwrap()["app"].clone();
+    let acts = d.actions();
+    assert!(acts.iter().any(|a| matches!(a, Action::Scroll { .. })), "scroll until scrolled");
+    assert!(acts.iter().any(|a| matches!(a, Action::Swipe { .. })));
+}
+
+#[tokio::test]
+async fn the_flow_started_and_connected_events_say_who() {
+    let r = rig();
+    let c = run(&r, &flow("  - see: { id: pin }\n"), &options()).await;
+    let ev = c.events();
+    assert!(matches!(&ev[0], Event::RunStarted { .. }));
+    assert!(
+        ev.iter().any(|e| matches!(e, Event::AppConnected { app, driver, .. } if app == "app" && driver == "fake"))
+    );
+    assert!(matches!(ev.last(), Some(Event::RunFinished { passed: 1, failed: 0, .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_matches_names_the_nearest_and_writes_a_bundle() {
+    let r = rig();
+    let c = run(&r, &flow("  - tap: { text: Sign inn }\n    timeout: 1s\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.starts_with("no_match: nothing matches `text=\"Sign inn\"` after 1s"), "{msg}");
+    assert!(msg.contains("button \\\"Sign in\\\" id=signIn"), "{msg}");
+    let paths: Vec<String> = c.artifacts().into_iter().map(|a| a.0).collect();
+    for f in ["step.json", "log.txt", "tree.json", "screen.png"] {
+        assert!(paths.contains(&format!("01-contract/failures/001/{f}")), "{f} missing from {paths:?}");
+    }
+}
+
+#[tokio::test]
+async fn several_matches_ask_for_an_index() {
+    let r = rig();
+    let c = run(&r, &flow(&format!("{SIGN_IN}  - tap: {{ text: \"/Item .*/\" }}\n")), &options()).await;
+    let msg = c.failure_message();
+    assert!(msg.starts_with("several_match") && msg.contains("add an `index`"), "{msg}");
+    let c = run(&r, &flow(&format!("{SIGN_IN}  - tap: {{ text: \"/Item .*/\", index: 3 }}\n")), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
+
+#[tokio::test(start_paused = true)]
+async fn optional_steps_warn_and_the_flow_goes_on() {
+    let r = rig();
+    let c = run(
+        &r,
+        &flow("  - tap: { id: nope }\n    optional: true\n    timeout: 500ms\n  - see: { id: pin }\n"),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed]);
+    let steps = c.steps();
+    assert_eq!(steps[0].2, StepStatus::Warned);
+    assert_eq!(steps[1].2, StepStatus::Passed);
+}
+
+#[tokio::test]
+async fn when_skips_steps() {
+    let r = rig();
+    let c = run(
+        &r,
+        &flow("  - tap: { id: nope }\n    when: { platform: android }\n  - tap: { id: nope }\n    when: { see: { id: signOut } }\n  - tap: { id: signIn }\n    when: { see: { id: signIn }, platform: windows }\n"),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let s: Vec<StepStatus> = c.steps().into_iter().map(|s| s.2).collect();
+    assert_eq!(s, [StepStatus::Skipped, StepStatus::Skipped, StepStatus::Passed]);
+}
+
+#[tokio::test]
+async fn repeat_while_and_times() {
+    let r = rig();
+    let c = run(
+        &r,
+        &flow(&format!(
+            "{SIGN_IN}  - repeat:\n      while: {{ notSee: {{ text: Item 20 }} }}\n      times: 10\n      steps:\n        - scroll: down\n  - see: {{ text: Item 20 }}\n  - repeat:\n      times: 3\n      steps:\n        - tap: {{ id: sync }}\n"
+        )),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let d = r.drivers.lock().unwrap()["app"].clone();
+    let scrolls = d.actions().iter().filter(|a| matches!(a, Action::Scroll { .. })).count();
+    assert_eq!(scrolls, 3, "stopped scrolling once Item 20 showed");
+    let inner: Vec<Vec<usize>> = c.steps().into_iter().map(|s| s.0).filter(|p| p.len() == 3 && p[0] == 5).collect();
+    assert_eq!(inner, [vec![5, 1, 1], vec![5, 2, 1], vec![5, 3, 1]], "steps inside are numbered by round");
+}
+
+/// A button that does its job on the second tap.
+#[derive(Debug, Default)]
+struct Flaky {
+    taps: u32,
+}
+
+impl FakeApp for Flaky {
+    fn tree(&self) -> Vec<Element> {
+        let mut v = vec![Element {
+            node: NodeId(1),
+            id: Some("go".into()),
+            label: Some("Go".into()),
+            actions: vec!["tap".into()],
+            rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 },
+            ..Default::default()
+        }];
+        if self.taps >= 2 {
+            v.push(Element {
+                node: NodeId(2),
+                label: Some("Done".into()),
+                rect: Rect { x: 0.0, y: 50.0, width: 100.0, height: 40.0 },
+                ..Default::default()
+            });
+        }
+        v
+    }
+    fn act(&mut self, _: &Action) -> Result<(), DriverError> {
+        self.taps += 1;
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_tries_again() {
+    let r = rig_with(|_| Some(FakeDriver::new(Flaky::default())));
+    let c = run(&r, &flow("  - retry:\n      times: 2\n      steps:\n        - tap: { id: go }\n        - see: { text: Done }\n          timeout: 300ms\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let s = c.steps();
+    assert!(
+        s.iter().any(|x| x.0 == [1, 1, 2] && x.2 == StepStatus::Failed),
+        "the first attempt's failure is kept: {s:?}"
+    );
+    assert!(s.iter().any(|x| x.0 == [1, 2, 2] && x.2 == StepStatus::Passed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_crashes_ends_the_flow_as_crashed() {
+    let r = rig();
+    let device = r.device.clone();
+    let drivers = r.drivers.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Some(d) = drivers.lock().unwrap().get("app") {
+            d.set_faults(Faults { crashed: true, ..Default::default() });
+        }
+        device.exit("app");
+    });
+    let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 1s\n  - see: { id: pin }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Crashed], "{}", c.failure_message());
+    assert!(c.failure_message().contains("process ended"), "{}", c.failure_message());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_stops_answering_is_hung() {
+    let r = rig();
+    let drivers = r.drivers.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Some(d) = drivers.lock().unwrap().get("app") {
+            d.set_faults(Faults { hung: true, ..Default::default() });
+        }
+    });
+    let c = run(
+        &r,
+        &flow("  - see: { id: pin }\n  - wait: 1s\n  - tap: { id: signIn }\n  - see: { id: pin }\n"),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Hung], "{}", c.failure_message());
+    assert!(c.failure_message().contains("stopped answering"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_never_settles_goes_on_marked_unsettled() {
+    let r = rig_with(|_| {
+        let d = FakeDriver::new(ContractApp::new());
+        d.set_faults(Faults { never_settles: true, ..Default::default() });
+        Some(d)
+    });
+    let c = run(
+        &r,
+        &flow(
+            "  - see: { id: pin }
+  - tap: { id: signIn }
+",
+        ),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let unsettled = c.events().iter().filter(|e| matches!(e, Event::StepFinished { unsettled: true, .. })).count();
+    assert_eq!(unsettled, 2, "both steps went on, marked");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_never_connects_says_what_to_check() {
+    let r = rig_with(|_| None);
+    let c = run(&r, &flow("  - see: { id: pin }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    let m = c.failure_message();
+    assert!(m.starts_with("not_connected") && m.contains("main_rehearse.dart"), "{m}");
+    assert_eq!(r.device.log(), ["clear app.exe", "launch app", "stop app"], "the app is stopped even so");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_exits_before_connecting() {
+    let r = rig_with(|_| None);
+    let device = r.device.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        device.exit("app");
+    });
+    let c = run(&r, &flow("  - see: { id: pin }\n"), &options()).await;
+    assert!(c.failure_message().contains("ended before it connected"), "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn nothing_can_run_the_flow() {
+    let r = rig();
+    let c =
+        run(&r, "name: x\napp: { android: { apk: a.apk, package: a.b } }\nsteps:\n  - see: { id: pin }\n", &options())
+            .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    assert!(
+        c.failure_message().contains("`app` has builds for android; this machine offers windows"),
+        "{}",
+        c.failure_message()
+    );
+    let mut o = options();
+    o.platform = Some("linux".into());
+    let c = run(&r, &flow("  - see: { id: pin }\n"), &o).await;
+    assert!(c.failure_message().contains("nothing here can run this flow on linux"), "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn a_failing_setup_command_stops_the_flow_before_the_app() {
+    let r = rig();
+    let fail = if cfg!(windows) { "[cmd, /c, exit 2]" } else { "[sh, -c, \"exit 2\"]" };
+    let c = run(&r, &format!("{HEAD}setup:\n  - run: {fail}\nsteps:\n  - see: {{ id: pin }}\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    assert!(c.failure_message().starts_with("setup_failed: setup entry 1"), "{}", c.failure_message());
+    assert!(r.device.log().is_empty(), "no app was started");
+}
+
+#[tokio::test]
+async fn setup_start_waits_for_ready_and_is_stopped_at_the_end() {
+    let r = rig();
+    let start = if cfg!(windows) {
+        "[cmd, /c, \"echo up && ping -n 30 127.0.0.1 > nul\"]"
+    } else {
+        "[sh, -c, \"echo up; sleep 30\"]"
+    };
+    let c = run(
+        &r,
+        &format!("{HEAD}setup:\n  - start: {start}\n    ready: {{ line: up }}\nsteps:\n  - see: {{ id: pin }}\n"),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn variables_flow_from_read_and_run_into_steps() {
+    let r = rig();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("cfg.json"), r#"{ "pin": "1234" }"#).unwrap();
+    let json = if cfg!(windows) { "[cmd, /c, type, cfg.json]" } else { "[cat, cfg.json]" };
+    let yaml = format!(
+        "{HEAD}vars:\n  label: Sign in\nsteps:\n  - run: {{ command: {json}, as: cfg }}\n  - setText: {{ id: pin, to: \"${{cfg.pin}}\" }}\n  - tap: {{ text: \"${{label}}\" }}\n  - read: {{ text: \"/Item 1/\", as: first }}\n  - see: {{ text: \"${{first}}\" }}\n"
+    );
+    let mut o = options();
+    o.base = dir.path().to_path_buf();
+    let c = run(&r, &yaml, &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn an_unknown_variable_fails_its_step_by_name() {
+    let r = rig();
+    let c = run(&r, &flow("  - setText: { id: pin, to: \"${pinn}\" }\n"), &options()).await;
+    assert!(c.failure_message().starts_with("script_error: `pinn` is not a variable"), "{}", c.failure_message());
+}
+
+#[tokio::test(start_paused = true)]
+async fn secrets_are_masked_in_every_result() {
+    let r = rig();
+    let mut o = options();
+    o.workspace.secrets = vec!["pin".into()];
+    let yaml = format!(
+        "{HEAD}vars:\n  pin: \"9876\"\nsteps:\n  - setText: {{ id: pin, to: \"${{pin}}\" }}\n  - see: {{ text: nope }}\n    timeout: 200ms\n"
+    );
+    let c = run(&r, &yaml, &o).await;
+    let tree = c.artifacts().into_iter().find(|a| a.0.ends_with("tree.json")).unwrap();
+    let text = String::from_utf8(tree.2).unwrap();
+    assert!(!text.contains("9876") && text.contains("***"), "{text}");
+    let all = serde_json::to_string(&c.events()).unwrap();
+    assert!(!all.contains("9876"), "a secret reached an event");
+}
+
+#[tokio::test]
+async fn env_is_read_only_when_allowed() {
+    let r = rig();
+    let mut o = options();
+    o.env.insert("PIN".into(), Some("1234".into()));
+    let c = run(
+        &r,
+        &flow("  - setText: { id: pin, to: \"${env.PIN}\" }\n  - setText: { id: pin, to: \"${env.PATH}\" }\n"),
+        &o,
+    )
+    .await;
+    assert!(c.failure_message().contains("`PATH` is not listed under `env:`"), "{}", c.failure_message());
+    assert_eq!(c.steps()[0].2, StepStatus::Passed);
+}
+
+#[tokio::test]
+async fn a_driver_without_an_ability_fails_unsupported() {
+    let r = rig_with(|_| {
+        let mut h = fake_hello("windows");
+        h.abilities.retain(|a| *a != Ability::Network);
+        Some(FakeDriver::with_hello(ContractApp::new(), h))
+    });
+    let c = run(&r, &flow("  - network: offline\n"), &options()).await;
+    assert!(
+        c.failure_message().starts_with("unsupported: app `app`'s driver (fake on windows) can't network"),
+        "{}",
+        c.failure_message()
+    );
+}
+
+#[tokio::test]
+async fn teardown_runs_after_a_failure() {
+    let r = rig();
+    let c = run(
+        &r,
+        &format!("{HEAD}steps:\n  - see: {{ id: nope }}\n    timeout: 100ms\nteardown:\n  - tap: {{ id: signIn }}\n"),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let s = c.steps();
+    assert_eq!(s.last().unwrap().0, [2], "teardown is numbered after the steps");
+    assert_eq!(s.last().unwrap().2, StepStatus::Passed);
+}
+
+#[tokio::test]
+async fn stop_after_the_first_failure_when_asked() {
+    let r = rig();
+    let bad = flow("  - see: { id: nope }\n    timeout: 100ms\n");
+    let good = flow("  - see: { id: pin }\n");
+    let c = run_many(&r, &[&bad, &good], &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed, FlowStatus::Passed]);
+    let mut o = options();
+    o.workspace.continue_on_failure = false;
+    let c = run_many(&r, &[&bad, &good], &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+}
+
+#[tokio::test]
+async fn several_apps_each_get_their_steps() {
+    let r = rig();
+    let yaml = "name: Two\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n  - on: a\n    setText: { id: pin, to: \"1234\" }\n  - on: a\n    tap: { id: signIn }\n  - on: b\n    see: { id: signIn }\n  - on: a\n    read: { id: greeting, as: g }\n  - on: b\n    setText: { id: pin, to: \"${g}\" }\n";
+    let c = run(&r, yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let drivers = r.drivers.lock().unwrap();
+    assert_eq!(drivers["a"].actions().len(), 2);
+    assert!(matches!(&drivers["b"].actions()[0], Action::SetText { text, .. } if text == "Signed in\nWelcome back"));
+}
+
+#[tokio::test]
+async fn translation_keys_select_by_the_apps_words() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app_en.arb"), r#"{ "signIn": "Sign in", "item": "Item {n}" }"#).unwrap();
+    let r = rig();
+    let mut o = options();
+    o.base = dir.path().to_path_buf();
+    let yaml = "name: t\napp: { windows: a.exe, texts: \"*.arb\" }\nsteps:\n  - setText: { id: pin, to: \"1234\" }\n  - tap: { t: signIn }\n  - tap: { t: item, index: 0 }\n";
+    let c = run(&r, yaml, &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn app_errors_fail_the_step_when_the_workspace_says_so() {
+    #[derive(Debug, Default)]
+    struct Thrower(ContractApp);
+    impl FakeApp for Thrower {
+        fn tree(&self) -> Vec<Element> {
+            self.0.tree()
+        }
+        fn act(&mut self, a: &Action) -> Result<(), DriverError> {
+            self.0.act(a)
+        }
+    }
+    let r = rig_with(|_| Some(FakeDriver::new(Thrower::default())));
+    let drivers = r.drivers.clone();
+    let mut o = options();
+    o.workspace.fail_on_app_error = true;
+    // The error arrives while the second step runs.
+    tokio::spawn(async move {
+        loop {
+            let d = drivers.lock().unwrap().get("app").cloned();
+            if let Some(d) = d {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                d.error("Bad state: no element");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 1s\n"), &o).await;
+    assert!(c.failure_message().starts_with("app_error: the app threw: Bad state"), "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn the_ports_a_flow_names_are_opened_to_the_device_before_its_apps_and_closed_after() {
+    let r = rig();
+    let yaml = format!("{HEAD}reverse: [9000, 8080, 9000]\nsteps:\n{SIGN_IN}");
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let log = r.device.log.lock().unwrap().clone();
+    let at =
+        |what: &str| log.iter().position(|l| l.starts_with(what)).unwrap_or_else(|| panic!("no `{what}` in {log:?}"));
+    assert_eq!(log[at("open")], "open [8080, 9000]", "each port once, in order");
+    assert!(at("open") < at("launch app"));
+    assert_eq!(log.last().unwrap(), "close [8080, 9000]", "closed last, after the app stopped: {log:?}");
+}
+
+#[tokio::test]
+async fn a_flow_that_names_no_ports_opens_none() {
+    let r = rig();
+    let c = run(&r, &flow(SIGN_IN), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(!r.device.log.lock().unwrap().iter().any(|l| l.starts_with("open") || l.starts_with("close")));
+}
+
+/// A desktop and a phone, each launching the contract app; and a flow with builds for both.
+fn desktop_and_phone() -> (Engine, Arc<FakeDevice>, Arc<FakeDevice>) {
+    let hub = FakeHub::new();
+    let make = |_: &str| Some(FakeDriver::new(ContractApp::new()));
+    let desktop = Arc::new(FakeDevice::new("windows", hub.clone(), make));
+    let phone = Arc::new(FakeDevice::new("android", hub.clone(), make));
+    (Engine::new(hub, vec![desktop.clone(), phone.clone()]), desktop, phone)
+}
+
+const BOTH: &str = "name: Both\napp:\n  windows: app.exe\n  android: { apk: app.apk, package: dev.x }\nsteps:\n";
+
+async fn run_on(engine: &Engine, yaml: &str, opts: &RunOptions) -> Collect {
+    let c = Collect::default();
+    let mut bus = Bus::new(vec![Box::new(c.clone())]);
+    let flows = [FlowSource { file: "flow.yaml".into(), flow: Flow::from_yaml(yaml).unwrap() }];
+    engine.run_flows(&flows, opts, &mut bus).await;
+    c
+}
+
+#[tokio::test]
+async fn with_two_platforms_that_fit_and_none_chosen_the_run_asks_and_starts_nothing() {
+    let (engine, desktop, phone) = desktop_and_phone();
+    let c = run_on(&engine, &format!("{BOTH}{SIGN_IN}"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    let m = c.failure_message();
+    assert!(m.starts_with("bad_flow"), "{m}");
+    assert!(m.contains("can run on windows and android here: choose one with --platform"), "{m}");
+    assert!(desktop.log.lock().unwrap().is_empty() && phone.log.lock().unwrap().is_empty(), "nothing started");
+}
+
+#[tokio::test]
+async fn a_chosen_platform_settles_it() {
+    let (engine, desktop, phone) = desktop_and_phone();
+    let mut opts = options();
+    opts.platform = Some("android".into());
+    let c = run_on(&engine, &format!("{BOTH}{SIGN_IN}"), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(desktop.log.lock().unwrap().is_empty());
+    assert!(phone.log.lock().unwrap().iter().any(|l| l.starts_with("launch app")));
+}
+
+#[tokio::test]
+async fn one_platform_that_fits_needs_no_choice() {
+    let (engine, _, phone) = desktop_and_phone();
+    let yaml = format!("name: Phone\napp: {{ android: {{ apk: a.apk, package: dev.x }} }}\nsteps:\n{SIGN_IN}");
+    let c = run_on(&engine, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(phone.log.lock().unwrap().iter().any(|l| l.starts_with("launch app")));
+}

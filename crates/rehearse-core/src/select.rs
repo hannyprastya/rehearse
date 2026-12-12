@@ -1,0 +1,422 @@
+//! Matching selectors against a tree. Every driver's tree is matched here,
+//! by the same rules, so a rule is fixed in one place.
+
+use regex::Regex;
+use rehearse_flow::{Selector, TextMatch};
+use rehearse_protocol::{Element, Tree};
+
+use crate::texts::Texts;
+
+/// What matching needs beyond the tree.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MatchCx<'a> {
+    /// The app's translation files, for `t`.
+    pub texts: Option<&'a Texts>,
+    /// The language the app is showing.
+    pub locale: Option<&'a str>,
+}
+
+/// Why a selector can't be matched at all (as opposed to matching nothing).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectorError(pub String);
+
+/// The elements a selector matches, in order. Hidden elements are left
+/// out unless `hidden` is true. With a place relation (`below`…), the
+/// nearest to the anchor comes first; otherwise tree order.
+pub fn find<'t>(
+    tree: &'t Tree,
+    sel: &Selector,
+    cx: MatchCx<'_>,
+    hidden: bool,
+) -> Result<Vec<&'t Element>, SelectorError> {
+    if sel.reference.is_some() {
+        return Err(SelectorError("`ref` names an element in a session; it can't be matched in a flow".into()));
+    }
+    let m = Matcher::new(sel, cx)?;
+    let anchors = Anchors::new(tree, sel, cx)?;
+    let mut found: Vec<(&Element, f64)> = Vec::new();
+    for e in &tree.elements {
+        if (!hidden && e.hidden) || !m.matches(e) {
+            continue;
+        }
+        if let Some(distance) = anchors.place(tree, e) {
+            found.push((e, distance));
+        }
+    }
+    if anchors.has_place() {
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    }
+    let mut out: Vec<&Element> = found.into_iter().map(|(e, _)| e).collect();
+    if let Some(i) = sel.index {
+        out = out.into_iter().nth(i).into_iter().collect();
+    }
+    Ok(out)
+}
+
+/// Whether a label (or value) matches: the whole of it, or any one line,
+/// trimmed. Between slashes, a regular expression that must match all of it.
+fn text_matches(target: &Target, shown: Option<&str>) -> bool {
+    let Some(shown) = shown else { return false };
+    let candidates = std::iter::once(shown.trim()).chain(shown.lines().map(str::trim));
+    match target {
+        Target::Exact(s) => candidates.into_iter().any(|c| c == s.trim()),
+        Target::Pattern(r) => candidates.into_iter().any(|c| r.is_match(c)),
+    }
+}
+
+#[derive(Debug)]
+enum Target {
+    Exact(String),
+    Pattern(Regex),
+}
+
+impl Target {
+    fn from_match(m: &TextMatch) -> Result<Target, SelectorError> {
+        match m.pattern() {
+            Some(p) => Regex::new(&format!("^(?:{p})$"))
+                .map(Target::Pattern)
+                .map_err(|e| SelectorError(format!("`/{p}/` is not a regular expression: {e}"))),
+            None => Ok(Target::Exact(m.0.as_str().to_owned())),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Matcher<'s> {
+    sel: &'s Selector,
+    text: Option<Target>,
+    value: Option<Target>,
+    t: Option<Target>,
+}
+
+impl<'s> Matcher<'s> {
+    fn new(sel: &'s Selector, cx: MatchCx<'_>) -> Result<Self, SelectorError> {
+        let t = match &sel.t {
+            None => None,
+            Some(key) => {
+                let texts = cx.texts.ok_or_else(|| {
+                    SelectorError(format!(
+                        "`t: {key}` needs the app's translation files: give `texts:` in the app's block"
+                    ))
+                })?;
+                Some(Target::Pattern(texts.matcher(key.as_str(), cx.locale).map_err(SelectorError)?))
+            }
+        };
+        Ok(Self {
+            sel,
+            text: sel.text.as_ref().map(Target::from_match).transpose()?,
+            value: sel.value.as_ref().map(Target::from_match).transpose()?,
+            t,
+        })
+    }
+
+    fn matches(&self, e: &Element) -> bool {
+        let s = self.sel;
+        if let Some(id) = &s.id {
+            if e.id.as_deref() != Some(id.as_str()) {
+                return false;
+            }
+        }
+        if let Some(t) = &self.t {
+            if !text_matches(t, e.label.as_deref()) {
+                return false;
+            }
+        }
+        if let Some(t) = &self.text {
+            if !text_matches(t, e.label.as_deref()) {
+                return false;
+            }
+        }
+        if let Some(v) = &self.value {
+            if !text_matches(v, e.value.as_deref()) {
+                return false;
+            }
+        }
+        if let Some(r) = &s.role {
+            if e.role.as_deref() != Some(r.as_str()) {
+                return false;
+            }
+        }
+        let states = [
+            (s.enabled, e.states.enabled),
+            (s.checked, e.states.checked),
+            (s.focused, e.states.focused),
+            (s.selected, e.states.selected),
+        ];
+        if states.iter().any(|(want, has)| want.is_some() && want != has) {
+            return false;
+        }
+        let tolerance = s.tolerance.unwrap_or(0.5);
+        if s.width.is_some_and(|w| (e.rect.width - w).abs() > tolerance) {
+            return false;
+        }
+        if s.height.is_some_and(|h| (e.rect.height - h).abs() > tolerance) {
+            return false;
+        }
+        true
+    }
+}
+
+/// The elements the relations name, found once per match.
+#[derive(Debug, Default)]
+struct Anchors<'t> {
+    below: Option<Vec<&'t Element>>,
+    above: Option<Vec<&'t Element>>,
+    left_of: Option<Vec<&'t Element>>,
+    right_of: Option<Vec<&'t Element>>,
+    inside: Option<Vec<&'t Element>>,
+    contains: Option<Vec<&'t Element>>,
+}
+
+impl<'t> Anchors<'t> {
+    fn new(tree: &'t Tree, sel: &Selector, cx: MatchCx<'_>) -> Result<Self, SelectorError> {
+        let get = |s: &Option<Box<Selector>>| -> Result<Option<Vec<&'t Element>>, SelectorError> {
+            s.as_ref().map(|s| find(tree, s, cx, false)).transpose()
+        };
+        Ok(Self {
+            below: get(&sel.below)?,
+            above: get(&sel.above)?,
+            left_of: get(&sel.left_of)?,
+            right_of: get(&sel.right_of)?,
+            inside: get(&sel.inside)?,
+            contains: get(&sel.contains)?,
+        })
+    }
+
+    fn has_place(&self) -> bool {
+        self.below.is_some() || self.above.is_some() || self.left_of.is_some() || self.right_of.is_some()
+    }
+
+    /// `None` when a relation fails; else the distance to the nearest
+    /// anchor of a place relation (0 when there is none).
+    fn place(&self, tree: &Tree, e: &Element) -> Option<f64> {
+        let c = e.rect.center();
+        let mut distance: f64 = 0.0;
+        let mut check = |anchors: &Option<Vec<&Element>>, holds: &dyn Fn(&Element) -> bool| -> bool {
+            let Some(list) = anchors else { return true };
+            let best = list
+                .iter()
+                .filter(|a| a.node != e.node && holds(a))
+                .map(|a| {
+                    let ac = a.rect.center();
+                    ((ac.x - c.x).powi(2) + (ac.y - c.y).powi(2)).sqrt()
+                })
+                .min_by(f64::total_cmp);
+            match best {
+                Some(d) => {
+                    distance = distance.max(d);
+                    true
+                }
+                None => false,
+            }
+        };
+        let ok = check(&self.below, &|a| e.rect.y >= a.rect.bottom() - 1.0)
+            && check(&self.above, &|a| e.rect.bottom() <= a.rect.y + 1.0)
+            && check(&self.left_of, &|a| e.rect.right() <= a.rect.x + 1.0)
+            && check(&self.right_of, &|a| e.rect.x >= a.rect.right() - 1.0);
+        if !ok {
+            return None;
+        }
+        if let Some(list) = &self.inside {
+            if !list.iter().any(|a| tree.is_inside(e.node, a.node)) {
+                return None;
+            }
+        }
+        if let Some(list) = &self.contains {
+            if !list.iter().any(|a| tree.is_inside(a.node, e.node)) {
+                return None;
+            }
+        }
+        Some(distance)
+    }
+}
+
+/// An element, described for a person: `button "Sign in" id=signIn`.
+pub fn describe(e: &Element) -> String {
+    let mut parts = Vec::new();
+    if let Some(r) = &e.role {
+        parts.push(r.clone());
+    }
+    if let Some(l) = &e.label {
+        let one_line: Vec<&str> = l.lines().map(str::trim).filter(|x| !x.is_empty()).collect();
+        let mut s = one_line.join(" / ");
+        if s.chars().count() > 60 {
+            s = s.chars().take(57).collect::<String>() + "...";
+        }
+        parts.push(format!("{s:?}"));
+    }
+    if let Some(v) = e.value.as_deref().filter(|v| !v.is_empty()) {
+        let short: String = v.chars().take(30).collect();
+        parts.push(format!("value={short:?}"));
+    }
+    if let Some(id) = &e.id {
+        parts.push(format!("id={id}"));
+    }
+    if e.hidden {
+        parts.push("(hidden)".into());
+    }
+    if parts.is_empty() { format!("node {}", e.node.0) } else { parts.join(" ") }
+}
+
+/// For a selector that matched nothing: the elements it might have meant,
+/// most likely first, at most three.
+pub fn nearest(tree: &Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<String> {
+    let mut wants: Vec<String> = Vec::new();
+    if let Some(t) = &sel.text {
+        wants.push(t.0.as_str().trim_matches('/').to_lowercase());
+    }
+    if let Some(id) = &sel.id {
+        wants.push(id.as_str().to_lowercase());
+    }
+    if let (Some(key), Some(texts)) = (&sel.t, cx.texts) {
+        if let Some(words) = texts.words(key.as_str(), cx.locale) {
+            wants.push(words.to_lowercase());
+        }
+        wants.push(key.as_str().to_lowercase());
+    }
+    let mut scored: Vec<(f64, &Element)> = tree
+        .elements
+        .iter()
+        .filter(|e| e.label.is_some() || e.id.is_some())
+        .map(|e| {
+            let mut haystack: Vec<String> = Vec::new();
+            if let Some(l) = &e.label {
+                haystack.push(l.to_lowercase());
+                haystack.extend(l.lines().map(|x| x.trim().to_lowercase()));
+            }
+            if let Some(id) = &e.id {
+                haystack.push(id.to_lowercase());
+            }
+            let score =
+                wants.iter().flat_map(|w| haystack.iter().map(move |h| strsim::jaro_winkler(w, h))).fold(0.0, f64::max);
+            let role_bonus = match (&sel.role, &e.role) {
+                (Some(a), Some(b)) if a.as_str() == b => 0.05,
+                _ => 0.0,
+            };
+            (score + role_bonus, e)
+        })
+        .filter(|(s, _)| wants.is_empty() || *s > 0.7)
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored.into_iter().take(3).map(|(_, e)| describe(e)).collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use rehearse_ports::fake::{ContractApp, FakeApp};
+    use rehearse_protocol::{Action, NodeId};
+
+    use super::*;
+
+    fn home() -> Tree {
+        let mut app = ContractApp::new();
+        app.act(&Action::SetText { node: NodeId(2), text: "1234".into() }).unwrap();
+        app.act(&Action::Tap { node: Some(NodeId(3)), point: None }).unwrap();
+        Tree { elements: app.tree(), settled: true }
+    }
+
+    fn sign_in() -> Tree {
+        Tree { elements: ContractApp::new().tree(), settled: true }
+    }
+
+    fn sel(yaml: &str) -> Selector {
+        serde_yaml_ng::from_str(yaml).unwrap()
+    }
+
+    fn labels(found: Vec<&Element>) -> Vec<String> {
+        found.iter().map(|e| e.label.clone().unwrap_or_default()).collect()
+    }
+
+    #[test]
+    fn by_id_text_role_and_state() {
+        let t = sign_in();
+        let cx = MatchCx::default();
+        assert_eq!(labels(find(&t, &sel("{ id: signIn }"), cx, false).unwrap()), ["Sign in"]);
+        assert_eq!(labels(find(&t, &sel("{ text: Sign in }"), cx, false).unwrap()), ["Sign in"]);
+        assert_eq!(labels(find(&t, &sel("{ role: checkbox, checked: false }"), cx, false).unwrap()), ["Remember me"]);
+        assert!(find(&t, &sel("{ role: checkbox, checked: true }"), cx, false).unwrap().is_empty());
+        assert!(find(&t, &sel("{ text: Sign }"), cx, false).unwrap().is_empty(), "text matches whole words, not part");
+    }
+
+    #[test]
+    fn text_matches_any_line_or_a_pattern() {
+        let t = home();
+        let cx = MatchCx::default();
+        assert_eq!(find(&t, &sel("{ text: Welcome back }"), cx, false).unwrap().len(), 1);
+        assert_eq!(find(&t, &sel("{ text: \"Signed in\\nWelcome back\" }"), cx, false).unwrap().len(), 1);
+        assert_eq!(find(&t, &sel("{ text: \"/Item [0-9]/\" }"), cx, false).unwrap().len(), 8, "Items 1 to 8 show");
+        assert_eq!(find(&t, &sel("{ text: \"/Item [0-9]/\" }"), cx, true).unwrap().len(), 9, "Item 9 is hidden");
+    }
+
+    #[test]
+    fn hidden_elements_are_found_only_when_asked() {
+        let t = home();
+        let cx = MatchCx::default();
+        assert!(find(&t, &sel("{ text: Item 30 }"), cx, false).unwrap().is_empty());
+        assert_eq!(find(&t, &sel("{ text: Item 30 }"), cx, true).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn relations() {
+        let t = home();
+        let cx = MatchCx::default();
+        // Nearest first: the item just below Item 3 is Item 4.
+        let below = find(&t, &sel("{ role: button, below: { text: Item 3 } }"), cx, false).unwrap();
+        assert_eq!(below[0].label.as_deref(), Some("Item 4"));
+        let above = find(&t, &sel("{ role: button, above: { text: Item 3 } }"), cx, false).unwrap();
+        assert_eq!(above[0].label.as_deref(), Some("Item 2"));
+        assert_eq!(labels(find(&t, &sel("{ role: button, rightOf: { id: sync } }"), cx, false).unwrap()), ["Sign out"]);
+        assert_eq!(labels(find(&t, &sel("{ role: button, leftOf: { id: signOut } }"), cx, false).unwrap()), ["Sync"]);
+        assert_eq!(find(&t, &sel("{ role: button, inside: { id: items } }"), cx, false).unwrap().len(), 8);
+        assert_eq!(find(&t, &sel("{ role: list, contains: { text: Item 2 } }"), cx, false).unwrap().len(), 1);
+        assert!(find(&t, &sel("{ id: sync, inside: { id: items } }"), cx, false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn index_picks_one() {
+        let t = home();
+        let found = find(&t, &sel("{ text: \"/Item .*/\", index: 2 }"), MatchCx::default(), false).unwrap();
+        assert_eq!(labels(found), ["Item 3"]);
+    }
+
+    #[test]
+    fn size() {
+        let t = sign_in();
+        let cx = MatchCx::default();
+        assert_eq!(find(&t, &sel("{ width: 360, height: 48 }"), cx, false).unwrap().len(), 2);
+        assert_eq!(find(&t, &sel("{ width: 355, tolerance: 6 }"), cx, false).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn translation_keys_need_texts() {
+        let t = sign_in();
+        let e = find(&t, &sel("{ t: auth.signIn }"), MatchCx::default(), false).unwrap_err();
+        assert!(e.0.contains("give `texts:`"), "{e:?}");
+        let texts = Texts::from_maps([("en", [("auth.signIn", "Sign in")])]);
+        let cx = MatchCx { texts: Some(&texts), locale: Some("en") };
+        assert_eq!(labels(find(&t, &sel("{ t: auth.signIn }"), cx, false).unwrap()), ["Sign in"]);
+    }
+
+    #[test]
+    fn ref_is_refused_in_a_flow() {
+        let s = Selector { reference: Some("e1".into()), ..Default::default() };
+        assert!(find(&sign_in(), &s, MatchCx::default(), false).is_err());
+    }
+
+    #[test]
+    fn nearest_matches_for_a_typo() {
+        let t = sign_in();
+        let n = nearest(&t, &sel("{ text: Sign inn }"), MatchCx::default());
+        assert_eq!(n.first().map(String::as_str), Some("button \"Sign in\" id=signIn"));
+        let n = nearest(&t, &sel("{ id: sigin }"), MatchCx::default());
+        assert!(n.iter().any(|d| d.contains("id=signIn")), "{n:?}");
+    }
+
+    #[test]
+    fn describing() {
+        let t = home();
+        let greeting = t.elements.iter().find(|e| e.id.as_deref() == Some("greeting")).unwrap();
+        assert_eq!(describe(greeting), "\"Signed in / Welcome back\" id=greeting");
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "rehearse-results"
+description = "Sinks that turn Rehearse's events into its results: events.jsonl, run.json, junit.xml, report.html, and the files steps made."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rehearse-ports.workspace = true
+rehearse-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

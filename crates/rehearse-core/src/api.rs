@@ -1,0 +1,126 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rehearse_flow::{Flow, Workspace};
+use rehearse_ports::events::{FlowStatus, RESULTS_VERSION};
+use rehearse_ports::{Device, Event, Hub};
+use tokio::sync::watch;
+
+use crate::Bus;
+
+/// The engine: built once, with the adapters it may use.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    pub(crate) hub: Arc<dyn Hub>,
+    pub(crate) devices: Vec<Arc<dyn Device>>,
+}
+
+/// How to run.
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    pub workspace: Workspace,
+    /// The folder paths are relative to: the workspace file's, or where Rehearse was run.
+    pub base: PathBuf,
+    /// `--platform`, if given.
+    pub platform: Option<String>,
+    /// `--var name=value`.
+    pub vars: BTreeMap<String, String>,
+    /// The environment variables the workspace allows, with their values.
+    pub env: BTreeMap<String, Option<String>>,
+    /// The run's name, for its folder.
+    pub run_id: String,
+    /// Becomes true to stop the run (Ctrl-C). What has started is still put back.
+    pub cancel: Option<watch::Receiver<bool>>,
+}
+
+impl RunOptions {
+    pub fn new(workspace: Workspace, base: PathBuf) -> Self {
+        Self {
+            workspace,
+            base,
+            platform: None,
+            vars: BTreeMap::new(),
+            env: BTreeMap::new(),
+            run_id: "run".into(),
+            cancel: None,
+        }
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|c| *c.borrow())
+    }
+}
+
+/// A flow to run, and the file it came from.
+#[derive(Debug, Clone)]
+pub struct FlowSource {
+    /// For people: the path as given.
+    pub file: String,
+    pub flow: Flow,
+}
+
+/// How a run went.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunSummary {
+    pub flows: Vec<(String, FlowStatus)>,
+}
+
+impl RunSummary {
+    pub fn passed(&self) -> usize {
+        self.flows.iter().filter(|(_, s)| *s == FlowStatus::Passed).count()
+    }
+    pub fn failed(&self) -> usize {
+        self.flows.len() - self.passed()
+    }
+    /// 0 when every flow passed, 1 when one failed, 3 when the machine was at
+    /// fault (a flow never got to its first step).
+    pub fn exit_code(&self) -> i32 {
+        if self.flows.iter().any(|(_, s)| *s == FlowStatus::Error) {
+            3
+        } else if self.failed() > 0 {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+pub(crate) fn now() -> String {
+    time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
+}
+
+impl Engine {
+    pub fn new(hub: Arc<dyn Hub>, devices: Vec<Arc<dyn Device>>) -> Self {
+        Self { hub, devices }
+    }
+
+    /// Runs flows, one after another, each from a fresh start.
+    pub async fn run_flows(&self, flows: &[FlowSource], options: &RunOptions, bus: &mut Bus) -> RunSummary {
+        let started = tokio::time::Instant::now();
+        bus.emit(Event::RunStarted {
+            version: RESULTS_VERSION.into(),
+            rehearse: env!("CARGO_PKG_VERSION").into(),
+            run: options.run_id.clone(),
+            time: now(),
+            platform: options.platform.clone().unwrap_or_else(|| std::env::consts::OS.into()),
+        });
+        let mut summary = RunSummary::default();
+        for (i, source) in flows.iter().enumerate() {
+            if options.cancelled() {
+                break;
+            }
+            let status = crate::run::run_flow(self, options, bus, i + 1, source).await;
+            summary.flows.push((source.flow.name.clone(), status));
+            if status != FlowStatus::Passed && !options.workspace.continue_on_failure {
+                break;
+            }
+        }
+        bus.emit(Event::RunFinished {
+            passed: summary.passed(),
+            failed: summary.failed(),
+            duration_ms: started.elapsed().as_millis() as u64,
+        });
+        summary
+    }
+}

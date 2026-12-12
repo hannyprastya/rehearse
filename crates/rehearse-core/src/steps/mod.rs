@@ -1,0 +1,36 @@
+//! How each verb is carried out. Grouped as in `rehearse-flow`'s `steps/`.
+//! The match below must name every verb: a verb added to the list with
+//! no arm here does not compile.
+
+mod gesture;
+mod input;
+mod look;
+mod other;
+
+use rehearse_flow::{Step, StepKind};
+
+use crate::pipeline::StepResult;
+use crate::run::FlowRun;
+
+pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) -> StepResult {
+    match &step.kind {
+        StepKind::Tap(a) => gesture::tap(run, step, a).await,
+        StepKind::DoubleTap(a) => gesture::double_tap(run, step, a).await,
+        StepKind::LongPress(a) => gesture::long_press(run, step, a).await,
+        StepKind::Swipe(a) => gesture::swipe(run, step, a).await,
+        StepKind::Scroll(a) => gesture::scroll(run, step, a).await,
+        StepKind::SetText(a) => input::set_text(run, step, a).await,
+        StepKind::Type(a) => input::type_text(run, step, a).await,
+        StepKind::Erase(a) => input::erase(run, step, a).await,
+        StepKind::Key(a) => input::key(run, step, a).await,
+        StepKind::See(a) => look::see(run, step, a).await,
+        StepKind::NotSee(a) => look::not_see(run, step, a).await,
+        StepKind::Read(a) => look::read(run, step, a).await,
+        StepKind::Screenshot(a) => look::screenshot(run, step, a, path).await,
+        StepKind::Wait(a) => other::wait(run, a).await,
+        StepKind::Network(a) => other::network(run, step, a).await,
+        StepKind::Run(a) => other::run_command(run, step, a).await,
+        StepKind::Repeat(a) => other::repeat(run, step, a, path).await,
+        StepKind::Retry(a) => other::retry(run, a, path).await,
+    }
+}

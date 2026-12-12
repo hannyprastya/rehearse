@@ -1,0 +1,20 @@
+//! Rehearse's engine.
+//!
+//! It runs flows: their setup, their apps, their steps, and the end that
+//! puts everything back. It knows no adapter: drivers, devices and sinks
+//! come in through the contracts in `rehearse-ports`, and everything it
+//! has to say goes out as events on the [`Bus`].
+
+mod api;
+mod bus;
+mod pipeline;
+mod run;
+pub mod select;
+mod setup;
+mod steps;
+pub mod texts;
+pub mod vars;
+
+pub use api::{Engine, FlowSource, RunOptions, RunSummary};
+pub use bus::Bus;
+pub use run::{Choice, choose_device};

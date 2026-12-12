@@ -1,0 +1,121 @@
+//! `report.html`: one page, no scripts, nothing loaded from elsewhere. All
+//! the text in it may come from the app, so all of it is escaped.
+
+use rehearse_ports::events::{FlowStatus, StepStatus};
+
+use crate::fold::RunDoc;
+use crate::junit::xml as esc;
+
+const STYLE: &str = "body{font:14px/1.45 system-ui,sans-serif;margin:2rem;color:#1d1d1f}h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:2rem}\
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #e5e5e5;vertical-align:top}\
+.passed{color:#1a7f37}.failed,.crashed,.hung,.error{color:#c62828}.warned,.skipped{color:#8a6d00}code{font-size:.9em}\
+pre{white-space:pre-wrap;background:#f6f6f6;padding:.5rem;margin:.25rem 0}img{max-width:240px;border:1px solid #ddd}";
+
+fn flow_class(s: Option<FlowStatus>) -> &'static str {
+    match s {
+        Some(FlowStatus::Passed) => "passed",
+        Some(FlowStatus::Failed) => "failed",
+        Some(FlowStatus::Crashed) => "crashed",
+        Some(FlowStatus::Hung) => "hung",
+        Some(FlowStatus::Error) | None => "error",
+    }
+}
+
+fn step_class(s: Option<StepStatus>) -> &'static str {
+    match s {
+        Some(StepStatus::Passed) => "passed",
+        Some(StepStatus::Failed) | None => "failed",
+        Some(StepStatus::Warned) => "warned",
+        Some(StepStatus::Skipped) => "skipped",
+    }
+}
+
+/// A link to a file in the run's folder, made safe as a relative URL.
+fn href(path: &str) -> String {
+    path.split('/')
+        .map(|part| {
+            part.bytes()
+                .map(|b| {
+                    if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
+                        (b as char).to_string()
+                    } else {
+                        format!("%{b:02X}")
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+pub(crate) fn render(doc: &RunDoc) -> String {
+    let mut s = String::new();
+    s.push_str("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
+    s.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self'; style-src 'unsafe-inline'\">");
+    s.push_str(&format!(
+        "<title>Rehearse: {} passed, {} failed</title><style>{STYLE}</style></head><body>",
+        doc.passed, doc.failed
+    ));
+    s.push_str(&format!(
+        "<h1>{} passed, {} failed</h1><p>Run {} on {}, {}. Rehearse {}.</p>",
+        doc.passed,
+        doc.failed,
+        esc(&doc.run),
+        esc(&doc.platform),
+        esc(&doc.time),
+        esc(&doc.rehearse)
+    ));
+    for f in &doc.flows {
+        let class = flow_class(f.status);
+        s.push_str(&format!(
+            "<h2 class=\"{class}\">{} &middot; {class}</h2><p><code>{}</code> &middot; {:.1}s</p>",
+            esc(&f.name),
+            esc(&f.file),
+            f.duration_ms as f64 / 1000.0
+        ));
+        if let Some(fl) = &f.failure {
+            s.push_str(&format!("<pre class=\"{class}\">{}: {}</pre>", fl.code, esc(&fl.message)));
+        }
+        s.push_str("<table><tr><th>#</th><th>Step</th><th>Status</th><th>Detail</th><th>Screen</th></tr>");
+        for st in &f.steps {
+            let num: Vec<String> = st.step.iter().map(ToString::to_string).collect();
+            let class = step_class(st.status);
+            let mut detail = String::new();
+            if let Some(e) = &st.element {
+                detail.push_str(&format!("<div>{}</div>", esc(e)));
+            }
+            if st.unsettled {
+                detail.push_str("<div class=\"warned\">the screen was still moving</div>");
+            }
+            if let Some(fl) = &st.failure {
+                detail.push_str(&format!("<pre>{}: {}</pre>", fl.code, esc(&fl.message)));
+                for n in &fl.nearest {
+                    detail.push_str(&format!("<div>nearest: {}</div>", esc(n)));
+                }
+            }
+            for file in &st.files {
+                detail.push_str(&format!("<div><a href=\"{}\">{}</a></div>", href(file), esc(file)));
+            }
+            if !st.logs.is_empty() {
+                detail.push_str(&format!("<pre>{}</pre>", esc(&st.logs.join("\n"))));
+            }
+            let shot = st
+                .screenshot
+                .as_ref()
+                .map(|p| format!("<a href=\"{0}\"><img src=\"{0}\" alt=\"\"></a>", href(p)))
+                .unwrap_or_default();
+            s.push_str(&format!(
+                "<tr><td>{}</td><td><code>{}</code>{}</td><td class=\"{class}\">{class}</td><td>{detail}</td><td>{shot}</td></tr>",
+                num.join("."),
+                esc(&st.text),
+                st.app.as_ref().map(|a| format!(" <small>on {}</small>", esc(a))).unwrap_or_default()
+            ));
+        }
+        s.push_str("</table>");
+        if !f.logs.is_empty() {
+            s.push_str(&format!("<pre>{}</pre>", esc(&f.logs.join("\n"))));
+        }
+    }
+    s.push_str("</body></html>\n");
+    s
+}

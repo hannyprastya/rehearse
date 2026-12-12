@@ -1,0 +1,17 @@
+//! Rehearse's results, made from its events.
+//!
+//! `rehearse-results/<run>/` holds:
+//! - `events.jsonl`: every event, one per line, as it happens;
+//! - `run.json`: the same, folded into one document at the end;
+//! - `junit.xml`, for any CI, and `report.html`, for people;
+//! - the files steps made: screenshots and failure bundles.
+//!
+//! Everything here reads only events, so it cannot disagree with them.
+
+mod files;
+mod fold;
+mod html;
+mod junit;
+
+pub use files::{ArtifactSink, JsonlSink, safe_relative};
+pub use fold::{FlowDoc, Report, ReportSink, RunDoc, StepDoc};

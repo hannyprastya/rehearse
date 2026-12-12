@@ -1,0 +1,299 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! `rehearse` as a person runs it: the real binary, a workspace on disk,
+//! and the fake app started as a program that dials in, as a Flutter app
+//! with the driver does.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn profile_dir() -> PathBuf {
+    let me = std::env::current_exe().unwrap();
+    me.ancestors().find(|a| a.file_name().is_some_and(|n| n == "debug" || n == "release")).unwrap().to_path_buf()
+}
+
+fn fake_app() -> PathBuf {
+    let path = profile_dir().join(format!("rehearse-fake-app{}", std::env::consts::EXE_SUFFIX));
+    if !path.is_file() {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        assert!(Command::new(cargo).args(["build", "-q", "-p", "rehearse-fake-app"]).status().unwrap().success());
+    }
+    path
+}
+
+fn platform() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        _ => "linux",
+    }
+}
+
+struct Ws {
+    dir: tempfile::TempDir,
+}
+
+impl Ws {
+    fn new(workspace: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("rehearse.yaml"), workspace).unwrap();
+        std::fs::create_dir(dir.path().join("flows")).unwrap();
+        Self { dir }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// A flow for the contract app, with the steps given.
+    fn flow(&self, file: &str, extra_app: &str, steps: &str) {
+        let app = fake_app().to_string_lossy().replace('\\', "/");
+        let yaml = format!("name: {file}\napp: {{ {}: \"{app}\"{extra_app} }}\nsteps:\n{steps}", platform());
+        std::fs::write(self.path().join("flows").join(format!("{file}.yaml")), yaml).unwrap();
+    }
+
+    fn rehearse(&self, args: &[&str]) -> Output {
+        self.rehearse_env(args, &[])
+    }
+
+    fn rehearse_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_rehearse"));
+        c.args(args).current_dir(self.path());
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        c.output().unwrap()
+    }
+
+    /// The one run's folder.
+    fn run_dir(&self) -> PathBuf {
+        let root = self.path().join("rehearse-results");
+        let mut runs: Vec<PathBuf> = std::fs::read_dir(root).unwrap().map(|e| e.unwrap().path()).collect();
+        runs.sort();
+        runs.pop().unwrap()
+    }
+
+    fn run_json(&self) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(self.run_dir().join("run.json")).unwrap()).unwrap()
+    }
+}
+
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+const SIGN_IN: &str =
+    "  - setText: { id: pin, to: \"1234\" }\n  - tap: { id: signIn }\n  - see: { text: Welcome back }\n";
+
+#[test]
+fn a_passing_run_writes_every_result() {
+    let ws = Ws::new("screenshots: all\n");
+    ws.flow("sign-in", "", &format!("{SIGN_IN}  - scroll: {{ until: {{ text: Item 22 }} }}\n  - tap: {{ text: Item 22 }}\n  - screenshot: home\n"));
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let out = text(&o);
+    assert!(out.contains("1 passed, 0 failed"), "{out}");
+    let dir = ws.run_dir();
+    for f in [
+        "events.jsonl",
+        "run.json",
+        "junit.xml",
+        "report.html",
+        "01-sign-in/screenshots/home.png",
+        "01-sign-in/steps/001.png",
+    ] {
+        assert!(dir.join(f).is_file(), "{f} missing");
+    }
+    let run = ws.run_json();
+    assert_eq!(run["flows"][0]["status"], "passed");
+    assert_eq!(run["flows"][0]["apps"][0]["driver"], "rehearse-fake-app");
+    assert_eq!(run["flows"][0]["steps"].as_array().unwrap().len(), 6);
+    let logs = run["flows"][0]["steps"][1]["logs"].to_string();
+    assert!(logs.contains("signed in"), "the app's log lines sit beside the step: {logs}");
+}
+
+#[test]
+fn a_failing_step_exits_1_and_leaves_its_bundle() {
+    let ws = Ws::new("timeouts: { step: 1s }\nscreenshots: none\n");
+    ws.flow("typo", "", "  - tap: { text: Sign inn }\n");
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let out = text(&o);
+    assert!(out.contains("no_match: nothing matches `text=\"Sign inn\"` after 1s"), "{out}");
+    assert!(out.contains("nearest: button \"Sign in\" id=signIn"), "{out}");
+    let bundle = ws.run_dir().join("01-typo/failures/001");
+    for f in ["step.json", "tree.json", "screen.png", "log.txt"] {
+        assert!(bundle.join(f).is_file(), "{f} missing from the bundle");
+    }
+    let junit = std::fs::read_to_string(ws.run_dir().join("junit.xml")).unwrap();
+    assert!(junit.contains("failures=\"1\""));
+}
+
+#[test]
+fn a_crash_is_reported_as_one() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow("crash", ", args: [\"--crash-on=signIn\"]", SIGN_IN);
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("=> crashed"), "{}", text(&o));
+    assert_eq!(ws.run_json()["flows"][0]["status"], "crashed");
+}
+
+#[test]
+fn a_hung_app_is_reported_as_hung() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow(
+        "hang",
+        ", args: [\"--hang-on=signIn\"]",
+        "  - setText: { id: pin, to: \"1234\" }\n  - tap: { id: signIn }\n  - see: { id: greeting }\n",
+    );
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert_eq!(ws.run_json()["flows"][0]["status"], "hung", "{}", text(&o));
+}
+
+#[test]
+fn a_driver_of_another_version_is_the_machines_fault() {
+    let ws = Ws::new("");
+    ws.flow("old", ", args: [\"--protocol=rehearse/0\"]", "  - see: { id: pin }\n");
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    assert!(text(&o).contains("speaks rehearse/0, and this runner speaks rehearse/1"), "{}", text(&o));
+}
+
+#[test]
+fn a_flow_that_cannot_be_read_exits_2_with_its_line() {
+    let ws = Ws::new("");
+    std::fs::write(
+        ws.path().join("flows/bad.yaml"),
+        "name: bad\napp: { windows: x.exe }\nsteps:\n  - tapp: { id: x }\n",
+    )
+    .unwrap();
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(2));
+    let out = text(&o);
+    assert!(out.contains("flows/bad.yaml: line") && out.contains("Did you mean `tap`?"), "{out}");
+    let o = ws.rehearse(&["check"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = ws.rehearse(&["check", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["ok"], false);
+}
+
+#[test]
+fn check_passes_good_flows() {
+    let ws = Ws::new("");
+    ws.flow("a", "", SIGN_IN);
+    ws.flow("b", "", SIGN_IN);
+    let o = ws.rehearse(&["check"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("2 flows checked: no problems."));
+}
+
+#[test]
+fn json_prints_every_event() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow("j", "", SIGN_IN);
+    let o = ws.rehearse(&["test", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let lines: Vec<serde_json::Value> =
+        String::from_utf8_lossy(&o.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.first().unwrap()["type"], "runStarted");
+    assert_eq!(lines.last().unwrap()["type"], "runFinished");
+    let on_disk = std::fs::read_to_string(ws.run_dir().join("events.jsonl")).unwrap();
+    assert_eq!(on_disk.lines().count(), lines.len(), "--json and events.jsonl are the same stream");
+}
+
+#[test]
+fn secrets_from_the_environment_stay_out_of_the_results() {
+    let ws = Ws::new("env: [TILL_PIN]\nsecrets: [env.TILL_PIN]\ntimeouts: { step: 1s }\n");
+    ws.flow("secret", "", "  - setText: { id: pin, to: \"${env.TILL_PIN}\" }\n  - see: { text: nope }\n");
+    let o = ws.rehearse_env(&["test"], &[("TILL_PIN", "8642")]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!text(&o).contains("8642"));
+    let mut found = Vec::new();
+    for e in walk(&ws.run_dir()) {
+        if e.extension().is_some_and(|x| x == "png") {
+            continue;
+        }
+        if std::fs::read_to_string(&e).unwrap_or_default().contains("8642") {
+            found.push(e);
+        }
+    }
+    assert!(found.is_empty(), "the secret is in {found:?}");
+    let tree = std::fs::read_to_string(ws.run_dir().join("01-secret/failures/002/tree.json")).unwrap();
+    assert!(tree.contains("***"));
+}
+
+#[test]
+fn an_unlisted_environment_variable_cannot_be_read() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow("env", "", "  - setText: { id: pin, to: \"${env.TILL_PIN}\" }\n");
+    let o = ws.rehearse_env(&["test"], &[("TILL_PIN", "8642")]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(text(&o).contains("`TILL_PIN` is not listed under `env:`"), "{}", text(&o));
+}
+
+#[test]
+fn vars_and_tags_from_the_command_line() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow(
+        "tagged",
+        "",
+        "  - setText: { id: pin, to: \"${pin}\" }\n  - tap: { id: signIn }\n  - see: { text: Welcome back }\n",
+    );
+    std::fs::write(
+        ws.path().join("flows/tagged.yaml"),
+        std::fs::read_to_string(ws.path().join("flows/tagged.yaml"))
+            .unwrap()
+            .replace("name: tagged\n", "name: tagged\ntags: [smoke]\n"),
+    )
+    .unwrap();
+    ws.flow("other", "", "  - see: { id: nope }\n");
+    let o = ws.rehearse(&["test", "--include-tags", "smoke", "--var", "pin=1234"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "only the tagged flow ran");
+    let o = ws.rehearse(&["test", "--var", "1pin=x"]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn the_app_is_stopped_at_the_end() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow("stop", "", "  - see: { id: pin }\n");
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    // The fake app exits when the runner closes its connection; if it were
+    // still running, the binary could not be rebuilt on Windows and this
+    // second run's app would find its name taken. Run again to show it is free.
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_platform_that_does_not_exist_is_refused_before_anything_starts() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow("x", "", SIGN_IN);
+    let o = ws.rehearse(&["test", "--platform", "amiga"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("--platform amiga: one of windows, macos, linux, android"), "{}", text(&o));
+    assert!(!ws.path().join("rehearse-results").exists(), "no run was started");
+
+    let ws = Ws::new("platform: amiga\n");
+    ws.flow("x", "", SIGN_IN);
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("`platform: amiga` is not a platform"), "{}", text(&o));
+}

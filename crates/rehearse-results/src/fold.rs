@@ -1,0 +1,219 @@
+use std::path::{Path, PathBuf};
+
+use rehearse_ports::events::{ArtifactKind, Failure, FlowStatus, RESULTS_VERSION, StepPath, StepStatus};
+use rehearse_ports::{Event, Sink};
+use rehearse_protocol::LogLevel;
+use serde::{Deserialize, Serialize};
+
+/// A step, as `run.json` holds it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepDoc {
+    pub step: StepPath,
+    pub verb: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<StepStatus>,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsettled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logs: Vec<String>,
+}
+
+/// A flow, as `run.json` holds it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowDoc {
+    pub index: usize,
+    pub name: String,
+    pub file: String,
+    pub time: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<FlowStatus>,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
+    /// Apps that connected: name → driver, its version, platform.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<serde_json::Value>,
+    pub steps: Vec<StepDoc>,
+    /// Lines the apps printed outside any step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logs: Vec<String>,
+}
+
+/// `run.json`: a run, versioned.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDoc {
+    pub version: String,
+    pub rehearse: String,
+    pub run: String,
+    pub time: String,
+    pub platform: String,
+    pub flows: Vec<FlowDoc>,
+    pub passed: usize,
+    pub failed: usize,
+    pub duration_ms: u64,
+}
+
+/// Events folded into a [`RunDoc`].
+#[derive(Debug, Default)]
+pub struct Report {
+    pub doc: RunDoc,
+}
+
+fn level(l: LogLevel) -> &'static str {
+    match l {
+        LogLevel::Debug => "debug",
+        LogLevel::Info => "info",
+        LogLevel::Warning => "warning",
+        LogLevel::Error => "error",
+    }
+}
+
+impl Report {
+    fn flow(&mut self, index: usize) -> Option<&mut FlowDoc> {
+        self.doc.flows.iter_mut().rev().find(|f| f.index == index)
+    }
+
+    fn step(&mut self, index: usize, step: &StepPath) -> Option<&mut StepDoc> {
+        self.flow(index)?.steps.iter_mut().rev().find(|s| &s.step == step)
+    }
+
+    pub fn add(&mut self, e: &Event) {
+        match e {
+            Event::RunStarted { version, rehearse, run, time, platform } => {
+                self.doc = RunDoc {
+                    version: version.clone(),
+                    rehearse: rehearse.clone(),
+                    run: run.clone(),
+                    time: time.clone(),
+                    platform: platform.clone(),
+                    ..RunDoc::default()
+                };
+            }
+            Event::FlowStarted { flow, name, file, time } => self.doc.flows.push(FlowDoc {
+                index: *flow,
+                name: name.clone(),
+                file: file.clone(),
+                time: time.clone(),
+                ..FlowDoc::default()
+            }),
+            Event::AppConnected { flow, app, driver, driver_version, platform, locale } => {
+                if let Some(f) = self.flow(*flow) {
+                    f.apps.push(serde_json::json!({ "app": app, "driver": driver, "driverVersion": driver_version, "platform": platform, "locale": locale }));
+                }
+            }
+            Event::SetupStarted { .. } => {}
+            Event::SetupFinished { flow, failure: Some(fl), .. } => {
+                if let Some(f) = self.flow(*flow) {
+                    f.logs.push(format!("setup: {}", fl.message));
+                }
+            }
+            Event::SetupFinished { .. } => {}
+            Event::StepStarted { flow, step, verb, text, app } => {
+                if let Some(f) = self.flow(*flow) {
+                    f.steps.push(StepDoc {
+                        step: step.clone(),
+                        verb: verb.clone(),
+                        text: text.clone(),
+                        app: app.clone(),
+                        ..StepDoc::default()
+                    });
+                }
+            }
+            Event::Log { flow, step, app, level: l, message } => {
+                let line =
+                    format!("{}[{}] {message}", app.as_ref().map(|a| format!("{a} ")).unwrap_or_default(), level(*l));
+                match step {
+                    Some(s) => {
+                        if let Some(d) = self.step(*flow, s) {
+                            d.logs.push(line);
+                        }
+                    }
+                    None => {
+                        if let Some(f) = self.flow(*flow) {
+                            f.logs.push(line);
+                        }
+                    }
+                }
+            }
+            Event::Artifact { flow, step: Some(s), artifact } => {
+                if let Some(d) = self.step(*flow, s) {
+                    if artifact.kind == ArtifactKind::Screenshot
+                        && d.screenshot.is_none()
+                        && !artifact.path.contains("/failures/")
+                    {
+                        d.screenshot = Some(artifact.path.clone());
+                    } else {
+                        d.files.push(artifact.path.clone());
+                    }
+                }
+            }
+            Event::Artifact { .. } => {}
+            Event::StepFinished { flow, step, status, duration_ms, unsettled, element, failure, .. } => {
+                if let Some(d) = self.step(*flow, step) {
+                    d.status = Some(*status);
+                    d.duration_ms = *duration_ms;
+                    d.unsettled = *unsettled;
+                    d.element = element.clone();
+                    d.failure = failure.clone();
+                }
+            }
+            Event::FlowFinished { flow, status, duration_ms, failure } => {
+                if let Some(f) = self.flow(*flow) {
+                    f.status = Some(*status);
+                    f.duration_ms = *duration_ms;
+                    f.failure = failure.clone();
+                }
+            }
+            Event::RunFinished { passed, failed, duration_ms } => {
+                self.doc.passed = *passed;
+                self.doc.failed = *failed;
+                self.doc.duration_ms = *duration_ms;
+            }
+        }
+    }
+}
+
+/// Folds events, and at the end writes `run.json`, `junit.xml` and `report.html`.
+#[derive(Debug)]
+pub struct ReportSink {
+    dir: PathBuf,
+    report: Report,
+}
+
+impl ReportSink {
+    pub fn new(dir: &Path) -> Self {
+        Self { dir: dir.to_path_buf(), report: Report::default() }
+    }
+}
+
+impl Sink for ReportSink {
+    fn event(&mut self, e: &Event) -> std::io::Result<()> {
+        self.report.add(e);
+        Ok(())
+    }
+
+    fn finish(&mut self) -> std::io::Result<()> {
+        let doc = &mut self.report.doc;
+        if doc.version.is_empty() {
+            doc.version = RESULTS_VERSION.into();
+        }
+        std::fs::write(self.dir.join("run.json"), serde_json::to_vec_pretty(doc)?)?;
+        std::fs::write(self.dir.join("junit.xml"), crate::junit::render(doc))?;
+        std::fs::write(self.dir.join("report.html"), crate::html::render(doc))
+    }
+}
