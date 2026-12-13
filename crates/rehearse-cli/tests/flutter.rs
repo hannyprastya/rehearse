@@ -165,7 +165,11 @@ fn android_the_systems_own_screens_are_answered() {
     let run_dir = only_run(out.path());
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
     // Two apps on one phone: each brought forward, so no step waited on an app drawing nothing.
-    assert!(!events.contains("\"unsettled\":true"), "a step ran on an app that was not in front");
+    // Only in that flow, the fifth: elsewhere a slow device's screen may well be still moving.
+    let two_apps: Vec<&str> = events.lines().filter(|l| l.contains("\"type\":\"stepFinished\",\"flow\":5,")).collect();
+    assert!(two_apps.len() >= 6, "the flow's steps: {two_apps:?}");
+    let waited: Vec<&&str> = two_apps.iter().filter(|l| l.contains("\"unsettled\":true")).collect();
+    assert!(waited.is_empty(), "a step ran on an app that was not in front: {waited:?}");
     // Steps on the app itself: a deep link reached it, and a permission taken away mid-flow held across a launch.
     assert!(events.contains("Opened rehearse-example://orders/42"), "the deep link reached the app");
     assert!(events.matches("\"message\":\"camera: denied\"").count() >= 2, "denied up front, and denied mid-flow");
