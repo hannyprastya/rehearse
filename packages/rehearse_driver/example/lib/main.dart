@@ -3,7 +3,9 @@
 // A sign-in screen (a PIN, a button, a checkbox), then a home screen (a
 // greeting, a list longer than the window, a sync button that calls the
 // app's backend, a shortcut). The backend is a small server the app starts
-// on this machine, so going offline has something real to cut off.
+// on this machine, so going offline has something real to cut off. On
+// Android, two buttons make the system show its own screens over the app:
+// the camera permission's dialog, and the prompt for the device's PIN.
 
 import 'dart:io';
 
@@ -123,9 +125,20 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+/// The app's own native side (Android only): asks the system for things a
+/// person answers on the system's own screens.
+const device = MethodChannel('example/device');
+
 class _HomeScreenState extends State<HomeScreen> {
   String status = 'Ready';
   String? syncState;
+  String? deviceState;
+
+  Future<void> ask(String what, String label) async {
+    final answer = await device.invokeMethod<String>(what);
+    debugPrint('$label: $answer');
+    setState(() => deviceState = '$label: $answer');
+  }
 
   void say(String s) {
     debugPrint(s);
@@ -191,6 +204,25 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+              if (Platform.isAndroid)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Semantics(
+                        identifier: 'askCamera',
+                        child: OutlinedButton(onPressed: () => ask('camera', 'camera'), child: const Text('Camera')),
+                      ),
+                      Semantics(
+                        identifier: 'approve',
+                        child: OutlinedButton(onPressed: () => ask('confirm', 'request'), child: const Text('Approve')),
+                      ),
+                      if (deviceState != null) Semantics(identifier: 'deviceState', child: Text(deviceState!)),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: Semantics(
                   identifier: 'items',

@@ -494,6 +494,7 @@ dependencies = [
 name = "rehearse-core"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
  "regex",
  "rehearse-flow",
  "rehearse-ports",

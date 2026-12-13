@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use rehearse_flow::{Condition, Screenshots, Selector, Step, StepKind};
+use rehearse_flow::{Condition, SYSTEM, Screenshots, Selector, Step, StepKind};
 use rehearse_ports::events::{Artifact, ArtifactKind, Failure, StepPath, StepStatus};
 use rehearse_ports::{Driver, DriverError, Event};
 use rehearse_protocol::{Ability, DriverEvent, Element, ErrorCode, Tree};
@@ -19,6 +19,9 @@ use crate::select::{self, MatchCx};
 
 /// How long a driver may take to answer one call before the app counts as hung.
 pub(crate) const CALL_LIMIT: Duration = Duration::from_secs(5);
+
+/// The same for the device's outside driver, whose every call goes through `adb`.
+pub(crate) const SYSTEM_LIMIT: Duration = Duration::from_secs(30);
 
 /// What a step reports when it is done.
 #[derive(Debug, Default)]
@@ -91,6 +94,7 @@ impl FlowRun<'_> {
     async fn run_step(&mut self, step: &Step, path: StepPath) -> Result<(), Failure> {
         let started = Instant::now();
         let app = if needs_app(&step.kind) || step.on.is_some() { self.app_name(step).ok() } else { None };
+        let system = matches!(step.kind, StepKind::System(_));
         self.bus.emit(Event::StepStarted {
             flow: self.index,
             step: path.clone(),
@@ -105,6 +109,9 @@ impl FlowRun<'_> {
         let result: StepResult = async {
             if self.opts.cancelled() {
                 return Err(fail(ErrorCode::Internal, "the run was stopped"));
+            }
+            if system {
+                self.ensure_system().await?;
             }
             if let Some(c) = &step.when {
                 if !self.condition(c, step).await? {
@@ -163,6 +170,9 @@ impl FlowRun<'_> {
 
     /// Which app a step is for.
     pub(crate) fn app_name(&self, step: &Step) -> Result<String, Failure> {
+        if matches!(step.kind, StepKind::System(_)) {
+            return Ok(SYSTEM.into());
+        }
         if let Some(on) = &step.on {
             return Ok(on.clone());
         }
@@ -181,6 +191,12 @@ impl FlowRun<'_> {
     }
 
     fn check_abilities(&self, app: &str, kind: &StepKind) -> Result<(), Failure> {
+        if let StepKind::System(s) = kind {
+            return match s.step() {
+                Some(inner) => self.check_abilities(app, &inner.kind),
+                None => Ok(()),
+            };
+        }
         let d = self.driver(app)?;
         let unsupported = |what: &str| {
             fail(
@@ -234,7 +250,14 @@ impl FlowRun<'_> {
         limit: Duration,
         fut: impl Future<Output = Result<T, DriverError>>,
     ) -> Result<T, Failure> {
+        // The device's screens can't hang as an app does, and reading them is
+        // slow: UIAutomator waits for an animation to end before it answers.
+        let limit = if app == SYSTEM { limit.max(SYSTEM_LIMIT) } else { limit };
         match tokio::time::timeout(limit, fut).await {
+            Err(_) if app == SYSTEM => Err(fail(
+                ErrorCode::Internal,
+                format!("the device's screens gave no answer in {}s: is the device still attached?", limit.as_secs()),
+            )),
             Err(_) => Err(fail(
                 ErrorCode::AppHung,
                 format!("app `{app}` stopped answering: no reply in {}s", limit.as_secs()),

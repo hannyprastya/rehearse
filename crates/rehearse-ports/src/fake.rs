@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rehearse_flow::AppSpec;
+use rehearse_flow::{AppSpec, DeviceSpec};
 use rehearse_protocol::{
     Ability, Action, Direction, DriverEvent, Element, ErrorCode, Hello, LogLevel, NodeId, PROTOCOL, Point, Rect, Size,
     States, Tree,
@@ -355,6 +355,8 @@ pub struct Faults {
     pub crashed: bool,
     /// The app stopped answering: every call waits forever.
     pub hung: bool,
+    /// Every call takes this long before it answers.
+    pub slow: Option<Duration>,
 }
 
 /// A driver over a [`FakeApp`], in this process.
@@ -409,6 +411,9 @@ impl FakeDriver {
         }
         if f.hung {
             std::future::pending::<()>().await;
+        }
+        if let Some(d) = f.slow {
+            tokio::time::sleep(d).await;
         }
         Ok(())
     }
@@ -528,6 +533,10 @@ pub struct FakeDevice {
     pub log: Arc<Mutex<Vec<String>>>,
     /// Running apps, by name, so a test can make one exit.
     pub running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// Its outside driver, when a test gives it one.
+    system: Option<Arc<FakeDriver>>,
+    /// A screen lock was set, so `restore` has something to put back.
+    locked: AtomicBool,
 }
 
 impl std::fmt::Debug for FakeDevice {
@@ -550,7 +559,15 @@ impl FakeDevice {
             factory: Box::new(factory),
             log: Default::default(),
             running: Default::default(),
+            system: None,
+            locked: AtomicBool::new(false),
         }
+    }
+
+    /// Gives it an outside driver, for `system:` steps.
+    pub fn with_system(mut self, driver: Arc<FakeDriver>) -> Self {
+        self.system = Some(driver);
+        self
     }
 
     pub fn log(&self) -> Vec<String> {
@@ -626,6 +643,32 @@ impl Device for FakeDevice {
 
     async fn close_ports(&self, ports: &[u16]) {
         lock(&self.log).push(format!("close {ports:?}"));
+    }
+
+    async fn prepare(&self, spec: &DeviceSpec) -> Result<(), DeviceError> {
+        if let Some(pin) = &spec.pin {
+            lock(&self.log).push(format!("lock {pin}"));
+            self.locked.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
+        match &self.system {
+            Some(d) => Ok(d.clone()),
+            None => Err(DeviceError("this fake device has no outside driver".into())),
+        }
+    }
+
+    async fn enter_pin(&self, pin: &str) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("pin {pin}"));
+        Ok(())
+    }
+
+    async fn restore(&self) {
+        if self.locked.swap(false, Ordering::SeqCst) {
+            lock(&self.log).push("unlock".into());
+        }
     }
 }
 

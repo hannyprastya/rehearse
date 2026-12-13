@@ -2,6 +2,9 @@
 #   flutter build windows -t lib/main_rehearse.dart   (or linux, macos)
 #   rehearse test
 # `cargo xtask driver` does both from the repo's root.
+#
+# `flows/android/` holds flows only Android can run, since they answer the
+# system's own screens: `rehearse test --platform android flows/android`.
 flows: [flows/*.yaml]
 screenshots: all
 timeouts: { step: 10s }

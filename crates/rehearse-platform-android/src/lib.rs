@@ -16,11 +16,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use rehearse_flow::AppSpec;
-use rehearse_ports::{Device, DeviceError, Launch, Running};
+use rehearse_flow::{AppSpec, DeviceSpec, Permission};
+use rehearse_ports::{Device, DeviceError, Driver, Launch, Running};
 use rehearse_protocol::launch;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
+
+mod system;
+
+pub use system::{input_text, key_codes, parse_bounds, parse_density, parse_dump, parse_size, role_of, scroll_path};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -91,6 +95,16 @@ impl Adb {
 
     /// Runs `adb [-s serial] args…` to its end and returns what it printed.
     pub async fn run(&self, serial: Option<&str>, args: &[&str]) -> Result<String, DeviceError> {
+        let (stdout, stderr) = self.run_raw(serial, args).await?;
+        Ok(format!("{}{}", String::from_utf8_lossy(&stdout), String::from_utf8_lossy(&stderr)))
+    }
+
+    /// The same, for output that is not text (`exec-out screencap -p`): its stdout as it came.
+    pub async fn run_bytes(&self, serial: Option<&str>, args: &[&str]) -> Result<Vec<u8>, DeviceError> {
+        Ok(self.run_raw(serial, args).await?.0)
+    }
+
+    async fn run_raw(&self, serial: Option<&str>, args: &[&str]) -> Result<(Vec<u8>, Vec<u8>), DeviceError> {
         let mut all: Vec<String> = Vec::new();
         if let Some(s) = serial {
             all.extend(["-s".to_string(), s.to_string()]);
@@ -101,11 +115,11 @@ impl Adb {
             .await
             .map_err(|_| DeviceError(format!("`adb {}` took over {}s", args.join(" "), ADB_LIMIT.as_secs())))?
             .map_err(|e| DeviceError(format!("can't run {}: {e}", self.program.display())))?;
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         if !out.status.success() {
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             return Err(DeviceError(format!("`adb {}` failed: {}", args.join(" "), text.trim())));
         }
-        Ok(text)
+        Ok((out.stdout, out.stderr))
     }
 
     /// The serials of the devices ready to use.
@@ -177,6 +191,62 @@ pub fn parse_activity(out: &str) -> Option<String> {
     out.lines().map(str::trim).rfind(|l| l.contains('/') && !l.contains(' ')).map(str::to_string)
 }
 
+/// The short names `permissions:` takes, each with the Android permissions it stands for.
+pub const PERMISSIONS: &[(&str, &[&str])] = &[
+    ("camera", &["CAMERA"]),
+    ("microphone", &["RECORD_AUDIO"]),
+    ("location", &["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]),
+    ("backgroundLocation", &["ACCESS_BACKGROUND_LOCATION"]),
+    ("notifications", &["POST_NOTIFICATIONS"]),
+    ("contacts", &["READ_CONTACTS", "WRITE_CONTACTS"]),
+    ("calendar", &["READ_CALENDAR", "WRITE_CALENDAR"]),
+    ("photos", &["READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"]),
+    ("phone", &["CALL_PHONE", "READ_PHONE_STATE"]),
+    ("sms", &["SEND_SMS", "RECEIVE_SMS", "READ_SMS"]),
+    ("bluetooth", &["BLUETOOTH_CONNECT", "BLUETOOTH_SCAN"]),
+];
+
+/// The Android permissions a name in `permissions:` stands for: a short name
+/// from [`PERMISSIONS`], or a full one such as `android.permission.CAMERA`.
+pub fn permission_names(name: &str) -> Result<Vec<String>, DeviceError> {
+    if name.contains('.') {
+        return Ok(vec![name.to_string()]);
+    }
+    match PERMISSIONS.iter().find(|(short, _)| *short == name) {
+        Some((_, list)) => Ok(list.iter().map(|p| format!("android.permission.{p}")).collect()),
+        None => Err(DeviceError(format!(
+            "`{name}` is not a permission: use {}, or a full name such as android.permission.CAMERA",
+            PERMISSIONS.iter().map(|(s, _)| *s).collect::<Vec<_>>().join(", ")
+        ))),
+    }
+}
+
+/// The shell lines that give one permission its answer. `deny` also marks it
+/// as the person's final choice, so asking shows no dialog; `ask` clears
+/// that mark, so the dialog shows even for an app that kept its state.
+pub fn permission_lines(package: &str, permission: &str, answer: Permission) -> Vec<String> {
+    let (p, perm) = (shell_quote(package), shell_quote(permission));
+    match answer {
+        Permission::Allow => vec![format!("pm grant {p} {perm}")],
+        Permission::Deny => {
+            vec![format!("pm revoke {p} {perm}"), format!("pm set-permission-flags {p} {perm} user-set user-fixed")]
+        }
+        Permission::Ask => {
+            vec![format!("pm revoke {p} {perm}"), format!("pm clear-permission-flags {p} {perm} user-set user-fixed")]
+        }
+    }
+}
+
+/// Whether `dumpsys window` says the lock screen is up.
+pub fn keyguard_showing(window: &str) -> bool {
+    window.contains("isKeyguardShowing=true") || window.contains("mDreamingLockscreen=true")
+}
+
+/// What `locksettings verify` says, with no PIN given: that there is no lock.
+pub fn has_no_lock(verify: &str) -> bool {
+    verify.contains("verified successfully")
+}
+
 /// An Android device or emulator, by its serial.
 #[derive(Debug)]
 pub struct AndroidDevice {
@@ -185,11 +255,14 @@ pub struct AndroidDevice {
     /// The APKs installed by this run, by package: their size and time, so a
     /// changed build is installed again.
     installed: Mutex<BTreeMap<String, (u64, Option<SystemTime>)>>,
+    /// Shell lines that put back what a flow changed on the device (its
+    /// screen lock, airplane mode), run last first by `restore`.
+    undo: Arc<Mutex<Vec<String>>>,
 }
 
 impl AndroidDevice {
     pub fn new(adb: Adb, serial: String) -> Self {
-        Self { adb, serial, installed: Mutex::new(BTreeMap::new()) }
+        Self { adb, serial, installed: Mutex::new(BTreeMap::new()), undo: Arc::default() }
     }
 
     /// Every device `adb` has ready, or only `$ANDROID_SERIAL` when it is set.
@@ -209,12 +282,16 @@ impl AndroidDevice {
         &self.serial
     }
 
-    async fn adb(&self, args: &[&str]) -> Result<String, DeviceError> {
+    pub(crate) async fn adb(&self, args: &[&str]) -> Result<String, DeviceError> {
         self.adb.run(Some(&self.serial), args).await
     }
 
-    async fn shell(&self, line: &str) -> Result<String, DeviceError> {
+    pub(crate) async fn shell(&self, line: &str) -> Result<String, DeviceError> {
         self.adb(&["shell", line]).await
+    }
+
+    pub(crate) async fn adb_bytes(&self, args: &[&str]) -> Result<Vec<u8>, DeviceError> {
+        self.adb.run_bytes(Some(&self.serial), args).await
     }
 
     fn package(app: &AppSpec) -> Result<&rehearse_flow::AndroidBuild, DeviceError> {
@@ -254,6 +331,44 @@ impl AndroidDevice {
             Some(why) => Err(DeviceError(format!("{}: {why}", self.serial))),
             None => Ok(()),
         }
+    }
+
+    /// Gives the app's permissions the answers its block lists. A name that
+    /// stands for several (`location`) needs only one of them in the app's
+    /// manifest; a name none of whose permissions the app uses fails.
+    async fn set_permissions(&self, app: &AppSpec) -> Result<(), DeviceError> {
+        let package = &Self::package(app)?.package;
+        for (name, answer) in &app.permissions {
+            let mut refused = Vec::new();
+            let names = permission_names(name)?;
+            for perm in &names {
+                for line in permission_lines(package, perm, *answer) {
+                    if let Err(e) = self.shell(&line).await {
+                        refused.push(e.0);
+                        break;
+                    }
+                }
+            }
+            if refused.len() == names.len() {
+                return Err(DeviceError(format!(
+                    "permission `{name}`: {} (is it in the app's AndroidManifest.xml?)",
+                    refused.join("; ")
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Wakes the device and, if its lock screen is up, brings up the PIN pad.
+    async fn show_pin_pad(&self) -> Result<(), DeviceError> {
+        self.shell("input keyevent KEYCODE_WAKEUP").await?;
+        let window = self.shell("dumpsys window").await.unwrap_or_default();
+        if keyguard_showing(&window) {
+            self.shell("wm dismiss-keyguard").await?;
+            // The pad slides up; typing before it is there types into nothing.
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+        }
+        Ok(())
     }
 
     /// Turns the animations off; returns what they were, to put back.
@@ -318,6 +433,7 @@ impl Device for AndroidDevice {
         let activity = parse_activity(&found)
             .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))?;
 
+        self.set_permissions(app).await?;
         let animations = self.animations_off().await;
         let line = start_command(&activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
         let started = self.shell(&line).await?;
@@ -360,6 +476,53 @@ impl Device for AndroidDevice {
     async fn close_ports(&self, ports: &[u16]) {
         for p in ports {
             let _ = self.adb(&["reverse", "--remove", &format!("tcp:{p}")]).await;
+        }
+    }
+
+    /// Sets the flow's PIN as the screen lock, when the device has none, and
+    /// clears it in `restore`. A device that has a lock keeps it, and only
+    /// when the flow's PIN is that lock's.
+    async fn prepare(&self, spec: &DeviceSpec) -> Result<(), DeviceError> {
+        let Some(pin) = &spec.pin else { return Ok(()) };
+        let quoted = shell_quote(pin);
+        let verify = self.shell("locksettings verify 2>&1 || true").await?;
+        if has_no_lock(&verify) {
+            self.shell(&format!("locksettings set-pin {quoted}")).await?;
+            let mut undo = lock(&self.undo);
+            undo.push("wm dismiss-keyguard".into());
+            undo.push("input keyevent KEYCODE_WAKEUP".into());
+            undo.push(format!("locksettings clear --old {quoted}"));
+            return Ok(());
+        }
+        let ours = self.shell(&format!("locksettings verify --old {quoted} 2>&1 || true")).await?;
+        if has_no_lock(&ours) {
+            return Ok(());
+        }
+        Err(DeviceError(format!(
+            "{} already has a screen lock, and the flow's PIN is not it: remove the device's lock, \
+             or give the flow its PIN",
+            self.serial
+        )))
+    }
+
+    async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
+        let device = AndroidDevice::new(self.adb.clone(), self.serial.clone());
+        let driver = system::SystemDriver::new(device, self.undo.clone()).await.map_err(|e| DeviceError(e.message))?;
+        Ok(Arc::new(driver))
+    }
+
+    async fn enter_pin(&self, pin: &str) -> Result<(), DeviceError> {
+        self.show_pin_pad().await?;
+        let typed = input_text(pin).map_err(|e| DeviceError(e.message))?;
+        self.shell(&format!("input text {typed}")).await?;
+        self.shell("input keyevent KEYCODE_ENTER").await?;
+        Ok(())
+    }
+
+    async fn restore(&self) {
+        let lines: Vec<String> = std::mem::take(&mut *lock(&self.undo));
+        for line in lines.iter().rev() {
+            let _ = self.shell(line).await;
         }
     }
 }
@@ -516,6 +679,34 @@ mod tests {
             restore_setting("window_animation_scale", "1.0"),
             "settings put global window_animation_scale '1.0'"
         );
+    }
+
+    #[test]
+    fn permissions_by_short_name_or_full() {
+        assert_eq!(permission_names("camera").unwrap(), ["android.permission.CAMERA"]);
+        assert_eq!(permission_names("location").unwrap().len(), 2);
+        assert_eq!(permission_names("com.example.permission.X").unwrap(), ["com.example.permission.X"]);
+        let e = permission_names("teleport").unwrap_err().0;
+        assert!(e.contains("camera, microphone"), "{e}");
+    }
+
+    #[test]
+    fn each_answer_to_a_permission() {
+        let p = "android.permission.CAMERA";
+        assert_eq!(permission_lines("dev.x", p, Permission::Allow), ["pm grant 'dev.x' 'android.permission.CAMERA'"]);
+        let deny = permission_lines("dev.x", p, Permission::Deny);
+        assert_eq!(deny[0], "pm revoke 'dev.x' 'android.permission.CAMERA'");
+        assert!(deny[1].starts_with("pm set-permission-flags") && deny[1].ends_with("user-set user-fixed"));
+        let ask = permission_lines("dev.x", p, Permission::Ask);
+        assert!(ask[1].starts_with("pm clear-permission-flags"));
+    }
+
+    #[test]
+    fn the_lock_screen_and_the_lock() {
+        assert!(keyguard_showing("    mShowingDream=false mDreamingLockscreen=true\n    isKeyguardShowing=true"));
+        assert!(!keyguard_showing("    mShowingDream=false mDreamingLockscreen=false\n    isKeyguardShowing=false"));
+        assert!(has_no_lock("Lock credential verified successfully\n"));
+        assert!(!has_no_lock("Error while executing command: verify\njava.lang.IllegalArgumentException"));
     }
 
     #[test]

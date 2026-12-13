@@ -1,10 +1,11 @@
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use rehearse_flow::AppSpec;
+use rehearse_flow::{AppSpec, DeviceSpec};
 
-use crate::Endpoint;
+use crate::{Driver, Endpoint};
 
 /// A device's failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -68,4 +69,30 @@ pub trait Device: Send + Sync + fmt::Debug {
     }
     /// Undoes [`Device::open_ports`]. Best effort: a device that has gone has nothing to undo.
     async fn close_ports(&self, _ports: &[u16]) {}
+
+    /// Readies the device for a flow as `devices:` describes it: the screen
+    /// lock it sets. What it changes, [`Device::restore`] puts back.
+    async fn prepare(&self, spec: &DeviceSpec) -> Result<(), DeviceError> {
+        match spec.pin {
+            Some(_) => Err(DeviceError(format!("a {} device can't set a screen lock", self.platform()))),
+            None => Ok(()),
+        }
+    }
+
+    /// The device's outside driver: what the operating system shows, seen and
+    /// touched as a person would, for `system:` steps. It answers the same
+    /// calls as an app's driver.
+    async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
+        Err(DeviceError(format!("`system:` steps on {} come later; today they run on Android", self.platform())))
+    }
+
+    /// Types a PIN into the system's prompt for one, waking the device and
+    /// bringing up the lock screen's PIN pad first if it is locked.
+    async fn enter_pin(&self, _pin: &str) -> Result<(), DeviceError> {
+        Err(DeviceError(format!("a {} device has no PIN to enter", self.platform())))
+    }
+
+    /// Puts back what [`Device::prepare`] and the outside driver changed:
+    /// the screen lock, the network. Best effort, and harmless when nothing changed.
+    async fn restore(&self) {}
 }

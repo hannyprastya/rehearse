@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use rehearse_flow::{AppSpec, Flow};
+use rehearse_flow::{AppSpec, Flow, SYSTEM};
 use rehearse_ports::events::{Failure, FlowStatus};
 use rehearse_ports::{Device, Driver, Event, Launch, Running};
 use rehearse_protocol::{DriverEvent, ErrorCode, Tree};
@@ -26,6 +26,24 @@ pub(crate) struct AppRun {
     pub events: broadcast::Receiver<DriverEvent>,
     pub texts: Option<Texts>,
     pub last_tree: Option<Tree>,
+}
+
+/// What stands for a process behind `system:` steps: the device's own
+/// screens, which never end and have nothing to stop.
+#[derive(Debug)]
+struct SystemScreens;
+
+#[async_trait::async_trait]
+impl Running for SystemScreens {
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+    async fn exited(&self) -> Option<String> {
+        None
+    }
+    async fn stop(&self) -> Result<(), rehearse_ports::DeviceError> {
+        Ok(())
+    }
 }
 
 /// A flow being run: what it has started, and what it knows.
@@ -49,6 +67,10 @@ pub(crate) struct FlowRun<'r> {
     pub app_error: Option<String>,
     /// Ports of this machine opened to the device, to close at the end.
     pub opened: Option<(Arc<dyn Device>, Vec<u16>)>,
+    /// The device the flow runs on, once chosen.
+    pub device: Option<Arc<dyn Device>>,
+    /// The device's PIN, as `devices:` declares it.
+    pub pin: Option<String>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -102,6 +124,8 @@ pub(crate) async fn run_flow(
         slug: slug(index, &flow.name),
         platform: String::new(),
         opened: None,
+        device: None,
+        pin: None,
         apps: BTreeMap::new(),
         vars: Vars::new(opts.env.clone()),
         started: Vec::new(),
@@ -147,9 +171,50 @@ impl FlowRun<'_> {
         let device = self.choose_device()?;
         self.platform = device.platform().to_string();
         self.vars.set_given("platform", &self.platform);
+        self.device = Some(device.clone());
+        self.prepare_device(&device).await?;
         self.run_setup().await?;
         self.open_ports(&device).await?;
         self.launch_apps(&device).await
+    }
+
+    /// Readies the device as the flow's `devices:` says: its screen lock.
+    async fn prepare_device(&mut self, device: &Arc<dyn Device>) -> Result<(), Failure> {
+        let mut specs = self.flow.devices.iter();
+        let spec = match (specs.next(), specs.next()) {
+            (None, _) => return Ok(()),
+            (Some((_, spec)), None) => spec.clone(),
+            (Some(_), Some(_)) => {
+                return Err(fail(
+                    ErrorCode::BadFlow,
+                    "a flow on several devices comes later: today one flow's apps share one device",
+                ));
+            }
+        };
+        if let Some(pin) = &spec.pin {
+            self.bus.add_secret(pin);
+            self.pin = Some(pin.clone());
+        }
+        device.prepare(&spec).await.map_err(|e| fail(ErrorCode::SetupFailed, format!("preparing the device: {e}")))
+    }
+
+    pub(crate) fn device(&self) -> Result<Arc<dyn Device>, Failure> {
+        self.device.clone().ok_or_else(|| fail(ErrorCode::Internal, "the flow has no device yet"))
+    }
+
+    /// Makes the device's outside driver ready for `system:` steps, as the
+    /// app named `system`, the first time a step needs it.
+    pub(crate) async fn ensure_system(&mut self) -> Result<(), Failure> {
+        if self.apps.contains_key(SYSTEM) {
+            return Ok(());
+        }
+        let driver = self.device()?.system_driver().await.map_err(|e| fail(ErrorCode::Unsupported, e.0))?;
+        let events = driver.events();
+        self.apps.insert(
+            SYSTEM.into(),
+            AppRun { driver, running: Box::new(SystemScreens), events, texts: None, last_tree: None },
+        );
+        Ok(())
     }
 
     /// The ports the flow names under `reverse:`, and those its setup waits on,
@@ -362,6 +427,9 @@ impl FlowRun<'_> {
         }
         if let Some((device, ports)) = self.opened.take() {
             device.close_ports(&ports).await;
+        }
+        if let Some(device) = &self.device {
+            device.restore().await;
         }
     }
 

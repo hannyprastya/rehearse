@@ -1,0 +1,26 @@
+# The device's PIN: set by the run, typed into the system's prompt and its
+# lock screen, and taken off again at the end.
+name: a request approved with the device's PIN, and the phone unlocked
+devices:
+  phone: { pin: "2580" }
+app:
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+  device: phone
+  permissions: { camera: allow }
+steps:
+  - setText: { id: pin, to: "1234" }
+  - tap: { id: signIn }
+  - tap: { id: askCamera }
+  - see: { id: deviceState, text: "camera: allowed" }
+  - tap: { id: approve }
+  - system: { see: { text: Approve the request } }
+  # A wrong one: the prompt stays, and the app hears nothing yet. (Android says
+  # "Wrong PIN" too, but only for a moment, too short to look for reliably.)
+  - system: { pin: "0000" }
+  - system: { see: { text: Approve the request } }
+  - notSee: { id: deviceState, text: "request: approved" }
+  - system: pin
+  - see: { id: deviceState, text: "request: approved" }
+  - system: { key: lock }
+  - system: pin
+  - see: { text: Welcome back }

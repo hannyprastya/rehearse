@@ -628,3 +628,106 @@ async fn one_platform_that_fits_needs_no_choice() {
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(phone.log.lock().unwrap().iter().any(|l| l.starts_with("launch app")));
 }
+
+/// A rig whose device has an outside driver: another contract app, standing
+/// for what the system shows.
+fn rig_with_system() -> (Rig, Arc<FakeDriver>) {
+    let hub = FakeHub::new();
+    let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+    let d2 = drivers.clone();
+    let system = FakeDriver::new(ContractApp::new());
+    let device = Arc::new(
+        FakeDevice::new("windows", hub.clone(), move |name| {
+            let d = FakeDriver::new(ContractApp::new());
+            d2.lock().unwrap().insert(name.into(), d.clone());
+            Some(d)
+        })
+        .with_system(system.clone()),
+    );
+    let engine = Engine::new(hub, vec![device.clone()]);
+    (Rig { engine, device, drivers }, system)
+}
+
+const PHONE: &str = "name: Contract\ndevices: { phone: { pin: \"4321\" } }\napp: { windows: app.exe, device: phone }\n";
+
+#[tokio::test]
+async fn system_steps_go_to_the_devices_outside_driver_not_the_app() {
+    let (r, system) = rig_with_system();
+    let yaml = format!(
+        "{PHONE}steps:\n  - system: {{ setText: {{ id: pin, to: \"1234\" }} }}\n  - system: {{ tap: {{ id: signIn }} }}\n  - system: {{ see: {{ text: Welcome back }} }}\n  - system: {{ network: offline }}\n  - system: {{ screenshot: dialog }}\n  - see: {{ id: signIn }}\n"
+    );
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(system.actions().iter().any(|a| matches!(a, Action::Tap { .. })), "the system was tapped");
+    let app = r.drivers.lock().unwrap()["app"].clone();
+    assert!(app.actions().is_empty(), "the app was not touched: {:?}", app.actions());
+    let started: Vec<Option<String>> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::StepStarted { app, .. } => Some(app),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started[0].as_deref(), Some("system"));
+    assert_eq!(started[5].as_deref(), Some("app"));
+    assert!(c.artifacts().iter().any(|a| a.0 == "01-contract/screenshots/dialog.png"));
+}
+
+#[tokio::test]
+async fn the_devices_pin_is_set_typed_masked_and_put_back() {
+    let (r, _system) = rig_with_system();
+    let yaml = format!("{PHONE}steps:\n  - system: pin\n  - system: {{ pin: \"0000\" }}\n  - see: {{ id: signIn }}\n");
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(
+        r.device.log(),
+        ["lock 4321", "clear app.exe", "launch app", "pin 4321", "pin 0000", "stop app", "unlock"],
+        "locked before the app starts, unlocked after it stops"
+    );
+    let all = serde_json::to_string(&c.events()).unwrap();
+    assert!(!all.contains("4321"), "the device's PIN reached an event");
+}
+
+#[tokio::test]
+async fn system_pin_needs_a_pin_from_the_flow() {
+    let (r, _system) = rig_with_system();
+    let c = run(&r, &flow("  - system: pin\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.starts_with("bad_flow:") && msg.contains("devices: { phone: { pin:"), "{msg}");
+}
+
+#[tokio::test]
+async fn a_device_without_an_outside_driver_says_so() {
+    let r = rig();
+    let c = run(&r, &flow("  - system: { tap: { text: Allow } }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.starts_with("unsupported:") && msg.contains("no outside driver"), "{msg}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_system_step_keeps_the_systems_tree() {
+    let (r, _system) = rig_with_system();
+    let c = run(&r, &flow("  - system: { tap: { text: Sign inn } }\n    timeout: 1s\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.starts_with("no_match:") && msg.contains("Sign in"), "the nearest come from the system: {msg}");
+    let tree = c.artifacts().into_iter().find(|a| a.0 == "01-contract/failures/001/tree.json").unwrap();
+    assert!(String::from_utf8(tree.2).unwrap().contains("signIn"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_systems_screens_may_be_slow_without_counting_as_hung() {
+    let (r, system) = rig_with_system();
+    system.set_faults(Faults { slow: Some(Duration::from_secs(7)), ..Faults::default() });
+    let c = run(&r, &flow("  - system: { tap: { id: signIn } }\n    timeout: 20s\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+
+    system.set_faults(Faults { hung: true, ..Faults::default() });
+    let c = run(&r, &flow("  - system: { tap: { id: signIn } }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.starts_with("internal:") && msg.contains("device's screens gave no answer in 30s"), "{msg}");
+}

@@ -60,6 +60,7 @@ steps! {
     "run" => Run,
     "repeat" => Repeat,
     "retry" => Retry,
+    "system" => System,
 }
 
 fn unknown_verb(verb: &str) -> String {
@@ -142,7 +143,7 @@ impl Step {
         Step { kind, on: None, timeout: None, settle: None, when: None, label: None, optional: false }
     }
 
-    fn from_mapping(map: Mapping) -> Result<Self, String> {
+    pub(crate) fn from_mapping(map: Mapping) -> Result<Self, String> {
         let mut verb: Option<(String, Value)> = None;
         let mut step_on = None;
         let mut timeout = None;

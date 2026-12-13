@@ -7,12 +7,14 @@ mod input;
 mod look;
 mod other;
 mod shared;
+mod system;
 
 pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};
 pub use input::{Erase, Key, SetText, Type};
 pub use look::{NotSee, Read, See};
 pub use other::{Network, Repeat, Retry, Run, Screenshot, Wait};
 pub use shared::{Coord, Direction, PointSpec, StepArgs};
+pub use system::System;
 
 /// Whether a name can be a variable's.
 pub fn check_variable_name(name: &str) -> Result<(), String> {

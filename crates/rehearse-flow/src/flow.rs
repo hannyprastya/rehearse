@@ -183,6 +183,23 @@ pub struct AppSpec {
     /// Keep the app's stored data from one flow to the next.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_state: bool,
+    /// What the app may do before it asks, set after it is installed and
+    /// cleared: `{ camera: allow, location: deny }`. A permission not listed
+    /// is as a fresh install leaves it, so the app asks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub permissions: BTreeMap<String, Permission>,
+}
+
+/// An answer given up front to a permission the app would ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Permission {
+    /// Granted, so the app is never asked.
+    Allow,
+    /// Refused for good, so asking shows nothing and the app hears no.
+    Deny,
+    /// Not granted, so the app asks and the system's dialog shows.
+    Ask,
 }
 
 impl AppSpec {
@@ -253,6 +270,9 @@ pub struct Flow {
 /// The name a flow's single `app:` goes by.
 pub const SINGLE_APP: &str = "app";
 
+/// What `system:` steps go to: the device's outside driver. No app may take the name.
+pub const SYSTEM: &str = "system";
+
 impl Flow {
     /// Reads and checks a flow.
     pub fn from_yaml(text: &str) -> Result<Flow, FlowError> {
@@ -284,6 +304,16 @@ impl Flow {
             return Err("a flow has `app` (one app) or `apps` (several by name), not both".into());
         }
         let apps = self.all_apps();
+        for (name, d) in &self.devices {
+            if let Some(pin) = &d.pin {
+                if !(4..=16).contains(&pin.len()) || !pin.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(format!("device `{name}`: a PIN is 4 to 16 digits, in quotes: `pin: \"1234\"`"));
+                }
+            }
+        }
+        if apps.contains_key(SYSTEM) {
+            return Err(format!("`{SYSTEM}` names the device's own screens in a flow, so no app can be called that"));
+        }
         for (name, app) in &apps {
             if app.platforms().is_empty() {
                 return Err(format!("app `{name}` has no build: give `windows`, `macos`, `linux` or `android`"));
@@ -325,8 +355,10 @@ fn check_step(
     apps: &BTreeMap<String, &AppSpec>,
     multi: bool,
 ) -> Result<(), String> {
-    let needs_app =
-        !matches!(step.kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_));
+    let needs_app = !matches!(
+        step.kind,
+        StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_) | StepKind::System(_)
+    );
     match &step.on {
         Some(on) if !apps.contains_key(on) => {
             let names: Vec<&str> = apps.keys().map(String::as_str).collect();

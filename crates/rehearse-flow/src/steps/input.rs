@@ -100,6 +100,9 @@ impl Key {
         "pageDown",
     ];
     pub const MODIFIERS: &'static [&'static str] = &["ctrl", "shift", "alt", "meta"];
+    /// The device's own keys, which only `system:` steps press.
+    pub const DEVICE: &'static [&'static str] =
+        &["back", "power", "lock", "wake", "volumeUp", "volumeDown", "menu", "recents"];
 }
 
 impl StepArgs for Key {
@@ -115,8 +118,13 @@ impl StepArgs for Key {
         let single = last.chars().count() == 1;
         if !single && !Key::NAMED.contains(last) && !is_function_key(last) {
             return Err(format!(
-                "`{last}` is not a key: use a single character, f1 to f12, or one of {}",
-                Key::NAMED.join(", ")
+                "`{last}` is not a key: use a single character, f1 to f12, or one of {}{}",
+                Key::NAMED.join(", "),
+                if Key::DEVICE.contains(last) {
+                    ". The device's own keys go in a `system:` step: `system: { key: lock }`"
+                } else {
+                    ""
+                }
             ));
         }
         Ok(Key { key })

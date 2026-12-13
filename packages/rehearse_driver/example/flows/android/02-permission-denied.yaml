@@ -1,0 +1,15 @@
+# Refused up front: asking shows no dialog, and the app hears no.
+name: the camera, refused before the app starts
+app:
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+  permissions: { camera: deny }
+steps:
+  - setText: { id: pin, to: "1234" }
+  - tap: { id: signIn }
+  - tap: { id: askCamera }
+  - see: { id: deviceState, text: "camera: denied" }
+  - system: { notSee: { id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button" } }
+  # The whole device offline. The app still answers: its line to the runner
+  # goes through adb, not the network. The run turns airplane mode off again.
+  - system: { network: offline }
+  - see: { id: deviceState, text: "camera: denied" }

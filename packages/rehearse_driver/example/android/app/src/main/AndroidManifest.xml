@@ -2,6 +2,9 @@
     <!-- The driver talks to Rehearse over a socket, as the app talks to its
          backend: a release build needs this to open any. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Asked for by the Camera button, so a flow meets the system's permission dialog. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
         android:label="rehearse_example"
         android:name="${applicationName}"

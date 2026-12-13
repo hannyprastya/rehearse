@@ -251,3 +251,81 @@ fn the_flows_shape_is_checked() {
         error("name: x\napp: { windows: a }\nsurprise: 1\nsteps:\n  - wait: 1s\n").contains("unknown field `surprise`")
     );
 }
+
+const SYSTEM_FLOW: &str = r#"
+name: A manager approves with the device's PIN
+devices:
+  phone: { pin: "1234" }
+apps:
+  manager: { android: { apk: m.apk, package: dev.m }, device: phone, permissions: { camera: allow, location: deny, notifications: ask } }
+  staff: { android: { apk: s.apk, package: dev.s }, device: phone }
+steps:
+  - on: manager
+    tap: { id: approve }
+  - system: pin
+  - system: { pin: "0000" }
+  - system: { tap: { id: "com.android.permissioncontroller:id/permission_allow_button" } }
+    timeout: 5s
+  - system: { see: { text: Allow } }
+  - system: { key: home }
+  - system: { network: offline }
+  - system: { read: { id: "android:id/message", as: message } }
+"#;
+
+#[test]
+fn system_steps_read_and_write_back() {
+    use rehearse_flow::steps::System;
+    use rehearse_flow::{Permission, Text};
+    let flow = Flow::from_yaml(SYSTEM_FLOW).unwrap();
+    assert_eq!(flow.devices["phone"].pin.as_deref(), Some("1234"));
+    assert_eq!(flow.apps["manager"].permissions["location"], Permission::Deny);
+    let StepKind::System(pin) = &flow.steps[1].kind else { panic!() };
+    assert_eq!(*pin, System::Pin(None));
+    let StepKind::System(other) = &flow.steps[2].kind else { panic!() };
+    assert_eq!(*other, System::Pin(Some(Text("0000".into()))));
+    let StepKind::System(tap) = &flow.steps[3].kind else { panic!() };
+    assert_eq!(tap.step().unwrap().kind.verb(), "tap");
+    assert_eq!(flow.steps[3].timeout.unwrap().to_string(), "5s");
+    assert!(flow.steps[1].on.is_none(), "a system step needs no `on:`, even with several apps");
+    let yaml = flow.to_yaml().unwrap();
+    assert_eq!(Flow::from_yaml(&yaml).unwrap_or_else(|e| panic!("{e}\n---\n{yaml}")), flow);
+}
+
+#[test]
+fn what_a_system_step_can_hold() {
+    let e = one_step("system: { wait: 1s }");
+    assert!(e.contains("`wait` can't be a system step"), "{e}");
+    let e = one_step("system: { system: pin }");
+    assert!(e.contains("`system` can't be a system step"), "{e}");
+    let e = one_step("system: { tap: { id: x }, timeout: 5s }");
+    assert!(e.contains("go beside `system`, not inside it"), "{e}");
+    let e = one_step("system: password");
+    assert!(e.contains("`system` holds `pin`"), "{e}");
+    let e = one_step("system: { tap: { id: x }, see: { id: y } }");
+    assert!(e.contains("has one verb"), "{e}");
+}
+
+#[test]
+fn devices_and_names_are_checked() {
+    let e = error(
+        "name: x\ndevices: { phone: { pin: \"12\" } }\napp: { android: { apk: a, package: b } }\nsteps:\n  - wait: 1s\n",
+    );
+    assert!(e.contains("4 to 16 digits"), "{e}");
+    let e = error("name: x\napps: { system: { windows: a.exe } }\nsteps:\n  - wait: 1s\n");
+    assert!(e.contains("no app can be called that"), "{e}");
+    let e = error(
+        "name: x\napp: { android: { apk: a, package: b }, permissions: { camera: maybe } }\nsteps:\n  - wait: 1s\n",
+    );
+    assert!(e.contains("unknown variant `maybe`"), "{e}");
+}
+
+#[test]
+fn the_devices_own_keys_are_pressed_only_in_system_steps() {
+    let flow = Flow::from_yaml(
+        "name: x\napp: { android: { apk: a, package: b } }\nsteps:\n  - system: { key: lock }\n  - system: { key: volumeUp }\n  - system: { key: enter }\n",
+    )
+    .unwrap();
+    assert_eq!(flow.steps.len(), 3);
+    let e = one_step("key: lock");
+    assert!(e.contains("go in a `system:` step"), "{e}");
+}
