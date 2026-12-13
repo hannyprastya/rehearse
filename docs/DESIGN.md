@@ -275,6 +275,13 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `wait` | A plain pause (`wait: 500ms`), for the rare thing no selector can wait for |
 | `network` | `offline` or `online`, for the app's own HTTP |
 | `system` | A step for the device's outside driver (see The System's Own Screens) |
+| `launch` | Starts the app again (it is stopped first if it runs), with `clearState: true` and `args:` when given |
+| `stop` | Closes the app; a step on it then fails, saying a `launch` starts it again |
+| `kill` | Ends the app as Android does under pressure: sent to the background, then its process ended, so the next `launch` shows what it restores. On a desktop, a `stop` |
+| `clearState` | Stops the app and clears its stored data, until a `launch` |
+| `openLink` | Opens a link on the device, for the app to handle: `openLink: "myapp://orders/42"` (Android: an intent to the app's package; a desktop: the system's opener) |
+| `back` | The device's back button (Android) |
+| `permissions` | Gives the app's permissions new answers mid-flow: `{ camera: deny }` (Android). Android ends an app whose permission is taken away; a later `launch` keeps the answers |
 | `run` | A command; its output into a variable (`as:`), parsed when it is JSON |
 | `repeat` | Steps `times:` over, or `while:` a condition holds |
 | `retry` | Steps (`steps:`), or a steps file's (`file:`), tried again when they fail, up to `times:` |
@@ -453,6 +460,8 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | `network` | The app's driver | `network` |
 | `system` | The device's outside driver | The same calls, made in the core |
 | `run`, `wait` | The core | — |
+| `launch`, `stop`, `kill`, `clearState`, `openLink`, `permissions` | The core, on the device | The device, or `adb` |
+| `back` | The device's outside driver | `act` with the back key |
 | `repeat`, `retry`, `flow`, and `when` | The core | They hold other steps |
 
 ## Results

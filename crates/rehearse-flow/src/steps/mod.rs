@@ -2,6 +2,7 @@
 //! written back. How a step is carried out is the core's, in its own
 //! `steps/` folder, one file per verb as here.
 
+mod app;
 mod gesture;
 mod input;
 mod look;
@@ -10,6 +11,7 @@ mod reuse;
 mod shared;
 mod system;
 
+pub use app::{Back, ClearState, Kill, Launch, OpenLink, Permissions, Stop};
 pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};
 pub use input::{Erase, Key, SetText, Type};
 pub use look::{NotSee, Read, See};

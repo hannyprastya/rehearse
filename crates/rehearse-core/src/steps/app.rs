@@ -1,0 +1,109 @@
+//! Steps on the app itself: starting it again, stopping it, its stored data,
+//! a link into it, the back button, its permissions.
+
+use rehearse_flow::steps::{Launch, OpenLink, Permissions};
+use rehearse_flow::{AppSpec, SYSTEM, Step};
+use rehearse_ports::events::Failure;
+use rehearse_protocol::{Action, ErrorCode};
+
+use crate::pipeline::{CALL_LIMIT, Done, StepResult};
+use crate::run::{FlowRun, fail};
+
+/// The app a step is on, and how the flow describes it.
+fn spec_of(run: &FlowRun<'_>, step: &Step) -> Result<(String, AppSpec), Failure> {
+    let name = run.app_name(step)?;
+    let spec = run
+        .flow
+        .all_apps()
+        .get(&name)
+        .map(|s| (*s).clone())
+        .ok_or_else(|| fail(ErrorCode::BadFlow, format!("app `{name}` is not one of the flow's")))?;
+    Ok((name, spec))
+}
+
+fn device_failed(what: &str, name: &str) -> impl Fn(rehearse_ports::DeviceError) -> Failure + use<> {
+    let (what, name) = (what.to_string(), name.to_string());
+    move |e| fail(ErrorCode::SetupFailed, format!("{what} app `{name}`: {e}"))
+}
+
+/// Stops the app if it runs, and says why in its place, so a later step on it is told.
+async fn stop_app(run: &mut FlowRun<'_>, name: &str, why: &str) -> Result<(), Failure> {
+    if let Some(app) = run.apps.get_mut(name) {
+        if app.stopped.is_none() {
+            app.running.stop().await.map_err(device_failed("stopping", name))?;
+            app.stopped = Some(why.to_string());
+        }
+    }
+    run.engine.hub.forget(name).await;
+    Ok(())
+}
+
+pub(super) async fn launch(run: &mut FlowRun<'_>, step: &Step, a: &Launch) -> StepResult {
+    let (name, mut spec) = spec_of(run, step)?;
+    // What a `permissions` step answered stands over the app block's, for the rest of the flow.
+    if let Some(given) = run.permissions.get(&name) {
+        spec.permissions.extend(given.clone());
+    }
+    stop_app(run, &name, "was stopped").await?;
+    let args = match &a.args {
+        Some(given) => run.resolve_all(given)?,
+        None => run.resolve_all(&spec.args)?,
+    };
+    let device = run.device()?;
+    run.launch_one(&device, &name, &spec, a.clear_state, args).await?;
+    Ok(Done::default())
+}
+
+pub(super) async fn stop(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
+    let (name, _) = spec_of(run, step)?;
+    stop_app(run, &name, "was stopped by a `stop` step").await?;
+    Ok(Done::default())
+}
+
+pub(super) async fn kill(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
+    let (name, spec) = spec_of(run, step)?;
+    let device = run.device()?;
+    if let Some(app) = run.apps.get_mut(&name) {
+        if app.stopped.is_none() {
+            device.kill_app(&spec, app.running.as_ref()).await.map_err(device_failed("ending", &name))?;
+            app.stopped = Some("was ended by a `kill` step".into());
+        }
+    }
+    run.engine.hub.forget(&name).await;
+    Ok(Done::default())
+}
+
+pub(super) async fn clear_state(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
+    let (name, spec) = spec_of(run, step)?;
+    stop_app(run, &name, "was stopped to clear its data").await?;
+    let device = run.device()?;
+    device.clear_state(&spec, &run.opts.base).await.map_err(device_failed("clearing the data of", &name))?;
+    Ok(Done::default())
+}
+
+pub(super) async fn open_link(run: &mut FlowRun<'_>, step: &Step, a: &OpenLink) -> StepResult {
+    let (name, spec) = spec_of(run, step)?;
+    let link = run.resolve(&a.link)?;
+    let device = run.device()?;
+    device.open_link(&spec, &link).await.map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
+    let _ = name;
+    Ok(Done::default())
+}
+
+pub(super) async fn back(run: &mut FlowRun<'_>) -> StepResult {
+    run.ensure_system().await?;
+    let d = run.driver(SYSTEM)?;
+    run.call(SYSTEM, CALL_LIMIT * 2, d.act(Action::Key { key: "back".into() })).await?;
+    Ok(Done::default())
+}
+
+pub(super) async fn permissions(run: &mut FlowRun<'_>, step: &Step, a: &Permissions) -> StepResult {
+    let (name, spec) = spec_of(run, step)?;
+    let device = run.device()?;
+    device
+        .set_permissions(&spec, &a.answers)
+        .await
+        .map_err(|e| fail(ErrorCode::Unsupported, format!("app `{name}`'s permissions: {e}")))?;
+    run.permissions.entry(name).or_default().extend(a.answers.clone());
+    Ok(Done::default())
+}

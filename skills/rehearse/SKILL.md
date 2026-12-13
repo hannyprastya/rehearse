@@ -56,6 +56,7 @@ steps:
 - **Never add sleeps.** Every step waits for the screen to settle and for its selector, up to its timeout (`timeout: 20s` beside a step that is slow).
 - **Steps:** `tap`, `doubleTap`, `longPress`, `swipe`, `scroll` (`scroll: { until: { text: Item 25 } }`), `setText`, `type`, `erase`, `key` (`enter`, `ctrl+s`), `see`, `notSee`, `read` (`{ id: code, as: code }`, then `${code}`), `screenshot`, `network: offline`, `system` (Android's own screens), `run`, `repeat`, `retry`, `wait`, and `flow` (`flow: flows/shared/sign-in.yaml`, steps several flows share, in a file with `steps:` and no `app:`). Beside any verb: `on`, `timeout`, `settle`, `when`, `label`, `optional`.
 - **Android's own screens:** `system: { tap: { id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button" } }`; prefer the system's ids to its words. `system: pin` types the PIN `devices: { phone: { pin: "2580" } }` declares. Better still, answer permissions up front: `permissions: { camera: allow }` in the app's block.
+- **The app itself:** `launch:` (again, `clearState: true` to start clean), `stop:`, `kill:` (ended in the background, to test what it restores), `clearState:`, `openLink: "myapp://orders/42"`, `back:`, and `permissions: { camera: deny }` mid-flow.
 - **Several apps:** `apps:` names each; every step then needs `on:`.
 - **The backend:** `setup:` starts it (`start: [server]` with `ready: { http: "http://localhost:8080/health" }`), and it is stopped at the end, pass or fail.
 

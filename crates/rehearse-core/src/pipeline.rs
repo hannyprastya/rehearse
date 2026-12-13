@@ -62,7 +62,18 @@ fn path_text(p: &[usize]) -> String {
 pub(crate) fn needs_app(kind: &StepKind) -> bool {
     !matches!(
         kind,
-        StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_) | StepKind::FlowStep(_)
+        StepKind::Wait(_)
+            | StepKind::Run(_)
+            | StepKind::Repeat(_)
+            | StepKind::Retry(_)
+            | StepKind::FlowStep(_)
+            | StepKind::Launch(_)
+            | StepKind::Stop(_)
+            | StepKind::Kill(_)
+            | StepKind::ClearState(_)
+            | StepKind::OpenLink(_)
+            | StepKind::Back(_)
+            | StepKind::Permissions(_)
     )
 }
 
@@ -114,7 +125,17 @@ impl FlowRun<'_> {
     /// Takes one step, with everything around it, and says how it went.
     pub(crate) async fn take_step(&mut self, step: &Step, path: StepPath) -> StepOutcome {
         let started = Instant::now();
-        let app = if needs_app(&step.kind) || step.on.is_some() { self.app_name(step).ok() } else { None };
+        let on_the_app = matches!(
+            step.kind,
+            StepKind::Launch(_)
+                | StepKind::Stop(_)
+                | StepKind::Kill(_)
+                | StepKind::ClearState(_)
+                | StepKind::OpenLink(_)
+                | StepKind::Permissions(_)
+        );
+        let app =
+            if needs_app(&step.kind) || on_the_app || step.on.is_some() { self.app_name(step).ok() } else { None };
         let system = matches!(step.kind, StepKind::System(_));
         self.bus.emit(Event::StepStarted {
             flow: self.index,
@@ -260,6 +281,12 @@ impl FlowRun<'_> {
     /// Fails as crashed when an app's process has ended.
     async fn check_alive(&self, app: &str) -> Result<(), Failure> {
         if let Some(a) = self.apps.get(app) {
+            if let Some(why) = &a.stopped {
+                return Err(fail(
+                    ErrorCode::NotConnected,
+                    format!("app `{app}` is not running: it {why}. A `launch` step starts it again"),
+                ));
+            }
             if let Some(how) = a.running.exited().await {
                 return Err(fail(ErrorCode::AppCrashed, format!("app `{app}`'s process ended ({how})")));
             }

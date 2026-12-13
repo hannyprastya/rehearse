@@ -15,10 +15,13 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
+    private var channel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "example/device").setMethodCallHandler { call, result ->
+        val device = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "example/device")
+        channel = device
+        device.setMethodCallHandler { call, result ->
             if (pending != null) {
                 result.error("busy", "the app is already asking", null)
                 return@setMethodCallHandler
@@ -29,6 +32,12 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /** A link the app was opened with while it ran (`rehearse-example://…`), shown by the app. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.data?.let { channel?.invokeMethod("link", it.toString()) }
     }
 
     private fun askCamera(result: MethodChannel.Result) {

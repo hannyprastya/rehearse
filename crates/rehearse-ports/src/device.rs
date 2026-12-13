@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rehearse_flow::{AppSpec, DeviceSpec};
+use std::collections::BTreeMap;
+
+use rehearse_flow::{AppSpec, DeviceSpec, Permission};
 
 use crate::{Driver, Endpoint};
 
@@ -95,4 +97,24 @@ pub trait Device: Send + Sync + fmt::Debug {
     /// Puts back what [`Device::prepare`] and the outside driver changed:
     /// the screen lock, the network. Best effort, and harmless when nothing changed.
     async fn restore(&self) {}
+
+    /// Opens a link on the device, for the app (or the system) to handle: a deep link into the app.
+    async fn open_link(&self, _app: &AppSpec, _link: &str) -> Result<(), DeviceError> {
+        Err(DeviceError(format!("a {} device can't open links yet", self.platform())))
+    }
+
+    /// Ends an app's process as the system would under pressure, to test what
+    /// it restores. Where a platform has nothing of the kind, it is a stop.
+    async fn kill_app(&self, _app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError> {
+        running.stop().await
+    }
+
+    /// Gives an app's permissions these answers now, while it runs.
+    async fn set_permissions(
+        &self,
+        _app: &AppSpec,
+        _answers: &BTreeMap<String, Permission>,
+    ) -> Result<(), DeviceError> {
+        Err(DeviceError(format!("a {} device has no permissions to set", self.platform())))
+    }
 }

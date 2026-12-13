@@ -61,6 +61,13 @@ steps! {
     "repeat" => Repeat,
     "retry" => Retry,
     "flow" => FlowStep,
+    "launch" => Launch,
+    "stop" => Stop,
+    "kill" => Kill,
+    "clearState" => ClearState,
+    "openLink" => OpenLink,
+    "back" => Back,
+    "permissions" => Permissions,
     "system" => System,
 }
 
@@ -93,6 +100,13 @@ impl StepKind {
             | StepKind::Repeat(_)
             | StepKind::Retry(_)
             | StepKind::FlowStep(_)
+            | StepKind::Launch(_)
+            | StepKind::Stop(_)
+            | StepKind::Kill(_)
+            | StepKind::ClearState(_)
+            | StepKind::OpenLink(_)
+            | StepKind::Back(_)
+            | StepKind::Permissions(_)
             | StepKind::System(System::Pin(_)) => {}
         }
         out.retain(|s| !s.is_empty());

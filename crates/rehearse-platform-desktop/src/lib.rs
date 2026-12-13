@@ -200,6 +200,28 @@ impl Device for Desktop {
         self.platform
     }
 
+    /// Hands the link to the system, as a click on it would: the app that
+    /// registered its scheme gets it (a running one, or a new one, as that app decides).
+    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+        let (program, args): (&str, Vec<&str>) = match self.platform {
+            "windows" => ("rundll32", vec!["url.dll,FileProtocolHandler", link]),
+            "macos" => ("open", vec![link]),
+            _ => ("xdg-open", vec![link]),
+        };
+        let out = tokio::process::Command::new(program)
+            .args(&args)
+            .output()
+            .await
+            .map_err(|e| DeviceError(format!("can't run {program}: {e}")))?;
+        if !out.status.success() {
+            return Err(DeviceError(format!(
+                "{program} could not open {link}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(())
+    }
+
     fn can_run(&self, app: &AppSpec) -> bool {
         app.desktop_build(self.platform).is_some()
     }

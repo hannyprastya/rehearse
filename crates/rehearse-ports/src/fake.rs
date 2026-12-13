@@ -670,6 +670,26 @@ impl Device for FakeDevice {
             lock(&self.log).push("unlock".into());
         }
     }
+
+    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("link {link}"));
+        Ok(())
+    }
+
+    async fn kill_app(&self, _app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError> {
+        lock(&self.log).push("kill".into());
+        running.stop().await
+    }
+
+    async fn set_permissions(
+        &self,
+        _app: &AppSpec,
+        answers: &std::collections::BTreeMap<String, rehearse_flow::Permission>,
+    ) -> Result<(), DeviceError> {
+        let line: Vec<String> = answers.iter().map(|(k, v)| format!("{k}={v:?}").to_lowercase()).collect();
+        lock(&self.log).push(format!("permissions {}", line.join(" ")));
+        Ok(())
+    }
 }
 
 impl FakeDriver {

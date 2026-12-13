@@ -399,3 +399,23 @@ fn the_workspaces_apps_and_setup_are_checked() {
         rehearse_flow::Workspace::from_yaml("setup:\n  - run: [a]\n    ready: { port: 1 }\n").unwrap_err().to_string();
     assert!(e.contains("setup entry 1"), "{e}");
 }
+
+#[test]
+fn steps_on_the_app_itself() {
+    let flow = Flow::from_yaml(
+        "name: x\napp: { android: { apk: a, package: b } }\nsteps:\n  - launch:\n  - launch: { clearState: true, args: [\"--demo\"] }\n  - stop:\n  - kill: {}\n  - clearState:\n  - openLink: \"myapp://orders/42\"\n  - openLink: { link: \"myapp://x\" }\n  - back:\n  - permissions: { camera: deny, location: allow }\n",
+    )
+    .unwrap();
+    let verbs: Vec<&str> = flow.steps.iter().map(|s| s.kind.verb()).collect();
+    assert_eq!(
+        verbs,
+        ["launch", "launch", "stop", "kill", "clearState", "openLink", "openLink", "back", "permissions"]
+    );
+    let yaml = flow.to_yaml().unwrap();
+    assert_eq!(Flow::from_yaml(&yaml).unwrap_or_else(|e| panic!("{e}\n{yaml}")), flow);
+    assert!(one_step("stop: now").contains("takes nothing"));
+    assert!(one_step("openLink: \"\"").contains("needs a link"));
+    assert!(one_step("permissions: {}").contains("at least one"));
+    assert!(one_step("permissions: { camera: maybe }").contains("unknown variant"));
+    assert!(one_step("launch: { clear: true }").contains("unknown field"));
+}

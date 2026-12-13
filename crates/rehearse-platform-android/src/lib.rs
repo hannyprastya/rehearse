@@ -336,9 +336,9 @@ impl AndroidDevice {
     /// Gives the app's permissions the answers its block lists. A name that
     /// stands for several (`location`) needs only one of them in the app's
     /// manifest; a name none of whose permissions the app uses fails.
-    async fn set_permissions(&self, app: &AppSpec) -> Result<(), DeviceError> {
+    async fn give_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
         let package = &Self::package(app)?.package;
-        for (name, answer) in &app.permissions {
+        for (name, answer) in answers {
             let mut refused = Vec::new();
             let names = permission_names(name)?;
             for perm in &names {
@@ -433,7 +433,7 @@ impl Device for AndroidDevice {
         let activity = parse_activity(&found)
             .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))?;
 
-        self.set_permissions(app).await?;
+        self.give_permissions(app, &app.permissions).await?;
         let animations = self.animations_off().await;
         let line = start_command(&activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
         let started = self.shell(&line).await?;
@@ -524,6 +524,43 @@ impl Device for AndroidDevice {
         for line in lines.iter().rev() {
             let _ = self.shell(line).await;
         }
+    }
+
+    async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+        let package = &Self::package(app)?.package;
+        let out = self
+            .shell(&format!(
+                "am start -W -a android.intent.action.VIEW -d {} {}",
+                shell_quote(link),
+                shell_quote(package)
+            ))
+            .await?;
+        if out.contains("Error") {
+            return Err(DeviceError(format!("{package} has nothing that opens {link}: {}", out.trim())));
+        }
+        Ok(())
+    }
+
+    /// As Android does under memory pressure: the app sent to the background,
+    /// then its process ended, so that starting it again restores what it saved.
+    async fn kill_app(&self, app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError> {
+        let package = Self::package(app)?.package.clone();
+        self.shell("input keyevent KEYCODE_HOME").await?;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        self.shell(&format!("am kill {}", shell_quote(&package))).await?;
+        for _ in 0..20 {
+            if self.pid_of(&package).await?.is_none() {
+                // Put back what starting it changed (its port, the animations), as a stop does.
+                let _ = running.stop().await;
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(DeviceError(format!("{package} kept running in the background: it may hold a foreground service")))
+    }
+
+    async fn set_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
+        self.give_permissions(app, answers).await
     }
 }
 

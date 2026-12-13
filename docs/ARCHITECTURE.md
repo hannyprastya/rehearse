@@ -106,7 +106,7 @@ rehearse-core/src/
   view.rs         # the compact tree, refs, and the selector written for a ref
   run.rs          # a flow's lifecycle: variables, device, setup, launch, dial-in, steps, teardown, the end
   pipeline.rs     # what happens around every step; waiting for a selector; the failure bundle
-  steps/          # how each verb is carried out, a file per family (gesture, input, look, other, system), as in rehearse-flow
+  steps/          # how each verb is carried out, a file per family (gesture, input, look, other, app, system), as in rehearse-flow
   select.rs       # matching selectors against a tree, nearest matches, describing an element
   texts.rs        # the app's translation files, for `t`
   vars.rs         # variables and `${…}`
@@ -224,6 +224,9 @@ pub trait Device: Send + Sync + Debug {
     async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError>; // for `system:` steps
     async fn enter_pin(&self, pin: &str) -> Result<(), DeviceError>;
     async fn restore(&self);                                               // puts back what prepare and the outside driver changed
+    async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError>;
+    async fn kill_app(&self, app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError>; // default: a stop
+    async fn set_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError>;
 }
 ```
 
@@ -246,11 +249,13 @@ steps! {
     "tap" => Tap, "doubleTap" => DoubleTap, "longPress" => LongPress, "swipe" => Swipe, "scroll" => Scroll,
     "setText" => SetText, "type" => Type, "erase" => Erase, "key" => Key,
     "see" => See, "notSee" => NotSee, "read" => Read, "screenshot" => Screenshot, "wait" => Wait,
-    "network" => Network, "run" => Run, "repeat" => Repeat, "retry" => Retry, "flow" => FlowStep, "system" => System,
+    "network" => Network, "run" => Run, "repeat" => Repeat, "retry" => Retry, "flow" => FlowStep,
+    "launch" => Launch, "stop" => Stop, "kill" => Kill, "clearState" => ClearState, "openLink" => OpenLink,
+    "back" => Back, "permissions" => Permissions, "system" => System,
 }
 ```
 
-Each name is a struct holding the verb's arguments, in a file per family (`rehearse-flow/src/steps/gesture.rs`, `input.rs`, `look.rs`, `other.rs`, `reuse.rs`, `system.rs`), with how it is read from YAML and written back:
+Each name is a struct holding the verb's arguments, in a file per family (`rehearse-flow/src/steps/gesture.rs`, `input.rs`, `look.rs`, `other.rs`, `reuse.rs`, `app.rs`, `system.rs`), with how it is read from YAML and written back:
 
 ```rust
 // rehearse-flow/src/steps/input.rs

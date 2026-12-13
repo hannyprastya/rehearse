@@ -105,10 +105,13 @@ fn android_the_systems_own_screens_are_answered() {
         &["test", "--platform", "android", "flows/android", "--output", out.path().to_str().unwrap()],
     );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("3 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("4 passed, 0 failed"), "{}", text(&o));
 
     let run_dir = only_run(out.path());
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    // Steps on the app itself: a deep link reached it, and a permission taken away mid-flow held across a launch.
+    assert!(events.contains("Opened rehearse-example://orders/42"), "the deep link reached the app");
+    assert!(events.matches("\"message\":\"camera: denied\"").count() >= 2, "denied up front, and denied mid-flow");
     // What the person chose on the system's screens reached the app.
     assert!(events.contains("\"message\":\"camera: allowed\""), "the dialog's Allow was tapped");
     assert!(events.contains("\"message\":\"camera: denied\""), "refused up front, the app heard no");

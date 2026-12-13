@@ -26,6 +26,8 @@ pub(crate) struct AppRun {
     pub events: broadcast::Receiver<DriverEvent>,
     pub texts: Option<Texts>,
     pub last_tree: Option<Tree>,
+    /// Why it is not running, when a step stopped it: a step on it then says so.
+    pub stopped: Option<String>,
 }
 
 /// What stands for a process behind `system:` steps: the device's own
@@ -77,6 +79,8 @@ pub(crate) struct FlowRun<'r> {
     pub captured: Vec<String>,
     /// The steps files being run, outermost first, to refuse a loop.
     pub calling: Vec<String>,
+    /// Permissions `permissions` steps answered, per app: a later `launch` keeps them.
+    pub permissions: BTreeMap<String, BTreeMap<String, rehearse_flow::Permission>>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -181,6 +185,7 @@ impl<'r> FlowRun<'r> {
             refs: crate::view::Refs::default(),
             captured: Vec::new(),
             calling: Vec::new(),
+            permissions: BTreeMap::new(),
         }
     }
 }
@@ -233,7 +238,7 @@ impl FlowRun<'_> {
         let events = driver.events();
         self.apps.insert(
             SYSTEM.into(),
-            AppRun { driver, running: Box::new(SystemScreens), events, texts: None, last_tree: None },
+            AppRun { driver, running: Box::new(SystemScreens), events, texts: None, last_tree: None, stopped: None },
         );
         Ok(())
     }
@@ -303,7 +308,7 @@ impl FlowRun<'_> {
         })
     }
 
-    fn resolve_all(&self, list: &[rehearse_flow::Text]) -> Result<Vec<String>, Failure> {
+    pub(crate) fn resolve_all(&self, list: &[rehearse_flow::Text]) -> Result<Vec<String>, Failure> {
         list.iter().map(|t| self.vars.resolve(t).map_err(|e| fail(ErrorCode::ScriptError, e))).collect()
     }
 
@@ -361,55 +366,62 @@ impl FlowRun<'_> {
     }
 
     async fn launch_apps(&mut self, device: &Arc<dyn Device>) -> Result<(), Failure> {
-        let endpoint = self.engine.hub.endpoint();
-        let launch_timeout = self.opts.workspace.timeouts.launch.0;
         let apps: Vec<(String, AppSpec)> = self.flow.all_apps().into_iter().map(|(k, v)| (k, v.clone())).collect();
         for (name, spec) in apps {
-            self.vars.set_given("app", &name);
-            let texts = match &spec.texts {
-                Some(p) => Some(
-                    Texts::load(p, &self.opts.base)
-                        .map_err(|e| fail(ErrorCode::BadFlow, format!("app `{name}`: {e}")))?,
-                ),
-                None => None,
-            };
-            if !spec.keep_state {
-                device
-                    .clear_state(&spec, &self.opts.base)
-                    .await
-                    .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}`: clearing its data: {e}")))?;
-            }
-            let launch = Launch {
-                name: name.clone(),
-                endpoint: endpoint.clone(),
-                args: self.resolve_all(&spec.args)?,
-                base: self.opts.base.clone(),
-            };
-            self.engine.hub.forget(&name).await;
-            let running = device
-                .launch(&spec, &launch)
-                .await
-                .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}")))?;
-            let driver = self.wait_for_driver(&name, running.as_ref(), launch_timeout).await;
-            let driver = match driver {
-                Ok(d) => d,
-                Err(f) => {
-                    let _ = running.stop().await;
-                    return Err(f);
-                }
-            };
-            let hello = driver.hello().clone();
-            self.bus.emit(Event::AppConnected {
-                flow: self.index,
-                app: name.clone(),
-                driver: hello.driver.clone(),
-                driver_version: hello.version.clone(),
-                platform: hello.platform.clone(),
-                locale: hello.locale.clone(),
-            });
-            let events = driver.events();
-            self.apps.insert(name, AppRun { driver, running, events, texts, last_tree: None });
+            let args = self.resolve_all(&spec.args)?;
+            self.launch_one(device, &name, &spec, !spec.keep_state, args).await?;
         }
+        Ok(())
+    }
+
+    /// Starts one app (its data cleared first when `clear`) and waits for its
+    /// driver to dial in; it then stands in `apps` under its name.
+    pub(crate) async fn launch_one(
+        &mut self,
+        device: &Arc<dyn Device>,
+        name: &str,
+        spec: &AppSpec,
+        clear: bool,
+        args: Vec<String>,
+    ) -> Result<(), Failure> {
+        self.vars.set_given("app", name);
+        let texts = match &spec.texts {
+            Some(p) => Some(
+                Texts::load(p, &self.opts.base).map_err(|e| fail(ErrorCode::BadFlow, format!("app `{name}`: {e}")))?,
+            ),
+            None => None,
+        };
+        if clear {
+            device
+                .clear_state(spec, &self.opts.base)
+                .await
+                .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}`: clearing its data: {e}")))?;
+        }
+        let launch =
+            Launch { name: name.to_string(), endpoint: self.engine.hub.endpoint(), args, base: self.opts.base.clone() };
+        self.engine.hub.forget(name).await;
+        let running = device
+            .launch(spec, &launch)
+            .await
+            .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}")))?;
+        let driver = match self.wait_for_driver(name, running.as_ref(), self.opts.workspace.timeouts.launch.0).await {
+            Ok(d) => d,
+            Err(f) => {
+                let _ = running.stop().await;
+                return Err(f);
+            }
+        };
+        let hello = driver.hello().clone();
+        self.bus.emit(Event::AppConnected {
+            flow: self.index,
+            app: name.to_string(),
+            driver: hello.driver.clone(),
+            driver_version: hello.version.clone(),
+            platform: hello.platform.clone(),
+            locale: hello.locale.clone(),
+        });
+        let events = driver.events();
+        self.apps.insert(name.to_string(), AppRun { driver, running, events, texts, last_tree: None, stopped: None });
         Ok(())
     }
 

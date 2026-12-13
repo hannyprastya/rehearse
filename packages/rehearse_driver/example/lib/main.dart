@@ -134,6 +134,21 @@ class _HomeScreenState extends State<HomeScreen> {
   String? syncState;
   String? deviceState;
 
+  @override
+  void initState() {
+    super.initState();
+    // A link the app is opened with while it runs (Android).
+    device.setMethodCallHandler((call) async {
+      if (call.method == 'link') say('Opened ${call.arguments}');
+    });
+  }
+
+  @override
+  void dispose() {
+    device.setMethodCallHandler(null);
+    super.dispose();
+  }
+
   Future<void> ask(String what, String label) async {
     final answer = await device.invokeMethod<String>(what);
     debugPrint('$label: $answer');

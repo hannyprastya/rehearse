@@ -948,3 +948,57 @@ async fn the_workspaces_setup_and_ports_come_before_the_flows_own() {
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(r.device.log().contains(&"open [7000, 9000]".to_string()), "{:?}", r.device.log());
 }
+
+// Steps on the app itself.
+
+#[tokio::test]
+async fn an_app_is_stopped_launched_again_killed_and_cleared_by_steps() {
+    let r = rig();
+    let yaml = flow(&format!(
+        "{SIGN_IN}  - stop:\n  - launch:\n  - see: {{ id: pin }}\n  - kill:\n  - launch: {{ args: [\"--demo\"] }}\n  - clearState:\n  - launch: {{ clearState: true }}\n  - openLink: \"myapp://orders/42\"\n  - permissions: {{ camera: deny }}\n  - see: {{ id: pin }}\n"
+    ));
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(
+        r.device.log(),
+        [
+            "clear app.exe",
+            "launch app",
+            "stop app",
+            "launch app",
+            "kill",
+            "stop app",
+            "launch app --demo",
+            "stop app",
+            "clear app.exe",
+            "clear app.exe",
+            "launch app",
+            "link myapp://orders/42",
+            "permissions camera=deny",
+            "stop app"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_step_on_an_app_a_step_stopped_says_to_launch_it() {
+    let r = rig();
+    let c = run(&r, &flow("  - stop:\n  - tap: { id: signIn }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(
+        msg.starts_with("not_connected:") && msg.contains("was stopped by a `stop` step") && msg.contains("`launch`"),
+        "{msg}"
+    );
+}
+
+#[tokio::test]
+async fn back_needs_a_device_with_its_own_screens() {
+    let r = rig();
+    let c = run(&r, &flow("  - back:\n"), &options()).await;
+    assert!(c.failure_message().starts_with("unsupported:"), "{}", c.failure_message());
+    let (r, system) = rig_with_system();
+    let c = run(&r, &flow("  - back:\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(system.actions().iter().any(|a| matches!(a, Action::Key { key } if key == "back")));
+}
