@@ -65,6 +65,7 @@ const SIGN_IN: &str =
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
 fn the_example_flows_pass() {
     let _desktop = desktop();
+    let _clipboard = clipboard();
     build();
     the_example_flows_pass_on(platform());
 }
@@ -73,6 +74,7 @@ fn the_example_flows_pass() {
 #[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
 fn web_the_example_flows_pass() {
     let _desktop = desktop();
+    let _clipboard = clipboard();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the web flows were not run");
         return;
@@ -84,6 +86,7 @@ fn web_the_example_flows_pass() {
 #[test]
 #[ignore = "needs the example's APK and an Android device or emulator: cargo xtask driver"]
 fn android_the_example_flows_pass() {
+    let _clipboard = clipboard();
     let _device = device();
     let apk = example().join("build/app/outputs/flutter-apk/app-release.apk");
     assert!(apk.is_file(), "{} is not built: run `cargo xtask driver` with a device attached", apk.display());
@@ -129,6 +132,15 @@ fn desktop() -> std::sync::RwLockReadGuard<'static, ()> {
     DESKTOP.read().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The clipboard is one for this machine, and an Android emulator shares it:
+/// the flows that set and paste it (06-device, android/07-device) run one at
+/// a time. Taken before [`device`], never after, so the two can't deadlock.
+static CLIPBOARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn clipboard() -> std::sync::MutexGuard<'static, ()> {
+    CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A shell line on the attached Android device, as `rehearse` runs it.
 fn on_device(line: &str) -> String {
     let adb = rehearse_platform_android::Adb::find().expect("adb");
@@ -150,6 +162,7 @@ fn mock_locations() -> &'static str {
 #[test]
 #[ignore = "needs the example's APK and an Android device or emulator: cargo xtask driver"]
 fn android_the_systems_own_screens_are_answered() {
+    let _clipboard = clipboard();
     let _device = device();
     let apk = example().join("build/app/outputs/flutter-apk/app-release.apk");
     assert!(apk.is_file(), "{} is not built: run `cargo xtask driver` with a device attached", apk.display());
@@ -180,7 +193,7 @@ fn android_the_systems_own_screens_are_answered() {
     // The device's PIN is in no result.
     for f in ["events.jsonl", "run.json", "report.html", "junit.xml"] {
         let body = std::fs::read_to_string(run_dir.join(f)).unwrap();
-        assert!(!body.contains("2580"), "the device's PIN is in {f}");
+        assert!(!holds_text(&body, "2580"), "the device's PIN is in {f}");
     }
     // Evidence: the flow's video, and a picture cut to one element.
     let evidence = run_dir.join("08-a-video-a-picture-of-one-element-and-a-p");
@@ -451,6 +464,7 @@ fn android_two_people_on_two_phones() {
 #[test]
 #[ignore = "needs the example's APK and two Android devices or emulators: cargo xtask driver"]
 fn android_a_suite_split_across_two_phones() {
+    let _clipboard = clipboard();
     let _device = device();
     let adb = rehearse_platform_android::Adb::find().expect("adb");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -472,4 +486,28 @@ fn android_a_suite_split_across_two_phones() {
         flows += n;
     }
     assert_eq!(flows, 9, "every flow once, between the two");
+}
+
+/// Whether `body` holds `secret` as text: not as part of a longer number, nor
+/// as a JSON number or a time (`"durationMs":2580`, `2580ms`), which a step's
+/// duration can happen to be.
+fn holds_text(body: &str, secret: &str) -> bool {
+    body.match_indices(secret).any(|(i, _)| {
+        let before = &body[..i];
+        let after = &body[i + secret.len()..];
+        let digit_before = before.chars().next_back().is_some_and(|c| c.is_ascii_digit() || c == '.');
+        let digit_after = after.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '.');
+        let number = before.ends_with("\":") || after.trim_start().starts_with("ms");
+        !(digit_before || digit_after || number)
+    })
+}
+
+#[test]
+fn a_secret_is_found_as_text_and_not_as_a_duration() {
+    assert!(holds_text("{\"message\":\"typed 2580\"}", "2580"));
+    assert!(holds_text("value=\"2580\"", "2580"));
+    assert!(!holds_text("{\"durationMs\":2580,\"x\":1}", "2580"));
+    assert!(!holds_text("took 2580ms", "2580"));
+    assert!(!holds_text("took 2580 ms", "2580"));
+    assert!(!holds_text("125801", "2580"));
 }

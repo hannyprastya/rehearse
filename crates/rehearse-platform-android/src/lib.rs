@@ -271,6 +271,17 @@ pub fn anr_showing(window: &str) -> Option<String> {
 }
 
 /// Whether `dumpsys window` says the lock screen is up.
+/// Whether the window with the focus takes a PIN: the system's credential
+/// prompt (`BiometricPrompt`, or `ConfirmLock…` before Android 10), or the
+/// lock screen's bouncer. Not the screen an app's request passes through
+/// on its way there, which has no field.
+pub fn pin_window_focused(focus: &str) -> bool {
+    !focus.contains("ConfirmDeviceCredentialActivity")
+        && ["BiometricPrompt", "ConfirmLock", "NotificationShade", "Bouncer", "Keyguard"]
+            .iter()
+            .any(|w| focus.contains(w))
+}
+
 pub fn keyguard_showing(window: &str) -> bool {
     window.contains("isKeyguardShowing=true") || window.contains("mDreamingLockscreen=true")
 }
@@ -437,6 +448,17 @@ impl AndroidDevice {
             self.shell("wm dismiss-keyguard").await?;
             // The pad slides up; typing before it is there types into nothing.
             tokio::time::sleep(Duration::from_millis(1000)).await;
+        }
+        // An app's own request for the credential comes up a moment after the
+        // tap that asked for it, through a screen with no field: typing goes
+        // only once a window that takes the PIN has the focus.
+        for _ in 0..25 {
+            let focus = self.shell("dumpsys window | grep mCurrentFocus").await.unwrap_or_default();
+            if pin_window_focused(&focus) {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
         Ok(())
     }
@@ -1046,6 +1068,17 @@ pub async fn restore_left() -> Vec<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pin_is_typed_only_once_a_window_that_takes_it_has_the_focus() {
+        let shown = "  mCurrentFocus=Window{155e51d u0 BiometricPrompt}";
+        let on_the_way = "  mCurrentFocus=Window{eb31c2a u0 com.android.settings/com.android.settings.password.ConfirmDeviceCredentialActivity}";
+        let app = "  mCurrentFocus=Window{e49c50e u0 dev.rehearse.examples.team.manager/dev.rehearse.examples.team.MainActivity}";
+        assert!(pin_window_focused(shown));
+        assert!(!pin_window_focused(on_the_way), "no field yet");
+        assert!(!pin_window_focused(app));
+        assert!(pin_window_focused("mCurrentFocus=Window{1 u0 NotificationShade}"), "the lock screen's bouncer");
+    }
 
     #[test]
     fn the_mode_an_app_operation_had() {
