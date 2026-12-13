@@ -257,6 +257,9 @@ pub struct Flow {
     /// A video of the screen for the whole flow, in the results.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub video: bool,
+    /// The guide `rehearse guide` writes from the flow: its title and first words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<GuideSpec>,
     /// The one app, when the flow has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<AppSpec>,
@@ -470,4 +473,16 @@ fn check_step(
         }
         _ => Ok(()),
     }
+}
+
+/// A guide's title and opening, from a flow's `guide:`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuideSpec {
+    /// Its heading; the flow's name when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Markdown before the first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intro: Option<String>,
 }

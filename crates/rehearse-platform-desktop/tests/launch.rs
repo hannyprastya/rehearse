@@ -44,7 +44,13 @@ async fn an_app_started_here_dials_in_and_passes_the_contract() {
     let device = Desktop::this_machine();
     let app = spec(&fake_app());
     assert!(device.can_run(&app));
-    let launch = Launch { name: "till".into(), endpoint: hub.endpoint(), args: vec![], base: std::env::temp_dir() };
+    let launch = Launch {
+        name: "till".into(),
+        endpoint: hub.endpoint(),
+        args: vec![],
+        base: std::env::temp_dir(),
+        locale: None,
+    };
     let running = device.launch(&app, &launch).await.unwrap();
     let d = hub.wait_for("till", Duration::from_secs(20)).await.unwrap();
     assert_eq!(d.hello().driver, "rehearse-fake-app");
@@ -67,6 +73,7 @@ async fn a_crash_is_seen() {
         endpoint: hub.endpoint(),
         args: vec!["--crash-on=signIn".into()],
         base: std::env::temp_dir(),
+        locale: None,
     };
     let running = device.launch(&app, &launch).await.unwrap();
     let d = hub.wait_for("till", Duration::from_secs(20)).await.unwrap();
@@ -87,7 +94,13 @@ async fn a_crash_is_seen() {
 async fn a_missing_build_says_how_to_make_it() {
     let hub = RemoteHub::bind().await.unwrap();
     let app = spec(Path::new("build/nope/till.exe"));
-    let launch = Launch { name: "till".into(), endpoint: hub.endpoint(), args: vec![], base: std::env::temp_dir() };
+    let launch = Launch {
+        name: "till".into(),
+        endpoint: hub.endpoint(),
+        args: vec![],
+        base: std::env::temp_dir(),
+        locale: None,
+    };
     let e = Desktop::this_machine().launch(&app, &launch).await.unwrap_err();
     assert!(e.0.contains("main_rehearse.dart"), "{e}");
 }

@@ -34,6 +34,11 @@ impl Bus {
         }
     }
 
+    /// The values masked so far, longest first: a picture covers them too.
+    pub fn secrets(&self) -> &[String] {
+        &self.secrets
+    }
+
     pub fn emit(&mut self, event: Event) {
         let event = self.mask(event);
         for s in &mut self.sinks {
@@ -70,7 +75,8 @@ impl Bus {
         // Text artifacts are masked too; a picture can't be.
         let bytes = match &event {
             Event::Artifact { artifact, .. } => Some(match artifact.kind {
-                ArtifactKind::Screenshot => artifact.bytes.clone(),
+                // Pictures and videos are not text: a secret in them is covered when they are made.
+                ArtifactKind::Screenshot | ArtifactKind::Video | ArtifactKind::Guide => artifact.bytes.clone(),
                 _ => Arc::new(self.mask_text(&String::from_utf8_lossy(&artifact.bytes)).into_bytes()),
             }),
             _ => None,

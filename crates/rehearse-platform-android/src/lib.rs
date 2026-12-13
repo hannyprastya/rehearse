@@ -483,6 +483,18 @@ impl Device for AndroidDevice {
             .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))?;
 
         self.give_permissions(app, &app.permissions).await?;
+        if let Some(locale) = &l.locale {
+            // The app's own language (Android 13 and later), as a person sets it in Settings; put back at the end.
+            let pkg = shell_quote(&package);
+            let back = format!("cmd locale set-app-locales {pkg} --locales ''");
+            self.undo.remove(&back);
+            self.undo.push(back);
+            let out =
+                self.shell(&format!("cmd locale set-app-locales {pkg} --locales {}", shell_quote(locale))).await?;
+            if out.contains("Exception") || out.contains("Unknown") {
+                return Err(DeviceError(format!("setting {package}'s language to {locale}: {}", out.trim())));
+            }
+        }
         let animations = self.animations_off().await;
         self.typing_plain().await;
         let line = start_command(&activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);

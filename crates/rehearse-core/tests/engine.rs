@@ -1612,3 +1612,55 @@ async fn a_flows_video_is_in_its_results_or_its_log_says_why_not() {
         .any(|e| matches!(e, Event::Log { message, .. } if message.starts_with("no video from windows")));
     assert!(said, "the log says why there is no video");
 }
+
+fn guide_events(c: &Collect) -> Vec<(String, Option<String>)> {
+    c.events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideStep { words, picture, .. } => Some((words, picture)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_guide_run_pictures_each_step_it_says_ringed_and_its_secrets_covered() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    let mut opts = options();
+    opts.guide = Some(rehearse_core::GuideOptions::default());
+    opts.workspace.secrets = vec!["pin".into()];
+    let yaml = "name: Sign in\nguide: { title: Signing in, intro: You need your PIN. }\napp: { windows: app.exe }\nvars: { pin: \"1234\" }\nsteps:\n  - setText: { id: pin, to: \"${pin}\" }\n    say: Enter your PIN, ${pin}.\n  - tap: { id: signIn }\n    say: { en: \"Tap **${label}**.\", de: \"Tippen Sie auf **${label}**.\" }\n  - see: { text: Welcome back }\n";
+    let c = run(&r, yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let started = c.events().into_iter().find_map(|e| match e {
+        Event::GuideStarted { title, intro, locale, .. } => Some((title, intro, locale)),
+        _ => None,
+    });
+    assert_eq!(started, Some(("Signing in".into(), Some("You need your PIN.".into()), "en".into())));
+    let steps = guide_events(&c);
+    assert_eq!(steps.len(), 2, "the check is not the reader's: {steps:?}");
+    assert_eq!(steps[0].0, "Enter your PIN, ***.", "a secret is masked in the words");
+    assert_eq!(steps[1].0, "Tap **Sign in**.", "the element's own words, in the guide's language");
+    // The button is ringed, and the PIN's field, holding the secret by then, covered.
+    let (_, _, png) =
+        c.artifacts().into_iter().find(|(p, k, _)| *k == ArtifactKind::Guide && p.ends_with("guide/02.png")).unwrap();
+    let pic = rehearse_core::picture::Picture::from_png(&png).unwrap();
+    let at = |x: u32, y: u32| pic.rgba[((y * pic.width + x) * 4) as usize..][..4].to_vec();
+    assert_eq!(at(17, 177), [230, 30, 60, 255], "the ring, just outside the button");
+    assert_eq!(at(25, 105), [40, 40, 40, 255], "the field showing the PIN, covered");
+    assert_eq!(at(25, 300), [25, 44, 0, 255], "the rest as it was");
+}
+
+#[tokio::test]
+async fn with_all_steps_a_step_without_words_gets_some_made() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    let mut opts = options();
+    opts.guide = Some(rehearse_core::GuideOptions { all_steps: true, crop: true });
+    let c = run(&r, &flow(SIGN_IN), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let words: Vec<String> = guide_events(&c).into_iter().map(|(w, _)| w).collect();
+    assert_eq!(words, ["Enter **1234** in **PIN**.", "Tap **Sign in**."]);
+    let (_, _, png) = c.artifacts().into_iter().find(|(_, k, _)| *k == ArtifactKind::Guide).unwrap();
+    let pic = rehearse_core::picture::Picture::from_png(&png).unwrap();
+    assert!(pic.width < 400 || pic.height < 600, "cut to the area around the field");
+}

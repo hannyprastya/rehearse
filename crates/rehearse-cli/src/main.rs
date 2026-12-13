@@ -41,6 +41,9 @@ enum Command {
     /// Runs flows, each from a fresh app start. Exits 0 when all pass, 1 when one fails,
     /// 2 for a flow or command it could not read, 3 when the machine was at fault.
     Test(TestArgs),
+    /// Runs flows and writes them up as how-to guides: the steps with `say:` (or every step that
+    /// touches an app, with --all-steps), each with a picture of its element ringed. A failing flow writes none.
+    Guide(GuideArgs),
     /// Checks flows and the workspace, without running them.
     Check(CheckArgs),
     /// A session: a flow's apps and setup kept running, to take steps one at a time.
@@ -175,6 +178,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Test(a) => test(a).await,
+        Command::Guide(a) => guide(a).await,
         Command::Check(a) => check(a),
         Command::Session(c) => sessions::session(c).await,
         Command::Do(a) => sessions::do_step(a).await,
@@ -223,8 +227,8 @@ fn check(a: CheckArgs) -> ExitCode {
     if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(exit::BAD_INPUT) }
 }
 
-async fn test(a: TestArgs) -> ExitCode {
-    // Ctrl-C finishes the step running and puts everything back; again, quits at once.
+/// Ctrl-C finishes the step running and puts everything back; again, quits at once.
+fn on_ctrl_c() -> watch::Receiver<bool> {
     let (stop, cancel) = watch::channel(false);
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
@@ -237,11 +241,16 @@ async fn test(a: TestArgs) -> ExitCode {
             }
         }
     });
+    cancel
+}
+
+async fn test(a: TestArgs) -> ExitCode {
+    let cancel = on_ctrl_c();
     if !a.watch {
-        return run_tests(&a, cancel).await;
+        return run_tests(&a, cancel, None).await;
     }
     loop {
-        let code = run_tests(&a, cancel.clone()).await;
+        let code = run_tests(&a, cancel.clone(), None).await;
         if *cancel.borrow() {
             return code;
         }
@@ -255,7 +264,7 @@ async fn test(a: TestArgs) -> ExitCode {
 
 /// One run of `rehearse test`: the flows on this machine's devices, or split
 /// across Android devices with `--shards`.
-async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>) -> ExitCode {
+async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&GuideRun>) -> ExitCode {
     let (mut ws, base) = match prep::load_workspace(a.common.workspace.as_deref()) {
         Ok(w) => w,
         Err(e) => return bad(e),
@@ -303,8 +312,15 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>) -> ExitCode {
     }
     options.video = a.video;
     options.cancel = Some(cancel);
+    if let Some(g) = guide {
+        options.guide = Some(g.options);
+        options.locale = g.locale.clone();
+    }
 
     if let Some(s) = &a.shards {
+        if guide.is_some() {
+            return bad("a guide is written from one device: leave out --shards");
+        }
         return sharded(a, s, flows, options, &dir).await;
     }
 
@@ -332,6 +348,9 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>) -> ExitCode {
         Ok(s) => s,
         Err(e) => return bad(e),
     };
+    if let Some(g) = guide {
+        sinks.push(Box::new(rehearse_results::GuideSink::new(&options.base.join(&g.folder), g.format)));
+    }
     sinks.push(Box::new(console::Console::new(a.common.json)));
     let mut bus = Bus::new(sinks);
     let summary = engine.run_flows(&flows, &options, &mut bus).await;
@@ -595,4 +614,87 @@ fn help(a: HelpArgs) -> ExitCode {
     }
     let _ = c.print_long_help();
     ExitCode::SUCCESS
+}
+
+#[derive(Debug, Args)]
+struct GuideArgs {
+    #[command(flatten)]
+    test: TestArgs,
+    /// Every step that touches an app, in words made from the step, not only those with `say:`.
+    #[arg(long)]
+    all_steps: bool,
+    /// Each picture cut to the area around the element the step touches.
+    #[arg(long)]
+    crop: bool,
+    /// The apps' language: set on Android 13 and later; `${rehearse.locale}` for a desktop app's `args:`.
+    #[arg(long)]
+    locale: Option<String>,
+    /// md (the default) or html.
+    #[arg(long, default_value = "md")]
+    format: String,
+    /// Where the guides go, from the workspace's folder.
+    #[arg(long, default_value = "guides")]
+    guides: PathBuf,
+}
+
+/// What a guide run adds to a run.
+#[derive(Debug)]
+struct GuideRun {
+    options: rehearse_core::GuideOptions,
+    locale: Option<String>,
+    format: rehearse_results::GuideFormat,
+    folder: PathBuf,
+}
+
+async fn guide(a: GuideArgs) -> ExitCode {
+    let format = match a.format.as_str() {
+        "md" | "markdown" => rehearse_results::GuideFormat::Markdown,
+        "html" => rehearse_results::GuideFormat::Html,
+        other => return bad(format!("--format {other}: md or html")),
+    };
+    if a.test.watch {
+        return bad("a guide is written once: leave out --watch");
+    }
+    let run = GuideRun {
+        options: rehearse_core::GuideOptions { all_steps: a.all_steps, crop: a.crop },
+        locale: a.locale.clone(),
+        format,
+        folder: a.guides.clone(),
+    };
+    let started = std::time::SystemTime::now();
+    let code = run_tests(&a.test, on_ctrl_c(), Some(&run)).await;
+    // The pages this run wrote.
+    let root = prep::load_workspace(a.test.common.workspace.as_deref()).map(|(_, base)| base.join(&a.guides));
+    if let Ok(root) = root {
+        let mut pages: Vec<PathBuf> = walk_pages(&root)
+            .into_iter()
+            .filter(|p| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t >= started))
+            .collect();
+        pages.sort();
+        for p in &pages {
+            println!("Guide: {}", p.display());
+        }
+        if pages.is_empty() && !a.test.common.json {
+            println!(
+                "No guide written: a flow writes one when it passes and has steps with `say:` (or use --all-steps)"
+            );
+        }
+    }
+    code
+}
+
+/// The guide pages under a folder.
+fn walk_pages(root: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            if let Ok(d) = std::fs::read_dir(&p) {
+                stack.extend(d.flatten().map(|e| e.path()));
+            }
+        } else if p.file_stem().is_some_and(|s| s == "index") {
+            out.push(p);
+        }
+    }
+    out
 }

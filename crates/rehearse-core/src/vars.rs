@@ -47,6 +47,11 @@ impl Vars {
         }
     }
 
+    /// Takes a variable away, giving what it held.
+    pub fn remove(&mut self, name: &str) -> Option<Value> {
+        self.values.remove(name)
+    }
+
     pub fn set(&mut self, name: &str, value: Value) {
         self.values.insert(name.into(), value);
     }

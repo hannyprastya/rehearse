@@ -61,6 +61,66 @@ impl Picture {
     }
 }
 
+impl Picture {
+    /// The rectangle's pixels, clipped to the picture: (x0, y0, x1, y1), ends excluded.
+    fn bounds(&self, rect: Rect) -> (u32, u32, u32, u32) {
+        let clip = |v: f64, max: u32| (v.max(0.0) as u32).min(max);
+        (
+            clip(rect.x.floor(), self.width),
+            clip(rect.y.floor(), self.height),
+            clip((rect.x + rect.width).ceil(), self.width),
+            clip((rect.y + rect.height).ceil(), self.height),
+        )
+    }
+
+    fn set(&mut self, x: u32, y: u32, rgba: [u8; 4]) {
+        if x < self.width && y < self.height {
+            let i = ((y * self.width + x) * 4) as usize;
+            self.rgba[i..i + 4].copy_from_slice(&rgba);
+        }
+    }
+
+    /// The rectangle filled: a secret on screen covered.
+    pub fn fill(&mut self, rect: Rect, rgba: [u8; 4]) {
+        let (x0, y0, x1, y1) = self.bounds(rect);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                self.set(x, y, rgba);
+            }
+        }
+    }
+
+    /// A ring `thickness` pixels wide just outside the rectangle: what a guide's reader touches.
+    pub fn ring(&mut self, rect: Rect, thickness: u32, rgba: [u8; 4]) {
+        let t = f64::from(thickness);
+        let outer = Rect { x: rect.x - t, y: rect.y - t, width: rect.width + 2.0 * t, height: rect.height + 2.0 * t };
+        let (x0, y0, x1, y1) = self.bounds(outer);
+        let (ix0, iy0, ix1, iy1) = self.bounds(rect);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if x < ix0 || x >= ix1 || y < iy0 || y >= iy1 {
+                    self.set(x, y, rgba);
+                }
+            }
+        }
+    }
+
+    /// Whether every pixel is black: a screen the system keeps out of pictures.
+    pub fn is_blank(&self) -> bool {
+        self.rgba.chunks(4).all(|p| p[0] < 8 && p[1] < 8 && p[2] < 8)
+    }
+
+    /// The area around the rectangle, `margin` pixels on each side, clipped to the picture.
+    pub fn around(&self, rect: Rect, margin: f64) -> Result<Picture, String> {
+        self.crop(Rect {
+            x: rect.x - margin,
+            y: rect.y - margin,
+            width: rect.width + 2.0 * margin,
+            height: rect.height + 2.0 * margin,
+        })
+    }
+}
+
 /// How two pictures of one size compare.
 #[derive(Debug, Clone)]
 pub struct Difference {
@@ -137,5 +197,28 @@ mod tests {
         assert!((d.percent - 10.0).abs() < 1e-9, "{}", d.percent);
         assert_eq!(&d.picture.rgba[..4], &[255, 0, 0, 255], "a differing pixel in red");
         assert!(compare(&a, &picture(5, 5, |_, _| [0; 4])).unwrap_err().contains("10x10"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod marks {
+    use super::*;
+
+    #[test]
+    fn a_ring_outside_the_element_and_a_box_over_a_secret() {
+        let mut p = Picture { width: 20, height: 20, rgba: vec![255; 20 * 20 * 4] };
+        let red = [255, 0, 0, 255];
+        p.ring(Rect { x: 5.0, y: 5.0, width: 4.0, height: 4.0 }, 2, red);
+        let at = |p: &Picture, x: u32, y: u32| p.rgba[((y * 20 + x) * 4) as usize..][..4].to_vec();
+        assert_eq!(at(&p, 3, 3), red, "the ring");
+        assert_eq!(at(&p, 6, 6), [255; 4], "the element itself untouched");
+        assert_eq!(at(&p, 12, 12), [255; 4], "beyond the ring untouched");
+        p.fill(Rect { x: 0.0, y: 0.0, width: 2.0, height: 2.0 }, [0, 0, 0, 255]);
+        assert_eq!(at(&p, 1, 1), [0, 0, 0, 255]);
+        assert!(!p.is_blank());
+        assert!(Picture { width: 2, height: 2, rgba: [0, 0, 0, 255].repeat(4) }.is_blank());
+        let a = p.around(Rect { x: 5.0, y: 5.0, width: 4.0, height: 4.0 }, 3.0).unwrap();
+        assert_eq!((a.width, a.height), (10, 10));
     }
 }

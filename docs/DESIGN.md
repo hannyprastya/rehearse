@@ -426,6 +426,7 @@ platform: android                   # when more than one could run a flow here; 
 | Command | Does |
 | --- | --- |
 | `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
+| `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html`, `--guides <folder>` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
@@ -505,6 +506,28 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | `location`, `travel`, `orientation`, `darkMode`, `window`, `addMedia` | The core, on the device | `adb` (an emulator's console for a location), or the OS's window calls. What the device can't do fails `unsupported`, by name, before anything is tried. Each change is put back at the end with the device's others |
 | `clipboard`, `hideKeyboard` | The app's driver | `act` (`setClipboard`, `hideKeyboard`), and `clipboard` to read it |
 | `repeat`, `retry`, `flow`, and `when` | The core | They hold other steps |
+
+## Guides
+
+A flow already holds what a how-to guide needs: the steps in order, the screen at each, and the element each step touches. `rehearse guide` runs flows and writes them up for people. A guide recorded by hand goes stale with the next change to the screens; one written from a flow is written again on every release, and a change that breaks the flow fails it, so a stale guide is found before a reader finds it.
+
+```yaml
+name: Sign in
+guide: { title: Signing in to the till, intro: "You need the 4-digit PIN your manager gave you." }
+steps:
+  - setText: { id: pin, to: "${pin}" }
+    say: Enter your PIN.
+  - tap: { t: till.signIn }
+    say: "Tap **${label}**."            # the element's own words, in the language the app shows
+  - see: { t: till.home.title }          # no `say:`: a check, not a step for the reader
+```
+
+- **Which steps.** Those with `say:`, and no others: setup, checks and waits stay out. `--all-steps` takes every step that touches an app, with words made from the step ("Tap **Sign in**.", in English).
+- **Words.** `say:` is Markdown, with `${…}` resolved and `${label}` standing for the touched element's words as the app showed them. Several languages: `say:` per language (`say: { en: Enter your PIN., de: Geben Sie Ihre PIN ein. }`), or a key from the app's translation files (`say: { t: guide.enterPin }`). A secret is masked in the words.
+- **Pictures.** Taken once the step has found its element and before it acts, so the picture shows what the reader is about to touch, ringed in red. `--crop` cuts each to the area around the element. An element whose text holds a secret is covered. A screen the system keeps out of pictures (Android's lock screen) comes out black, and the guide says so under it.
+- **Several people.** A step on another app says whose it is ("On **manager**:"); `system:` steps are pictured from the device.
+- **Languages and platforms.** `--locale de-DE` sets the app's own language on Android 13 and later (`cmd locale set-app-locales`, put back at the end); on a desktop, `${rehearse.locale}` is there for the app's `args:`. With no `--locale`, the guide is in the language the app reports. `--platform` and the rest are `rehearse test`'s. With `t:` selectors and `say: { t: … }`, one flow makes the guide in every language the app has.
+- **What it writes.** `guides/<flow>/<locale>/index.md` (`--guides` names another folder) and its pictures, `01.png` on, in order; files an earlier, longer guide left there go, so a guide checked into a docs folder changes only where the screens did. `--format html` writes one page per flow. A guide run is a run: results go to `rehearse-results/`, a flow that fails writes no guide, and the exit code is `rehearse test`'s.
 
 ## Results
 

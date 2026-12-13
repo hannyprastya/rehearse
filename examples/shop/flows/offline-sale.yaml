@@ -1,24 +1,36 @@
 # A sale with a manager's discount, then one made while the till is
 # offline: it waits on the till, and reaches the server once the till is
 # back online. The server's own API, signed in as the manager, says so.
+# `rehearse guide` writes the cashier's steps up as a how-to guide.
 name: the till sells offline, and the sale reaches the server
 tags: [shop]
+guide:
+  title: Selling at the till, online or not
+  intro: You need your 4-digit PIN. A sale made while the till is offline is kept, and sent on by itself once the till is back online.
 app: till
 steps:
   - setText: { id: pin, to: "1234" }
+    say: Enter your PIN.
   - tap: { t: till.signIn }
+    say: "Tap **${label}**."
   - tap: { text: Coffee beans 250 g }
+    say: "Tap each product the customer buys, such as **${label}**."
   - tap: { t: till.discount.apply }
+    say: "For a discount, tap **${label}**."
   - setText: { id: managerPin, to: "5678" }
+    say: Your manager enters their PIN.
   - tap: { id: approveDiscount }
+    say: "They tap **${label}**: the total now shows 10% off."
   - see: { id: discount, t: till.discount.applied }
   - tap: { id: pay }
+    say: "Tap **${label}**."
   - see: { t: till.sale.paid }
   - see: { t: till.sale.synced }
 
   - network: offline
   - tap: { text: Tea bags 25 pcs }
   - tap: { id: pay }
+    say: "Offline, sell as usual: the till says how many sales wait to be sent."
   - see: { t: till.sale.paid }
   - see: { id: sync, text: 1 waiting to sync }
   - http: { get: "${server}/api/sales?latest=5", account: manager, expect: [{ path: $.items, count: 1 }] }

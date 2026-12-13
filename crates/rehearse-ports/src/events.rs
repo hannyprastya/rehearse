@@ -76,6 +76,8 @@ pub enum ArtifactKind {
     Screenshot,
     /// A recording of the screen, for a whole flow.
     Video,
+    /// A picture for a guide (`rehearse guide`), its element ringed.
+    Guide,
     Tree,
     Step,
     Log,
@@ -105,6 +107,30 @@ pub enum Event {
         /// The flow's `properties:`.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         properties: std::collections::BTreeMap<String, String>,
+    },
+    /// In a guide run (`rehearse guide`), once the apps are up: the guide's heading.
+    GuideStarted {
+        flow: usize,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        intro: Option<String>,
+        /// The language it is written in: the run's `--locale`, else the app's.
+        locale: String,
+    },
+    /// A step of the guide: its words, and its picture (an artifact of kind
+    /// `guide`), taken before the step acted, its element ringed.
+    GuideStep {
+        flow: usize,
+        step: StepPath,
+        /// The app it was on, when the flow has several (`On the manager's phone:`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+        words: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picture: Option<String>,
+        /// Said under the picture: why it is blank, when it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     SetupStarted {
         flow: usize,

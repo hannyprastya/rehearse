@@ -10,8 +10,10 @@
 
 mod files;
 mod fold;
+mod guide;
 mod html;
 mod junit;
 
 pub use files::{ArtifactSink, JsonlSink, safe_relative};
 pub use fold::{FlowDoc, Report, ReportSink, RunDoc, StepDoc};
+pub use guide::{GuideFormat, GuideSink};

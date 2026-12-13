@@ -26,6 +26,8 @@ pub struct Launch {
     pub args: Vec<String>,
     /// The folder relative paths are read from.
     pub base: PathBuf,
+    /// The language to start the app in (`--locale de`), where the device can set it.
+    pub locale: Option<String>,
 }
 
 impl fmt::Debug for Launch {
@@ -35,6 +37,7 @@ impl fmt::Debug for Launch {
             .field("endpoint", &self.endpoint)
             .field("args", &self.args)
             .field("base", &self.base)
+            .field("locale", &self.locale)
             .finish()
     }
 }

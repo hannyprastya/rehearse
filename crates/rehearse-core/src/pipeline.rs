@@ -184,6 +184,8 @@ impl FlowRun<'_> {
                 let budget = step.settle.unwrap_or(self.opts.workspace.timeouts.settle).0;
                 unsettled = !self.settle(&name, budget).await?;
             }
+            // In a guide run, the page for the step: what the reader is about to touch.
+            self.guide_step(step, &path).await?;
             // A step that waits without touching an app (a pause, a command, a
             // request asked again) watches the apps meanwhile, so one that hangs
             // or ends is told at once, not at the next step that touches it.

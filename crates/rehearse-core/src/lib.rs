@@ -7,6 +7,7 @@
 
 mod api;
 mod bus;
+mod guide;
 pub mod picture;
 mod pipeline;
 mod run;
@@ -19,7 +20,7 @@ pub mod texts;
 pub mod vars;
 pub mod view;
 
-pub use api::{Engine, FlowSource, RunOptions, RunSummary};
+pub use api::{Engine, FlowSource, GuideOptions, RunOptions, RunSummary};
 pub use bus::Bus;
 pub use run::{Choice, Placement, choose_device, place_apps};
 pub use session::{Session, SessionInfo, StepReport};

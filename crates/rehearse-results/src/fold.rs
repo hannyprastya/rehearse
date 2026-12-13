@@ -199,6 +199,8 @@ impl Report {
                     f.failure = failure.clone();
                 }
             }
+            // The guide writer reads these; run.json holds the run.
+            Event::GuideStarted { .. } | Event::GuideStep { .. } => {}
             Event::RunFinished { passed, failed, duration_ms } => {
                 self.doc.passed = *passed;
                 self.doc.failed = *failed;

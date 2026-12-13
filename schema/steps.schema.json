@@ -360,6 +360,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -583,6 +611,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -716,6 +772,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -748,6 +832,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -823,6 +935,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "scroll": {
               "oneOf": [
@@ -971,6 +1111,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "setText": {
               "additionalProperties": false,
               "properties": {
@@ -1101,6 +1269,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1150,6 +1346,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1187,6 +1411,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1219,6 +1471,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "see": {
               "additionalProperties": false,
@@ -1435,6 +1715,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1565,6 +1873,34 @@
               ],
               "type": "object"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1597,6 +1933,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "screenshot": {
               "oneOf": [
@@ -1685,6 +2049,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1717,6 +2109,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1761,6 +2181,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1872,6 +2320,34 @@
                 }
               ]
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1926,6 +2402,34 @@
                 "steps"
               ],
               "type": "object"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1983,6 +2487,34 @@
                 "times"
               ],
               "type": "object"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2043,6 +2575,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2163,6 +2723,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2195,6 +2783,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "script": {
               "oneOf": [
@@ -2257,6 +2873,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2293,6 +2937,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2349,6 +3021,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2381,6 +3081,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2437,6 +3165,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2480,6 +3236,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2535,6 +3319,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2579,6 +3391,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2622,6 +3462,34 @@
               },
               "minProperties": 1,
               "type": "object"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2685,6 +3553,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2717,6 +3613,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2804,6 +3728,34 @@
                 "landscape"
               ]
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2840,6 +3792,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2872,6 +3852,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2942,6 +3950,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -2999,6 +4035,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -3043,6 +4107,34 @@
             "optional": {
               "type": "boolean"
             },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -3075,6 +4167,34 @@
             },
             "optional": {
               "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",

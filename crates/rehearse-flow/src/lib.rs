@@ -13,8 +13,8 @@ mod values;
 mod workspace;
 
 pub use error::FlowError;
-pub use flow::{AndroidBuild, AppSpec, Command, DeviceSpec, Flow, Permission, Ready, SYSTEM, SetupCommand};
+pub use flow::{AndroidBuild, AppSpec, Command, DeviceSpec, Flow, GuideSpec, Permission, Ready, SYSTEM, SetupCommand};
 pub use selector::{Selector, TextMatch};
-pub use step::{Condition, Step, StepKind};
+pub use step::{Condition, Say, Step, StepKind};
 pub use values::{Dur, Text};
 pub use workspace::{Screenshots, Timeouts, Workspace};

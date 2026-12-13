@@ -148,6 +148,7 @@ pub(crate) async fn run_flow(
     let (status, failure) = match run.prepare(&source.file).await {
         Err(f) => (FlowStatus::Error, Some(f)),
         Ok(()) => {
+            run.guide_start();
             let steps = run.run_steps(&flow.steps, Vec::new()).await;
             let mut status = match &steps {
                 Ok(()) => FlowStatus::Passed,
@@ -383,6 +384,9 @@ impl FlowRun<'_> {
         if let Some(n) = self.opts.shard {
             self.vars.set_given("shard", &n.to_string());
         }
+        if let Some(l) = &self.opts.locale {
+            self.vars.set_given("locale", l);
+        }
         let ws = &self.opts.workspace;
         for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()) {
             let value = match v {
@@ -518,8 +522,13 @@ impl FlowRun<'_> {
                 .await
                 .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}`: clearing its data: {e}")))?;
         }
-        let launch =
-            Launch { name: name.to_string(), endpoint: self.engine.hub.endpoint(), args, base: self.opts.base.clone() };
+        let launch = Launch {
+            name: name.to_string(),
+            endpoint: self.engine.hub.endpoint(),
+            args,
+            base: self.opts.base.clone(),
+            locale: self.opts.locale.clone(),
+        };
         self.engine.hub.forget(name).await;
         let running = device
             .launch(spec, &launch)

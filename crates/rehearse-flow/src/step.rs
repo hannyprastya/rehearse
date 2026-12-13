@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::SerializeMap};
 use serde_yaml_ng::{Mapping, Value};
 
@@ -210,14 +212,16 @@ pub struct Step {
     pub label: Option<String>,
     /// A failure is a warning, and the flow goes on.
     pub optional: bool,
+    /// What a guide says for the step (`rehearse guide`): a step without it is left out.
+    pub say: Option<Say>,
 }
 
 impl Step {
     /// The keys that may sit beside a step's verb.
-    pub const MODIFIERS: &'static [&'static str] = &["on", "timeout", "settle", "when", "label", "optional"];
+    pub const MODIFIERS: &'static [&'static str] = &["on", "timeout", "settle", "when", "label", "optional", "say"];
 
     pub fn new(kind: StepKind) -> Self {
-        Step { kind, on: None, timeout: None, settle: None, when: None, label: None, optional: false }
+        Step { kind, on: None, timeout: None, settle: None, when: None, label: None, optional: false, say: None }
     }
 
     pub(crate) fn from_mapping(map: Mapping) -> Result<Self, String> {
@@ -228,6 +232,7 @@ impl Step {
         let mut when = None;
         let mut label = None;
         let mut optional = false;
+        let mut say = None;
         for (k, v) in map {
             let Value::String(key) = k else { return Err("a step's keys are words".into()) };
             match key.as_str() {
@@ -236,6 +241,7 @@ impl Step {
                 "settle" => settle = Some(dur(v, "settle")?),
                 "when" => when = Some(Condition::from_value(v)?),
                 "label" => label = Some(string(v, "label")?),
+                "say" => say = Some(Say::from_value(v)?),
                 "optional" => {
                     optional = match v {
                         Value::Bool(b) => b,
@@ -258,7 +264,7 @@ impl Step {
         };
         let kind = StepKind::parse(&verb, args)
             .map_err(|e| if e.starts_with('`') && e.contains("is not a step") { e } else { format!("{verb}: {e}") })?;
-        Ok(Step { kind, on: step_on, timeout, settle, when, label, optional })
+        Ok(Step { kind, on: step_on, timeout, settle, when, label, optional, say })
     }
 
     /// The step as a flow would write it.
@@ -282,6 +288,9 @@ impl Step {
         }
         if self.optional {
             map.insert("optional".into(), true.into());
+        }
+        if let Some(s) = &self.say {
+            map.insert("say".into(), s.to_value());
         }
         Ok(Value::Mapping(map))
     }
@@ -319,5 +328,58 @@ impl Serialize for Step {
             out.serialize_entry(k, v)?;
         }
         out.end()
+    }
+}
+
+/// What a guide says for a step: Markdown, with `${…}` resolved and
+/// `${label}` the words of the element the step touched, as the app showed them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Say {
+    /// The same words in every language.
+    Words(String),
+    /// Words per language: `{ en: Enter your PIN., de: Geben Sie Ihre PIN ein. }`.
+    PerLanguage(BTreeMap<String, String>),
+    /// A key from the app's translation files: `{ t: guide.enterPin }`.
+    Key(String),
+}
+
+impl Say {
+    fn from_value(v: Value) -> Result<Say, String> {
+        let bad = || "`say` is Markdown, words per language (`{ en: …, de: … }`), or `{ t: key }`".to_string();
+        match v {
+            Value::String(s) => Ok(Say::Words(s)),
+            Value::Mapping(m) => {
+                let mut out = BTreeMap::new();
+                for (k, v) in m {
+                    let (Value::String(k), Value::String(v)) = (k, v) else { return Err(bad()) };
+                    out.insert(k, v);
+                }
+                if out.len() == 1 {
+                    if let Some(key) = out.get("t") {
+                        return Ok(Say::Key(key.clone()));
+                    }
+                }
+                if out.is_empty() { Err(bad()) } else { Ok(Say::PerLanguage(out)) }
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        match self {
+            Say::Words(s) => Value::String(s.clone()),
+            Say::Key(k) => {
+                let mut m = Mapping::new();
+                m.insert("t".into(), k.clone().into());
+                Value::Mapping(m)
+            }
+            Say::PerLanguage(by) => {
+                let mut m = Mapping::new();
+                for (k, v) in by {
+                    m.insert(k.clone().into(), v.clone().into());
+                }
+                Value::Mapping(m)
+            }
+        }
     }
 }

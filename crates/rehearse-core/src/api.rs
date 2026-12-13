@@ -34,6 +34,10 @@ pub struct RunOptions {
     pub run_id: String,
     /// Becomes true to stop the run (Ctrl-C). What has started is still put back.
     pub cancel: Option<watch::Receiver<bool>>,
+    /// A guide run (`rehearse guide`): which steps go in, and how they are pictured.
+    pub guide: Option<GuideOptions>,
+    /// The apps' language for this run (`--locale de`): set on Android, `${rehearse.locale}` for a desktop app's `args:`.
+    pub locale: Option<String>,
     /// Which shard this run is, from 1, when `--shards` split a suite: `${rehearse.shard}`.
     pub shard: Option<usize>,
     /// A video of every flow (`--video`), as a flow's `video: true` asks for one.
@@ -61,6 +65,8 @@ impl RunOptions {
             seed: fresh_seed(),
             video: false,
             shard: None,
+            guide: None,
+            locale: None,
         }
     }
 
@@ -148,4 +154,13 @@ impl Engine {
 pub fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     crate::vars::mix(nanos as u64, u64::from(std::process::id()))
+}
+
+/// How `rehearse guide` takes its steps and pictures.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GuideOptions {
+    /// Every step that touches an app, in words made from the step, not only those with `say:`.
+    pub all_steps: bool,
+    /// Each picture cut to the area around the element the step touches.
+    pub crop: bool,
 }

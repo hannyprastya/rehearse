@@ -263,6 +263,11 @@ fn step_schema() -> Value {
         "settle": dur(),
         "when": { "$ref": "#/$defs/condition" },
         "label": text("Its name in the report"),
+        "say": { "oneOf": [
+            text("What a guide says for the step: Markdown, ${label} the words of the element it touches"),
+            { "type": "object", "properties": { "t": text("A key from the app's translation files") }, "required": ["t"], "additionalProperties": false },
+            { "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }
+        ] },
         "optional": { "type": "boolean" }
     });
     let alternatives: Vec<Value> = StepKind::VERBS
@@ -372,6 +377,11 @@ pub fn flow() -> Value {
             "tags": strings(),
             "properties": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Facts about the flow, written into junit.xml" },
             "video": { "type": "boolean", "description": "A video of the screen for the whole flow, in the results" },
+            "guide": {
+                "type": "object",
+                "properties": { "title": text("The guide's heading; the flow's name when none"), "intro": text("Markdown before the first step") },
+                "additionalProperties": false
+            },
             "app": { "$ref": "#/$defs/appOrName" },
             "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/appOrName" } },
             "devices": { "type": "object", "additionalProperties": {
