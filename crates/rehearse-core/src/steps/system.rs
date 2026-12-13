@@ -6,11 +6,14 @@ use std::future::Future;
 use std::pin::Pin;
 
 use rehearse_flow::Step;
-use rehearse_flow::steps::System;
+use rehearse_flow::steps::{Dialog, System};
 use rehearse_protocol::ErrorCode;
 
 use crate::pipeline::{CALL_LIMIT, Done, StepResult};
 use crate::run::{FlowRun, fail};
+
+/// The Wait button of Android's app-not-responding dialog.
+pub(crate) const ANR_WAIT: &str = "android:id/aerr_wait";
 
 pub(super) fn system<'a>(
     run: &'a mut FlowRun<'_>,
@@ -51,6 +54,19 @@ pub(super) fn system<'a>(
                 inner.on = Some(run.system_for(step.on.as_deref())?);
                 inner.timeout = step.timeout;
                 super::execute(run, &inner, path).await
+            }
+            System::Dismiss(Dialog::Anr) => {
+                // Android's "isn't responding" dialog: Wait, so the app goes on.
+                let selector =
+                    rehearse_flow::Selector { id: Some(rehearse_flow::Text(ANR_WAIT.into())), ..Default::default() };
+                let tap = rehearse_flow::steps::Tap { selector, point: None };
+                let mut inner = Step::new(rehearse_flow::StepKind::Tap(tap));
+                inner.on = Some(run.system_for(step.on.as_deref())?);
+                inner.timeout = step.timeout;
+                super::execute(run, &inner, path).await.map_err(|f| match f.code {
+                    ErrorCode::NoMatch => fail(ErrorCode::NoMatch, "no app-not-responding dialog showed"),
+                    _ => f,
+                })
             }
         }
     })

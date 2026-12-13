@@ -1382,3 +1382,20 @@ async fn a_system_step_with_no_on_in_a_flow_on_two_devices_asks_which() {
     let m = c.failure_message();
     assert!(m.contains("a `system:` step needs `on:`"), "{m}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_stops_answering_is_named_with_the_dialog_the_system_shows() {
+    let r = rig();
+    *r.device.dialog.lock().unwrap() = Some("Android shows that dev.x isn't responding".into());
+    let drivers = r.drivers.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if let Some(d) = drivers.lock().unwrap().get("app") {
+            d.set_faults(Faults { hung: true, ..Default::default() });
+        }
+    });
+    let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 60s\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Hung], "{}", c.failure_message());
+    let m = c.failure_message();
+    assert!(m.contains("stopped answering") && m.ends_with("; Android shows that dev.x isn't responding []"), "{m}");
+}

@@ -100,6 +100,12 @@ impl Driver for SystemDriver {
                     *lock(&self.last) = elements.iter().map(|e| e.rect).collect();
                     return Ok(Tree { elements, settled: false });
                 }
+                // The window in front can't be read (a frozen app's): nothing
+                // is readable now, so steps waiting on the screen keep waiting.
+                None if out.contains("null root node") => {
+                    lock(&self.last).clear();
+                    return Ok(Tree { elements: Vec::new(), settled: false });
+                }
                 None => last_error = out.trim().chars().take(300).collect(),
             }
         }
@@ -156,7 +162,16 @@ impl Driver for SystemDriver {
             Action::Key { key } => {
                 let codes = key_codes(&key)?;
                 match codes.as_slice() {
-                    [one] => self.input(&format!("keyevent {one}")).await,
+                    // Sent without waiting for an app to take it: a key to a
+                    // frozen app must still arrive, so Android can say it
+                    // isn't responding. `--async` came with Android 13.
+                    [one] => {
+                        let out = self.device.shell(&format!("input keyevent --async {one}")).await.map_err(err)?;
+                        if out.contains("Error") || out.contains("Usage") {
+                            return self.input(&format!("keyevent {one}")).await;
+                        }
+                        Ok(())
+                    }
                     many => self.input(&format!("keycombination {}", many.join(" "))).await,
                 }
             }

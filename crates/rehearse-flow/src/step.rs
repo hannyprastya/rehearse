@@ -115,7 +115,7 @@ impl StepKind {
             | StepKind::OpenLink(_)
             | StepKind::Back(_)
             | StepKind::Permissions(_)
-            | StepKind::System(System::Pin(_)) => {}
+            | StepKind::System(System::Pin(_) | System::Dismiss(_)) => {}
         }
         out.retain(|s| !s.is_empty());
         out

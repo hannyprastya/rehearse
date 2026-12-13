@@ -2586,6 +2586,20 @@
                 {
                   "additionalProperties": false,
                   "properties": {
+                    "dismiss": {
+                      "enum": [
+                        "anr"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "dismiss"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
                     "pin": {
                       "description": "A PIN to type",
                       "type": "string"

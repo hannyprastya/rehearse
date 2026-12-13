@@ -190,6 +190,7 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
         "permissions" => json!({ "type": "object", "additionalProperties": permission(), "minProperties": 1 }),
         "system" => json!({ "oneOf": [
             { "const": "pin" },
+            { "type": "object", "properties": { "dismiss": { "enum": crate::steps::Dialog::NAMES } }, "required": ["dismiss"], "additionalProperties": false },
             { "type": "object", "properties": { "pin": text("A PIN to type") }, "required": ["pin"], "additionalProperties": false },
             { "$ref": "#/$defs/systemStep" }
         ] }),

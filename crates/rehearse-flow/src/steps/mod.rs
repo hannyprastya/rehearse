@@ -22,7 +22,7 @@ pub use other::{Network, Repeat, Retry, Run, Screenshot, Wait};
 pub use reuse::{FlowStep, StepsFile, files_called};
 pub use script::{Check, Eval, Script};
 pub use shared::{Coord, Direction, PointSpec, StepArgs};
-pub use system::System;
+pub use system::{Dialog, System};
 
 /// Whether a name can be a variable's.
 pub fn check_variable_name(name: &str) -> Result<(), String> {

@@ -535,6 +535,8 @@ pub struct FakeDevice {
     pub running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Its outside driver, when a test gives it one.
     system: Option<Arc<FakeDriver>>,
+    /// What it says the system shows in front of the apps, when a test sets it.
+    pub dialog: Arc<Mutex<Option<String>>>,
     /// Its serial, when a test gives it one.
     serial: Option<String>,
     /// A screen lock was set, so `restore` has something to put back.
@@ -563,6 +565,7 @@ impl FakeDevice {
             running: Default::default(),
             system: None,
             serial: None,
+            dialog: Default::default(),
             locked: AtomicBool::new(false),
         }
     }
@@ -671,6 +674,10 @@ impl Device for FakeDevice {
             Some(d) => Ok(d.clone()),
             None => Err(DeviceError("this fake device has no outside driver".into())),
         }
+    }
+
+    async fn blocking_dialog(&self) -> Option<String> {
+        lock(&self.dialog).clone()
     }
 
     async fn enter_pin(&self, pin: &str) -> Result<(), DeviceError> {

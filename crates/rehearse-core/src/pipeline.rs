@@ -198,6 +198,19 @@ impl FlowRun<'_> {
         let logs = self.report_events(Some(&path));
         self.step_logs.extend(logs);
         let mut result = result;
+        // An app that stopped answering: the system may say so too (Android's
+        // "isn't responding" dialog), and the failure names it.
+        if let Err(f) = &mut result {
+            if f.code == ErrorCode::AppHung {
+                let devices = self.placement.as_ref().map(crate::run::Placement::distinct).unwrap_or_default();
+                for d in devices {
+                    if let Some(shown) = d.blocking_dialog().await {
+                        f.message.push_str(&format!("; {shown}"));
+                        break;
+                    }
+                }
+            }
+        }
         if result.is_ok() && self.opts.workspace.fail_on_app_error {
             if let Some(e) = self.app_error.take() {
                 result = Err(fail(ErrorCode::AppError, format!("the app threw: {e}")));

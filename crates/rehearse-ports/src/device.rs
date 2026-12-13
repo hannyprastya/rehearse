@@ -102,6 +102,12 @@ pub trait Device: Send + Sync + fmt::Debug {
     /// the screen lock, the network. Best effort, and harmless when nothing changed.
     async fn restore(&self) {}
 
+    /// What the system shows in front of the apps that stops them, said for a
+    /// person: Android's "isn't responding" dialog. None when there is none.
+    async fn blocking_dialog(&self) -> Option<String> {
+        None
+    }
+
     /// Brings a running app to the front, where a phone draws only one app.
     /// A desktop draws every window: nothing to do.
     async fn bring_forward(&self, _app: &AppSpec) -> Result<(), DeviceError> {

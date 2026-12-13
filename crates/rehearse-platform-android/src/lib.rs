@@ -183,12 +183,24 @@ pub fn locked_reason(users: &str, trust: &str) -> Option<String> {
 /// The shell line that puts a global setting back as it was: `settings get`
 /// says `null` for one never set, which must be deleted, not set to `null`.
 pub fn restore_setting(name: &str, was: &str) -> String {
+    restore_setting_in("global", name, was)
+}
+
+/// The same, for a setting in another namespace (`secure`, `system`).
+pub fn restore_setting_in(namespace: &str, name: &str, was: &str) -> String {
     if was == "null" {
-        format!("settings delete global {name}")
+        format!("settings delete {namespace} {name}")
     } else {
-        format!("settings put global {name} {}", shell_quote(was))
+        format!("settings put {namespace} {name} {}", shell_quote(was))
     }
 }
+
+/// The settings that change typed text or cover the screen while a person
+/// types, each with the value that turns it off: the spell checker, which
+/// marks and corrects words, and autofill, whose suggestions cover elements.
+/// The keyboard's own suggestion strip is the keyboard's, with no setting.
+pub const TYPING: [(&str, &str, &str); 2] =
+    [("secure", "spell_checker_enabled", "0"), ("secure", "autofill_service", "null")];
 
 /// The activity a launcher starts, from `cmd package resolve-activity --brief`.
 pub fn parse_activity(out: &str) -> Option<String> {
@@ -239,6 +251,14 @@ pub fn permission_lines(package: &str, permission: &str, answer: Permission) -> 
             vec![format!("pm revoke {p} {perm}"), format!("pm clear-permission-flags {p} {perm} user-set user-fixed")]
         }
     }
+}
+
+/// The app an app-not-responding dialog is about, from `dumpsys window`'s
+/// focus: `mCurrentFocus=Window{4f1 u0 Application Not Responding: dev.x}`.
+pub fn anr_showing(window: &str) -> Option<String> {
+    let rest = window.split("Application Not Responding: ").nth(1)?;
+    let package: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect();
+    (!package.is_empty()).then_some(package)
 }
 
 /// Whether `dumpsys window` says the lock screen is up.
@@ -393,6 +413,22 @@ impl AndroidDevice {
         before
     }
 
+    /// Turns off what changes typed text or covers the screen ([`TYPING`]),
+    /// written down to put back when the flow ends.
+    async fn typing_plain(&self) {
+        for (namespace, name, off) in TYPING {
+            let Ok(v) = self.shell(&format!("settings get {namespace} {name}")).await else { continue };
+            let v = v.trim();
+            // An autofill service never set is already off; a spell checker never set is on.
+            let already = v == off || (name == "autofill_service" && (v.is_empty() || v == "null"));
+            if already {
+                continue;
+            }
+            self.undo.push(restore_setting_in(namespace, name, v));
+            let _ = self.shell(&format!("settings put {namespace} {name} {off}")).await;
+        }
+    }
+
     async fn pid_of(&self, package: &str) -> Result<Option<u32>, DeviceError> {
         // `pidof` exits 1 when there is no such process: that is an answer, not a failure.
         let out = self.shell(&format!("pidof {} || true", shell_quote(package))).await?;
@@ -446,6 +482,7 @@ impl Device for AndroidDevice {
 
         self.give_permissions(app, &app.permissions).await?;
         let animations = self.animations_off().await;
+        self.typing_plain().await;
         let line = start_command(&activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
         let started = self.shell(&line).await?;
         if started.contains("Error") {
@@ -534,6 +571,13 @@ impl Device for AndroidDevice {
         for line in self.undo.take_all().iter() {
             let _ = self.shell(line).await;
         }
+    }
+
+    async fn blocking_dialog(&self) -> Option<String> {
+        let window = self.shell("dumpsys window | grep mCurrentFocus || true").await.ok()?;
+        anr_showing(&window).map(|p| {
+            format!("Android shows that {p} isn't responding (`system: {{ dismiss: anr }}` answers it with Wait)")
+        })
     }
 
     /// The launcher's own intent: Android brings the app's task forward, as it is, without starting it again.
@@ -805,6 +849,13 @@ mod tests {
         assert!(deny[1].starts_with("pm set-permission-flags") && deny[1].ends_with("user-set user-fixed"));
         let ask = permission_lines("dev.x", p, Permission::Ask);
         assert!(ask[1].starts_with("pm clear-permission-flags"));
+    }
+
+    #[test]
+    fn an_app_not_responding() {
+        let w = "  mCurrentFocus=Window{4f1c2a u0 Application Not Responding: dev.rehearse.x}\n";
+        assert_eq!(anr_showing(w).as_deref(), Some("dev.rehearse.x"));
+        assert_eq!(anr_showing("  mCurrentFocus=Window{4f1c2a u0 dev.x/dev.x.MainActivity}"), None);
     }
 
     #[test]

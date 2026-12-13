@@ -213,6 +213,20 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     Semantics(
+                      identifier: 'freeze',
+                      child: TextButton(
+                        // Busy for 20s just after the tap is answered: input
+                        // that arrives meanwhile goes unanswered, and Android
+                        // shows its "isn't responding" dialog.
+                        onPressed: () => Future<void>.delayed(const Duration(milliseconds: 200), () {
+                          final until = DateTime.now().add(const Duration(seconds: 20));
+                          while (DateTime.now().isBefore(until)) {}
+                          setState(() => status = 'thawed');
+                        }),
+                        child: const Text('Freeze'),
+                      ),
+                    ),
+                    Semantics(
                       identifier: 'signOut',
                       child: OutlinedButton(onPressed: widget.onSignOut, child: const Text('Sign out')),
                     ),

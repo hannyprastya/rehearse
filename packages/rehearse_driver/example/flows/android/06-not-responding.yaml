@@ -1,0 +1,17 @@
+# An app that stops answering: input the app can't take in time brings up
+# Android's "isn't responding" dialog, and `system: { dismiss: anr }` answers
+# it with Wait, so the app goes on once it is free again.
+name: an app that stops answering, and its dialog answered
+app:
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: freeze }
+  - wait: 1s
+  # A key the frozen app can't take: after 5s Android says it isn't responding.
+  - system: { key: f1 }
+  - system: { see: { id: "android:id/aerr_wait" } }
+    timeout: 20s
+  - system: { dismiss: anr }
+  - see: { id: status, text: thawed }
+    timeout: 30s

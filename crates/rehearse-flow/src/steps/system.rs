@@ -14,6 +14,25 @@ pub enum System {
     /// An ordinary step, done on what the system shows:
     /// `system: { tap: { id: "android:id/button1" } }`.
     Step(Box<Step>),
+    /// `system: { dismiss: anr }` answers a dialog the system shows over an app.
+    Dismiss(Dialog),
+}
+
+/// A dialog the system shows over an app, that `dismiss` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialog {
+    /// "App isn't responding": answered with Wait, so the app goes on.
+    Anr,
+}
+
+impl Dialog {
+    pub const NAMES: &'static [&'static str] = &["anr"];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Dialog::Anr => "anr",
+        }
+    }
 }
 
 impl System {
@@ -56,6 +75,14 @@ impl StepArgs for System {
                 };
             }
         }
+        if map.len() == 1 {
+            if let Some(d) = map.get("dismiss") {
+                return match d {
+                    Value::String(s) if s == "anr" => Ok(System::Dismiss(Dialog::Anr)),
+                    _ => Err(format!("`dismiss` answers a dialog the system shows: {}", Dialog::NAMES.join(", "))),
+                };
+            }
+        }
         // The device's own keys (`lock`, `volumeUp`) are pressed only here.
         if map.len() == 1 {
             if let Some(Value::String(k)) = map.get("key") {
@@ -74,7 +101,7 @@ impl StepArgs for System {
         }
         if !System::VERBS.contains(&step.kind.verb()) {
             return Err(format!(
-                "`{}` can't be a system step. A system step is one of: {}, or `pin`",
+                "`{}` can't be a system step. A system step is one of: {}, `pin` or `dismiss`",
                 step.kind.verb(),
                 System::VERBS.join(", ")
             ));
@@ -91,6 +118,11 @@ impl StepArgs for System {
                 Ok(Value::Mapping(m))
             }
             System::Step(s) => s.to_value(),
+            System::Dismiss(d) => {
+                let mut m = serde_yaml_ng::Mapping::new();
+                m.insert("dismiss".into(), d.name().into());
+                Ok(Value::Mapping(m))
+            }
         }
     }
 }
@@ -100,7 +132,7 @@ impl System {
     pub fn step(&self) -> Option<&Step> {
         match self {
             System::Step(s) => Some(s),
-            System::Pin(_) => None,
+            System::Pin(_) | System::Dismiss(_) => None,
         }
     }
 }
