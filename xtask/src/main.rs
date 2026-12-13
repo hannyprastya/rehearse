@@ -146,7 +146,8 @@ fn driver() -> Result<()> {
         "the example, built for the web with the driver",
         "flutter",
         EXAMPLE,
-        &["build", "web", "-t", "lib/main_rehearse.dart"],
+        // The engine from the build itself: from Google's CDN, each launch would wait on the internet.
+        &["build", "web", "--no-web-resources-cdn", "-t", "lib/main_rehearse.dart"],
     )?;
     let android = android_device();
     let mut tests = vec!["test", "-p", "rehearse-cli", "--test", "flutter", "--", "--ignored"];
