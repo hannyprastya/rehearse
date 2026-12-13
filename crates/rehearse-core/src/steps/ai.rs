@@ -2,8 +2,8 @@
 //! picture and its elements. What was asked, the picture sent and the answer
 //! go into the results beside the step. `--no-ai` skips them.
 
+use rehearse_flow::Step;
 use rehearse_flow::steps::Ai;
-use rehearse_flow::{AiSpec, Step};
 use rehearse_ports::events::ArtifactKind;
 use rehearse_protocol::ErrorCode;
 use serde_json::{Value, json};
@@ -90,16 +90,7 @@ pub(super) async fn ai(run: &mut FlowRun<'_>, step: &Step, a: &Ai, path: &[usize
         return Ok(Done { skipped: true, ..Done::default() });
     }
     let spec = run.opts.workspace.ai.clone().unwrap_or_default();
-    let key_env = spec.key_env.clone().unwrap_or_else(|| AiSpec::KEY_ENV.to_string());
-    let key = std::env::var(&key_env).ok().filter(|k| !k.is_empty()).ok_or_else(|| {
-        fail(
-            ErrorCode::BadFlow,
-            format!(
-                "`ai:` steps need the model's key in ${key_env} (the workspace's `ai: {{ keyEnv: … }}` names another), \
-                 or `--no-ai` to skip them"
-            ),
-        )
-    })?;
+    let key = crate::ai::key(&spec).map_err(|e| fail(ErrorCode::BadFlow, e))?;
     let words = match a {
         Ai::See(t) | Ai::Read { what: t, .. } => run.resolve(t)?,
         Ai::NoDefects => String::new(),
@@ -126,8 +117,9 @@ pub(super) async fn ai(run: &mut FlowRun<'_>, step: &Step, a: &Ai, path: &[usize
     let q = question(a, &words);
     let base = format!("{}/ai/{}", run.slug, path_text(path));
     run.artifact(path, format!("{base}.png"), ArtifactKind::Screenshot, png.clone());
-    let (model, answer) =
-        ask(&spec, &key, &png, &elements, &q).await.map_err(|e| fail(ErrorCode::HttpFailed, format!("`ai`: {e}")))?;
+    let (model, answer) = ask(&spec, key.as_deref(), &png, &elements, &q)
+        .await
+        .map_err(|e| fail(ErrorCode::HttpFailed, format!("`ai`: {e}")))?;
     let record = json!({ "model": model, "question": q.text, "elements": elements, "answer": answer });
     run.artifact(
         path,

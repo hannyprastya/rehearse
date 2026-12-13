@@ -76,36 +76,102 @@ pub(crate) fn answer(status: u16, reply: &Value) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|e| format!("the model's answer is not the JSON asked for: {e}"))
 }
 
+/// The OpenAI-compatible request (Chat Completions): OpenAI's API, and the
+/// many servers that speak it (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM).
+pub(crate) fn openai_body(model: &str, png: &[u8], tree: &str, q: &Question) -> Value {
+    let picture = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png));
+    json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": SYSTEM },
+            { "role": "user", "content": [
+                { "type": "image_url", "image_url": { "url": picture } },
+                { "type": "text", "text": format!(
+                    "The screen's elements, as the app reports them:\n<elements>\n{tree}\n</elements>\n\n{}",
+                    q.text
+                ) },
+            ] },
+        ],
+        "response_format": { "type": "json_schema", "json_schema": { "name": "answer", "strict": true, "schema": q.schema } },
+    })
+}
+
+/// The JSON an OpenAI-compatible server answered, or why there is none.
+pub(crate) fn openai_answer(status: u16, reply: &Value) -> Result<Value, String> {
+    if !(200..300).contains(&status) {
+        let why = reply.pointer("/error/message").and_then(Value::as_str).unwrap_or("no reason given");
+        return Err(format!("the model's provider answered {status}: {why}"));
+    }
+    let message = reply.pointer("/choices/0/message").ok_or("the model gave no answer")?;
+    if let Some(r) = message.get("refusal").and_then(Value::as_str).filter(|r| !r.is_empty()) {
+        return Err(format!("the model declined to answer: {r}"));
+    }
+    let text = message.get("content").and_then(Value::as_str).ok_or("the model gave no answer")?;
+    serde_json::from_str(text).map_err(|e| format!("the model's answer is not the JSON asked for: {e}"))
+}
+
+/// The provider's key, from the variable the workspace names (or the
+/// provider's usual one). None only for an OpenAI-compatible server on this
+/// machine, which needs none.
+pub(crate) fn key(spec: &AiSpec) -> Result<Option<String>, String> {
+    let openai = spec.provider.as_deref() == Some("openai");
+    let var = spec.key_env.clone().unwrap_or_else(|| (if openai { "OPENAI_API_KEY" } else { AiSpec::KEY_ENV }).into());
+    if let Some(k) = std::env::var(&var).ok().filter(|k| !k.is_empty()) {
+        return Ok(Some(k));
+    }
+    let local =
+        spec.url.as_deref().is_some_and(|u| u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost"));
+    if openai && local && spec.key_env.is_none() {
+        return Ok(None);
+    }
+    Err(format!(
+        "`ai:` steps need the model's key in ${var} (the workspace's `ai: {{ keyEnv: … }}` names another), \
+         or `--no-ai` to skip them"
+    ))
+}
+
 /// Asks the workspace's model about the screen: its picture, and its elements as text.
 pub(crate) async fn ask(
     spec: &AiSpec,
-    key: &str,
+    key: Option<&str>,
     png: &[u8],
     tree: &str,
     q: &Question,
 ) -> Result<(String, Value), String> {
-    let model = spec.model.clone().unwrap_or_else(|| AiSpec::MODEL.to_string());
-    let url = format!("{}/v1/messages", spec.url.as_deref().unwrap_or(AiSpec::URL).trim_end_matches('/'));
+    let openai = spec.provider.as_deref() == Some("openai");
+    let model = match (&spec.model, openai) {
+        (Some(m), _) => m.clone(),
+        (None, false) => AiSpec::MODEL.to_string(),
+        (None, true) => return Err("`ai: { provider: openai }` needs `model:`, as the server names it".into()),
+    };
     let client =
         reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
-    let mut request = client
-        .post(&url)
-        .header("x-api-key", key)
-        .header("anthropic-version", "2026-10-21")
-        .header("content-type", "application/json");
-    if FALLBACKS.contains(&model.as_str()) {
-        request = request.header("anthropic-beta", "server-side-fallback-2026-07-01");
-    }
-    let reply = request
-        .body(body(&model, png, tree, q).to_string())
-        .send()
-        .await
-        .map_err(|e| format!("reaching the model's provider: {e}"))?;
+    let request = if openai {
+        let base = spec.url.as_deref().unwrap_or("https://api.openai.com/v1").trim_end_matches('/');
+        let mut r = client.post(format!("{base}/chat/completions")).header("content-type", "application/json");
+        if let Some(k) = key {
+            r = r.bearer_auth(k);
+        }
+        r.body(openai_body(&model, png, tree, q).to_string())
+    } else {
+        let url = format!("{}/v1/messages", spec.url.as_deref().unwrap_or(AiSpec::URL).trim_end_matches('/'));
+        let mut r = client
+            .post(&url)
+            .header("x-api-key", key.unwrap_or_default())
+            .header("anthropic-version", "2026-10-21")
+            .header("content-type", "application/json");
+        if FALLBACKS.contains(&model.as_str()) {
+            r = r.header("anthropic-beta", "server-side-fallback-2026-07-01");
+        }
+        r.body(body(&model, png, tree, q).to_string())
+    };
+    let reply = request.send().await.map_err(|e| format!("reaching the model's provider: {e}"))?;
     let status = reply.status().as_u16();
     let text = reply.text().await.map_err(|e| format!("the model's provider: {e}"))?;
     let v: Value =
         serde_json::from_str(&text).map_err(|_| format!("the model's provider answered {status}, not JSON"))?;
-    Ok((model, answer(status, &v)?))
+    let answer = if openai { openai_answer(status, &v)? } else { answer(status, &v)? };
+    Ok((model, answer))
 }
 
 #[cfg(test)]
@@ -125,6 +191,21 @@ mod tests {
         assert!(text.contains("<elements>\nbutton \"Pay\"\n</elements>") && text.ends_with("Is it red?"));
         assert_eq!(b["fallbacks"], "default");
         assert!(body("some-other-model", b"", "", &q).get("fallbacks").is_none());
+    }
+
+    #[test]
+    fn the_openai_compatible_request_carries_the_picture_as_a_data_url_and_a_strict_schema() {
+        let q = Question { text: "Is it red?".into(), schema: json!({ "type": "object" }) };
+        let b = openai_body("llava", b"png", "button \"Pay\"", &q);
+        assert_eq!(b["messages"][0]["role"], "system");
+        assert_eq!(b["messages"][1]["content"][0]["image_url"]["url"], "data:image/png;base64,cG5n");
+        assert!(b["messages"][1]["content"][1]["text"].as_str().unwrap().ends_with("Is it red?"));
+        assert_eq!(b["response_format"]["json_schema"]["strict"], true);
+        let ok = json!({ "choices": [{ "message": { "content": "{\"holds\": false, \"reason\": \"blue\"}" } }] });
+        assert_eq!(openai_answer(200, &ok).unwrap()["holds"], false);
+        let refused = json!({ "choices": [{ "message": { "content": null, "refusal": "I can't help" } }] });
+        assert!(openai_answer(200, &refused).unwrap_err().contains("declined"));
+        assert!(openai_answer(404, &json!({ "error": { "message": "no such model" } })).unwrap_err().contains("404"));
     }
 
     #[test]

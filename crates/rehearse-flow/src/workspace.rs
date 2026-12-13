@@ -275,22 +275,25 @@ mod tests {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AiSpec {
-    /// `anthropic`, the one there is so far.
+    /// `anthropic` (the default), or `openai`: OpenAI's API, or any server that speaks it
+    /// (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM), at `url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    /// The model: `claude-opus-5-5` when none.
+    /// The model: `claude-opus-5-5` when none, for Anthropic; an OpenAI-compatible server's must be named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The environment variable the key is read from: `ANTHROPIC_API_KEY` when none.
+    /// The environment variable the key is read from: `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`, when
+    /// none. A server on this machine needs no key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_env: Option<String>,
-    /// The API's address, for a proxy: the provider's own when none.
+    /// The API's address: the provider's own when none. For `openai`, the base the
+    /// server's paths start from, `/v1` included: `http://localhost:11434/v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }
 
 impl AiSpec {
-    pub const PROVIDERS: &[&str] = &["anthropic"];
+    pub const PROVIDERS: &[&str] = &["anthropic", "openai"];
     pub const MODEL: &str = "claude-opus-5-5";
     pub const KEY_ENV: &str = "ANTHROPIC_API_KEY";
     pub const URL: &str = "https://api.anthropic.com";
@@ -300,6 +303,9 @@ impl AiSpec {
             if !Self::PROVIDERS.contains(&p.as_str()) {
                 return Err(format!("`ai: {{ provider: {p} }}`: the providers are {}", Self::PROVIDERS.join(", ")));
             }
+        }
+        if self.provider.as_deref() == Some("openai") && self.model.is_none() {
+            return Err("`ai: { provider: openai }` needs `model:`, as the server names it".into());
         }
         if let Some(u) = &self.url {
             if !(u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost")) {

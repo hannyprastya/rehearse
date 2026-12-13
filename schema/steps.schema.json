@@ -5416,7 +5416,7 @@
       ]
     }
   },
-  "$id": "https://github.com/beemata/rehearse/schema/steps.schema.json",
+  "$id": "https://github.com/hannyprastya/rehearse/schema/steps.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {

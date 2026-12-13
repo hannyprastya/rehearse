@@ -10,7 +10,7 @@
   <a href="docs/DESIGN.md">Design</a> ·
   <a href="#try-it">Try it</a> ·
   <a href="skills/rehearse/SKILL.md">The skill for agents</a> ·
-  <a href="https://github.com/beemata/rehearse/issues/1">Roadmap</a>
+  <a href="https://github.com/hannyprastya/rehearse/issues/1">Roadmap</a>
 </p>
 
 <p align="center">
@@ -93,7 +93,7 @@ Release builds come from `lib/main.dart` as before and never carry the driver; `
 The repo's example app has flows for each part of the driver. With Flutter and Rust installed:
 
 ```sh
-git clone https://github.com/beemata/rehearse
+git clone https://github.com/hannyprastya/rehearse
 cd rehearse
 cargo xtask driver
 ```
@@ -117,7 +117,7 @@ It can then start the app, read its screen (each element named by a ref, such as
 **Claude Code, through a shell.** Install the skill, which teaches the loop command by command:
 
 ```text
-/plugin marketplace add beemata/rehearse
+/plugin marketplace add hannyprastya/rehearse
 /plugin install rehearse@rehearse
 ```
 
@@ -133,7 +133,7 @@ rehearse test flows/new.yaml                # from a fresh start
 **Any agent.** The skill is plain Markdown: [skills/rehearse/SKILL.md](skills/rehearse/SKILL.md). To have every assistant on a project use it, add a line to the project's `CLAUDE.md` or `AGENTS.md`:
 
 ```md
-UI tests are Rehearse flows in flows/. Before writing or running one, read https://github.com/beemata/rehearse/blob/main/skills/rehearse/SKILL.md.
+UI tests are Rehearse flows in flows/. Before writing or running one, read https://github.com/hannyprastya/rehearse/blob/main/skills/rehearse/SKILL.md.
 ```
 
 An agent that has only Rehearse's MCP tools can't start programs (a `run` step, a `setup:` it writes itself) or send requests beyond this machine and the hosts your files name, unless the server is started with `--allow-commands`: an app's screen can hold text written to steer it.
@@ -197,7 +197,7 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 - [The backend](docs/DESIGN.md#steps): `setup:` starts it and waits until it is ready; `http` checks what it recorded, signed in as a test account, asked again until it holds.
 - [The system's own screens](docs/DESIGN.md#the-systems-own-screens): on Android, permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys; on Windows, a file dialog answered.
 - Apps without the driver (`driver: outside`): [any web page](docs/DESIGN.md#any-web-page), and native Windows and Android apps, driven from outside through the platform's accessibility with the same flows and selectors.
-- [Steps a model judges](docs/DESIGN.md#steps-a-model-judges): `ai: { see: … }`, `ai: { noDefects: true }`, `ai: { read: …, as: … }` for what no selector can say, with your own model provider and key; `--no-ai` skips them.
+- [Steps a model judges](docs/DESIGN.md#steps-a-model-judges): `ai: { see: … }`, `ai: { noDefects: true }`, `ai: { read: …, as: … }` for what no selector can say, with your own provider: Anthropic, OpenAI, or any OpenAI-compatible server, a local one included; `--no-ai` skips them.
 - [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.
 - [Sessions and MCP](docs/DESIGN.md#sessions) for agents and people exploring by hand; `rehearse inspect` prints the tree as you use the app.
 - [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has; or as a video: an MP4 and a page that plays it, animated from the run (camera, pointer, captions, typing), rendered inside Rehearse.

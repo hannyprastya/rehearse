@@ -377,7 +377,7 @@ fn defs() -> Value {
 pub fn flow() -> Value {
     json!({
         "$schema": DRAFT,
-        "$id": "https://github.com/beemata/rehearse/schema/flow.schema.json",
+        "$id": "https://github.com/hannyprastya/rehearse/schema/flow.schema.json",
         "title": "Rehearse flow",
         "type": "object",
         "properties": {
@@ -410,7 +410,7 @@ pub fn flow() -> Value {
 pub fn steps_file() -> Value {
     json!({
         "$schema": DRAFT,
-        "$id": "https://github.com/beemata/rehearse/schema/steps.schema.json",
+        "$id": "https://github.com/hannyprastya/rehearse/schema/steps.schema.json",
         "title": "Rehearse steps file",
         "type": "object",
         "properties": {
@@ -433,7 +433,7 @@ pub fn workspace() -> Value {
     });
     json!({
         "$schema": DRAFT,
-        "$id": "https://github.com/beemata/rehearse/schema/workspace.schema.json",
+        "$id": "https://github.com/hannyprastya/rehearse/schema/workspace.schema.json",
         "title": "Rehearse workspace (rehearse.yaml)",
         "type": "object",
         "properties": {
@@ -455,9 +455,9 @@ pub fn workspace() -> Value {
                 "description": "The model `ai:` steps ask; the screen's picture and tree go to it",
                 "properties": {
                     "provider": { "enum": crate::AiSpec::PROVIDERS },
-                    "model": text("The model: claude-opus-5-5 when none"),
-                    "keyEnv": text("The environment variable the key is read from: ANTHROPIC_API_KEY when none"),
-                    "url": text("The API's address, for a proxy")
+                    "model": text("The model: claude-opus-5-5 when none, for anthropic; an openai server's must be named"),
+                    "keyEnv": text("The environment variable the key is read from: ANTHROPIC_API_KEY or OPENAI_API_KEY when none; a server on this machine needs none"),
+                    "url": text("The API's address: for openai, the base its paths start from, /v1 included (http://localhost:11434/v1)")
                 },
                 "additionalProperties": false
             },

@@ -1785,7 +1785,10 @@ async fn fake_model() -> (String, Arc<Mutex<Vec<(String, serde_json::Value)>>>) 
                 }
             };
             let req: serde_json::Value = serde_json::from_str(&body).unwrap();
-            let question = req["messages"][0]["content"][1]["text"].as_str().unwrap_or("").to_string();
+            // Anthropic's Messages API, or an OpenAI-compatible Chat Completions server.
+            let openai = head.contains("/chat/completions");
+            let user = if openai { &req["messages"][1] } else { &req["messages"][0] };
+            let question = user["content"][1]["text"].as_str().unwrap_or("").to_string();
             let answer = if question.contains("Is this true") {
                 serde_json::json!({ "holds": !question.contains("red"), "reason": "the greeting is there" })
             } else if question.contains("defect") {
@@ -1794,8 +1797,12 @@ async fn fake_model() -> (String, Arc<Mutex<Vec<(String, serde_json::Value)>>>) 
                 serde_json::json!({ "found": true, "value": "A-42", "reason": "top right" })
             };
             kept.lock().unwrap().push((head, req));
-            let reply = serde_json::json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": answer.to_string() }] })
-                .to_string();
+            let reply = if openai {
+                serde_json::json!({ "choices": [{ "message": { "content": answer.to_string() } }] }).to_string()
+            } else {
+                serde_json::json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": answer.to_string() }] })
+                    .to_string()
+            };
             let out = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
                 reply.len()
@@ -1859,4 +1866,28 @@ async fn an_ai_step_the_model_says_no_to_fails_and_no_ai_skips_it() {
         Some(rehearse_flow::AiSpec { key_env: Some("REHEARSE_NO_SUCH_KEY_X".into()), ..Default::default() });
     let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(steps), &opts).await;
     assert!(c.failure_message().contains("$REHEARSE_NO_SUCH_KEY_X") && c.failure_message().contains("--no-ai"));
+}
+
+#[tokio::test]
+async fn ai_steps_ask_an_openai_compatible_server_on_this_machine_with_no_key() {
+    let (url, seen) = fake_model().await;
+    let mut opts = options();
+    opts.workspace.ai = Some(rehearse_flow::AiSpec {
+        provider: Some("openai".into()),
+        model: Some("local-vision".into()),
+        url: Some(format!("{url}/v1")),
+        ..Default::default()
+    });
+    let steps =
+        format!("{SIGN_IN}  - ai: {{ read: the order number, as: order }}\n  - check: ${{order == \"A-42\"}}\n");
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(&steps), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let seen = seen.lock().unwrap();
+    let (head, req) = &seen[0];
+    assert!(head.starts_with("POST /v1/chat/completions"), "{head}");
+    assert!(!head.to_lowercase().contains("authorization"), "no key for a server on this machine");
+    assert_eq!(req["model"], "local-vision");
+    assert!(
+        req["messages"][1]["content"][0]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,")
+    );
 }
