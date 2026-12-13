@@ -286,6 +286,8 @@ final class Surface {
         if (text == null || text.isEmpty) {
           throw const DriverException(p.ErrorCodes.noMatch, 'the clipboard holds no text to paste');
         }
+        // In the step's log: what came off the clipboard, by its length (never its words, which may be secret).
+        debugPrint('rehearse: pasting ${text.characters.length} characters from the clipboard');
         _edit((v) {
           final sel = _selection(v);
           return TextEditingValue(
