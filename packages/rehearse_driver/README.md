@@ -4,7 +4,7 @@ Lets [Rehearse](../../README.md) drive a Flutter app through flows written in YA
 
 ## Use
 
-Add it to the app. It is not on pub.dev yet, so until v0.1 point at a copy of this repo:
+Add it to the app. It is not published, so point at a copy of this repo:
 
 ```yaml
 dependencies:
