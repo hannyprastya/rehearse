@@ -48,6 +48,8 @@ pub struct RunOptions {
     /// Whether `run` steps may start programs. Off in a session an agent opened
     /// over MCP, where what the app shows could ask for one.
     pub allow_commands: bool,
+    /// `--no-ai`: `ai:` steps are skipped, so a run sends nothing to a model.
+    pub no_ai: bool,
 }
 
 impl RunOptions {
@@ -62,6 +64,7 @@ impl RunOptions {
             run_id: "run".into(),
             cancel: None,
             allow_commands: true,
+            no_ai: false,
             seed: fresh_seed(),
             video: false,
             shard: None,

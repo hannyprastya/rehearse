@@ -106,6 +106,9 @@ pub struct Workspace {
     /// How every guide's video looks, unless its flow says otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guide: Option<crate::GuideSpec>,
+    /// The model `ai:` steps ask: none, and they fail saying so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<AiSpec>,
     #[serde(default)]
     pub screenshots: Screenshots,
     #[serde(default = "yes")]
@@ -149,6 +152,7 @@ impl Default for Workspace {
             output: Self::default_output(),
             timeouts: Timeouts::default(),
             guide: None,
+            ai: None,
             screenshots: Screenshots::default(),
             continue_on_failure: true,
             fail_on_app_error: false,
@@ -182,6 +186,9 @@ impl Workspace {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(ai) = &self.ai {
+            ai.check()?;
+        }
         for name in &self.env {
             let ok = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             if !ok {
@@ -260,5 +267,45 @@ mod tests {
     fn unknown_keys_are_refused() {
         let e = Workspace::from_yaml("flowz: []").unwrap_err().to_string();
         assert!(e.contains("unknown field `flowz`"), "{e}");
+    }
+}
+
+/// Whose model `ai:` steps ask, and how to reach it. There is no Rehearse
+/// service: the picture and the tree go to this provider, and nobody else.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSpec {
+    /// `anthropic`, the one there is so far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The model: `claude-opus-5-5` when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The environment variable the key is read from: `ANTHROPIC_API_KEY` when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
+    /// The API's address, for a proxy: the provider's own when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+impl AiSpec {
+    pub const PROVIDERS: &[&str] = &["anthropic"];
+    pub const MODEL: &str = "claude-opus-5-5";
+    pub const KEY_ENV: &str = "ANTHROPIC_API_KEY";
+    pub const URL: &str = "https://api.anthropic.com";
+
+    pub fn check(&self) -> Result<(), String> {
+        if let Some(p) = &self.provider {
+            if !Self::PROVIDERS.contains(&p.as_str()) {
+                return Err(format!("`ai: {{ provider: {p} }}`: the providers are {}", Self::PROVIDERS.join(", ")));
+            }
+        }
+        if let Some(u) = &self.url {
+            if !(u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost")) {
+                return Err(format!("`ai: {{ url: {u} }}` must be https://, or http:// on this machine"));
+            }
+        }
+        Ok(())
     }
 }

@@ -1750,3 +1750,113 @@ async fn an_app_with_an_outside_driver_is_driven_through_it_and_never_waited_for
     let c = run(&r, &f, &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
 }
+
+/// A stand-in for the model's provider on this machine: answers each form of
+/// `ai:` as the test wants, and keeps each request it was sent.
+async fn fake_model() -> (String, Arc<Mutex<Vec<(String, serde_json::Value)>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen: Arc<Mutex<Vec<(String, serde_json::Value)>>> = Default::default();
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else { return };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 65536];
+            // Headers, then the body their content-length says.
+            let (head, body) = loop {
+                let n = s.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len: usize = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= end + 4 + len {
+                        break (
+                            text[..end].to_string(),
+                            String::from_utf8_lossy(&buf[end + 4..end + 4 + len]).to_string(),
+                        );
+                    }
+                }
+            };
+            let req: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let question = req["messages"][0]["content"][1]["text"].as_str().unwrap_or("").to_string();
+            let answer = if question.contains("Is this true") {
+                serde_json::json!({ "holds": !question.contains("red"), "reason": "the greeting is there" })
+            } else if question.contains("defect") {
+                serde_json::json!({ "defects": [], "reason": "all fits" })
+            } else {
+                serde_json::json!({ "found": true, "value": "A-42", "reason": "top right" })
+            };
+            kept.lock().unwrap().push((head, req));
+            let reply = serde_json::json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": answer.to_string() }] })
+                .to_string();
+            let out = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            s.write_all(out.as_bytes()).await.unwrap();
+        }
+    });
+    (url, seen)
+}
+
+#[tokio::test]
+async fn ai_steps_ask_the_workspaces_model_about_the_screen_and_keep_what_it_said() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    let (url, seen) = fake_model().await;
+    let mut opts = options();
+    // PATH: a variable that is always set, standing in for the key's.
+    opts.workspace.ai =
+        Some(rehearse_flow::AiSpec { url: Some(url), key_env: Some("PATH".into()), ..Default::default() });
+    let steps = format!(
+        "{SIGN_IN}  - ai: {{ see: the home screen greets the person }}\n  - ai: {{ noDefects: true }}\n  - ai: {{ read: the order number, as: order }}\n  - check: ${{order == \"A-42\"}}\n"
+    );
+    let c = run(&r, &flow(&steps), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "one request a step");
+    let (head, req) = &seen[0];
+    assert!(head.to_lowercase().contains(&format!("x-api-key: {}", std::env::var("PATH").unwrap()).to_lowercase()));
+    assert_eq!(req["model"], "claude-opus-5-5");
+    assert_eq!(req["messages"][0]["content"][0]["type"], "image");
+    let text = req["messages"][0]["content"][1]["text"].as_str().unwrap();
+    assert!(text.contains("<elements>") && text.contains("id=greeting"), "the screen's elements go with the picture");
+    assert_eq!(req["output_config"]["format"]["type"], "json_schema");
+    // Kept beside the step: the picture sent, and what was asked and answered.
+    let arts = c.artifacts();
+    assert!(arts.iter().any(|(p, k, _)| *k == ArtifactKind::Screenshot && p.ends_with("/ai/003.png")));
+    let (_, _, json) = arts.iter().find(|(p, _, _)| p.ends_with("/ai/003.json")).unwrap();
+    let kept: serde_json::Value = serde_json::from_slice(json).unwrap();
+    assert_eq!(kept["answer"]["holds"], true);
+    assert!(kept["question"].as_str().unwrap().contains("greets the person"));
+}
+
+#[tokio::test]
+async fn an_ai_step_the_model_says_no_to_fails_and_no_ai_skips_it() {
+    let (url, _) = fake_model().await;
+    let mut opts = options();
+    opts.workspace.ai =
+        Some(rehearse_flow::AiSpec { url: Some(url), key_env: Some("PATH".into()), ..Default::default() });
+    let steps = "  - ai: { see: the sign-in button is red }\n";
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(steps), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    assert!(c.failure_message().contains("not true that the sign-in button is red"), "{}", c.failure_message());
+
+    opts.no_ai = true;
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(steps), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "skipped: {}", c.failure_message());
+
+    // No key: it says where the key goes, and how to skip.
+    opts.no_ai = false;
+    opts.workspace.ai =
+        Some(rehearse_flow::AiSpec { key_env: Some("REHEARSE_NO_SUCH_KEY_X".into()), ..Default::default() });
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(steps), &opts).await;
+    assert!(c.failure_message().contains("$REHEARSE_NO_SUCH_KEY_X") && c.failure_message().contains("--no-ai"));
+}

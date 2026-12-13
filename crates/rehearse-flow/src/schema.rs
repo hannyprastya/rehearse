@@ -244,6 +244,11 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
             { "type": "number" },
             { "type": "object", "properties": { "as": text("The variable the clipboard's text goes into") }, "required": ["as"], "additionalProperties": false }
         ] }),
+        "ai" => json!({ "oneOf": [
+            { "type": "object", "properties": { "see": text("What should be true of the screen, as a person would say it") }, "required": ["see"], "additionalProperties": false },
+            { "type": "object", "properties": { "noDefects": { "const": true, "description": "Nothing cut off, overlapping, unreadable or untranslated" } }, "required": ["noDefects"], "additionalProperties": false },
+            { "type": "object", "properties": { "read": text("What to read off the screen"), "as": text("The variable it goes into") }, "required": ["read", "as"], "additionalProperties": false }
+        ] }),
         "hideKeyboard" | "paste" => nothing(),
         "system" => json!({ "oneOf": [
             { "const": "pin" },
@@ -445,6 +450,17 @@ pub fn workspace() -> Value {
             "output": text("Where results go"),
             "timeouts": timeouts,
             "guide": { "$ref": "#/$defs/guide" },
+            "ai": {
+                "type": "object",
+                "description": "The model `ai:` steps ask; the screen's picture and tree go to it",
+                "properties": {
+                    "provider": { "enum": crate::AiSpec::PROVIDERS },
+                    "model": text("The model: claude-opus-5-5 when none"),
+                    "keyEnv": text("The environment variable the key is read from: ANTHROPIC_API_KEY when none"),
+                    "url": text("The API's address, for a proxy")
+                },
+                "additionalProperties": false
+            },
             "screenshots": { "enum": ["all", "failures", "none"] },
             "continueOnFailure": { "type": "boolean" },
             "failOnAppError": { "type": "boolean" },

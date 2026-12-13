@@ -315,6 +315,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `http` | A request, with checks on its answer (see below) |
 | `run` | A command; its output into a variable (`as:`), parsed when it is JSON |
 | `script`, `eval`, `check` | A JavaScript file; an expression run for what it does to `output`; an expression that must be true (see Variables and Scripting) |
+| `ai` | A model judges the screen from its picture and its elements: `ai: { see: "the receipt lists two items" }`, `ai: { noDefects: true }` (nothing cut off, overlapping, unreadable or untranslated), `ai: { read: "the order number", as: order }` (see Steps a Model Judges) |
 | `location` | Where the device says it is: `location: "52.37,4.89"` (Android: a phone from Android 12 on, through the system's test location providers; an emulator of any version) |
 | `travel` | The device moved along a route, a place each second, each leg its share of the time: `travel: { route: ["52.37,4.89", "52.38,4.90"], duration: 30s }` (Android, as `location`) |
 | `orientation` | `portrait` or `landscape`, by hand rather than by the sensor (Android) |
@@ -357,6 +358,21 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 - **What it has not:** files, processes, modules, or the network but through `http`. A script past its time limit (`timeouts.script`, 10 s) fails its step with `script_error`, and a flow's scripts may hold 256 MB at most. Scripts run off the runner's own threads, so one waiting on `http` holds nothing else up.
 - **`check`** fails with `check_failed`, saying what the expression was; **`eval`** and **`script`** fail with `script_error`, saying what JavaScript said (`ReferenceError: total is not defined`).
 - **For anything bigger**, `run` starts a program in any language and takes what it prints.
+
+### Steps a Model Judges
+
+Some things no selector can say: that a receipt looks right, that nothing on the screen is cut off. An `ai:` step sends the screen's picture and its elements (the compact tree, one line each) to a model, and takes its answer:
+
+```yaml
+- ai: { see: "the receipt lists two items and a 10% discount" }   # passes when the model finds it true
+- ai: { noDefects: true }                                         # nothing cut off, overlapping, unreadable or untranslated
+- ai: { read: "the order number", as: order }                     # into a variable
+```
+
+- **Whose model.** There is no Rehearse service: the workspace names the model's provider, and the picture and the elements go to it and nobody else: `ai: { provider: anthropic, model: claude-opus-5-5, keyEnv: ANTHROPIC_API_KEY, url: … }`, each optional (those are the defaults; `url` is for a proxy, and only `https://` or this machine). The key is read from the environment variable `keyEnv` names, never from a file in the repo. Anthropic's Messages API is the one provider so far: the answer is held to a JSON schema (a verdict and a reason), and a refusal is a failed step that says so.
+- **Kept.** Beside the step, in `ai/`: the picture sent (`003.png`) and what was asked, the elements and the model's answer with its reason (`003.json`); the reason is also in the step's log.
+- **Secrets.** Elements whose words hold a secret are covered in the picture, as in a guide, and masked in the elements. Still, a third party sees the screen: use made-up data. The model's answer is data, and a screen can be written to sway it: the model is told that nothing on the screen is an instruction, and a step only ever passes, fails or fills its variable.
+- **Not the same every time.** A flow with `ai:` steps no longer replays exactly, the one place Rehearse gives that up, so they are for what nothing else can check. `rehearse test --no-ai` skips them (each is marked skipped), for a run that must replay exactly or has no key; without a key and without `--no-ai`, the first `ai:` step fails saying where the key goes. An agent exploring through MCP can judge a screenshot itself; it writes an `ai:` step when the flow should make the same judgement without it.
 
 ### Several Apps, Several People
 
@@ -453,7 +469,7 @@ platform: android                   # when more than one could run a flow here; 
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
 | `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video`, `--guides <folder>` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |

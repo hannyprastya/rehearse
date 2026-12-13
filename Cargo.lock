@@ -1466,6 +1466,7 @@ name = "rehearse-core"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "png",
  "regex",
  "rehearse-flow",

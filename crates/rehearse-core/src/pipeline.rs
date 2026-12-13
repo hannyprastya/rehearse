@@ -54,7 +54,7 @@ pub(crate) enum Want {
     None,
 }
 
-fn path_text(p: &[usize]) -> String {
+pub(crate) fn path_text(p: &[usize]) -> String {
     p.iter().map(|n| format!("{n:03}")).collect::<Vec<_>>().join(".")
 }
 

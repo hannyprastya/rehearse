@@ -112,9 +112,12 @@ struct TestArgs {
     /// Which real device a flow's named one is: `phone=emulator-5554`. Repeatable.
     #[arg(long = "device", value_name = "NAME=SERIAL")]
     devices: Vec<String>,
-    /// A video of each flow, in the results (an Android device records; a desktop can't yet).
+    /// A video of each flow, in the results (Android and Windows record).
     #[arg(long)]
     video: bool,
+    /// Skips `ai:` steps, so nothing goes to a model: for a run that must replay exactly, or has no key.
+    #[arg(long)]
+    no_ai: bool,
     /// Run again each time a flow, a steps file, a script or a translation file is saved.
     #[arg(long)]
     watch: bool,
@@ -311,6 +314,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         options.seed = seed;
     }
     options.video = a.video;
+    options.no_ai = a.no_ai;
     options.cancel = Some(cancel);
     if let Some(g) = guide {
         options.guide = Some(g.options);

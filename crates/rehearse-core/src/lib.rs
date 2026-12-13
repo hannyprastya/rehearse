@@ -5,6 +5,7 @@
 //! come in through the contracts in `rehearse-ports`, and everything it
 //! has to say goes out as events on the [`Bus`].
 
+mod ai;
 mod api;
 mod bus;
 mod guide;

@@ -20,4 +20,4 @@ pub use flow::{
 pub use selector::{Selector, TextMatch};
 pub use step::{Condition, Say, Step, StepKind};
 pub use values::{Dur, Text};
-pub use workspace::{Screenshots, Timeouts, Workspace};
+pub use workspace::{AiSpec, Screenshots, Timeouts, Workspace};

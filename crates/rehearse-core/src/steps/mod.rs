@@ -2,6 +2,7 @@
 //! The match below must name every verb: a verb added to the list with
 //! no arm here does not compile.
 
+mod ai;
 mod app;
 mod device;
 mod gesture;
@@ -59,6 +60,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::Clipboard(a) => device::clipboard(run, step, a).await,
         StepKind::HideKeyboard(_) => device::hide_keyboard(run, step).await,
         StepKind::Paste(_) => device::paste(run, step).await,
+        StepKind::Ai(a) => ai::ai(run, step, a, path).await,
         StepKind::System(a) => system::system(run, step, a, path).await,
     }
 }

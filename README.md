@@ -197,6 +197,7 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 - [The backend](docs/DESIGN.md#steps): `setup:` starts it and waits until it is ready; `http` checks what it recorded, signed in as a test account, asked again until it holds.
 - [The system's own screens](docs/DESIGN.md#the-systems-own-screens): on Android, permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys; on Windows, a file dialog answered.
 - Apps without the driver (`driver: outside`): [any web page](docs/DESIGN.md#any-web-page), and native Windows and Android apps, driven from outside through the platform's accessibility with the same flows and selectors.
+- [Steps a model judges](docs/DESIGN.md#steps-a-model-judges): `ai: { see: … }`, `ai: { noDefects: true }`, `ai: { read: …, as: … }` for what no selector can say, with your own model provider and key; `--no-ai` skips them.
 - [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.
 - [Sessions and MCP](docs/DESIGN.md#sessions) for agents and people exploring by hand; `rehearse inspect` prints the tree as you use the app.
 - [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has; or as a video: an MP4 and a page that plays it, animated from the run (camera, pointer, captions, typing), rendered inside Rehearse.

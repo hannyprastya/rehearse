@@ -2,6 +2,7 @@
 //! written back. How a step is carried out is the core's, in its own
 //! `steps/` folder, one file per verb as here.
 
+mod ai;
 mod app;
 mod device;
 mod gesture;
@@ -14,6 +15,7 @@ mod script;
 mod shared;
 mod system;
 
+pub use ai::Ai;
 pub use app::{Back, ClearState, Kill, Launch, OpenLink, Permissions, Stop};
 pub use device::{AddMedia, Clipboard, DarkMode, HideKeyboard, Location, Orientation, Paste, Place, Travel, Window};
 pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};

@@ -84,6 +84,7 @@ steps! {
     "clipboard" => Clipboard,
     "hideKeyboard" => HideKeyboard,
     "paste" => Paste,
+    "ai" => Ai,
     "system" => System,
 }
 
@@ -137,6 +138,7 @@ impl StepKind {
             | StepKind::Clipboard(_)
             | StepKind::HideKeyboard(_)
             | StepKind::Paste(_)
+            | StepKind::Ai(_)
             | StepKind::System(System::Pin(_) | System::Dismiss(_)) => {}
         }
         out.retain(|s| !s.is_empty());
