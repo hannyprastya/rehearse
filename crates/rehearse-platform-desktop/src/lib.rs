@@ -279,6 +279,19 @@ impl Device for Desktop {
         }
     }
 
+    /// On Windows: what the system shows over the apps it started, through UI Automation.
+    async fn system_driver(&self) -> Result<Arc<dyn rehearse_ports::Driver>, DeviceError> {
+        #[cfg(windows)]
+        {
+            let d = system::WindowsSystem::new(self.started.clone()).map_err(|e| DeviceError(e.message))?;
+            Ok(Arc::new(d))
+        }
+        #[cfg(not(windows))]
+        {
+            Err(DeviceError(format!("`system:` steps on {} come later; today on Android and Windows", self.platform)))
+        }
+    }
+
     /// The window of the app it started last, as it is drawn.
     async fn record(&self) -> Result<Box<dyn rehearse_ports::Recording>, DeviceError> {
         if self.platform != "windows" {
@@ -362,6 +375,7 @@ impl Device for Desktop {
 }
 
 mod record;
+mod system;
 pub mod web;
 
 #[cfg(test)]

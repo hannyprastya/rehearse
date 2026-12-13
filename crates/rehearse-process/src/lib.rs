@@ -20,7 +20,7 @@ use tokio::process::{Child, Command};
 
 pub use detached::spawn_detached;
 pub use theme::{apps_theme, set_apps_theme};
-pub use window::{Shot, capture_window, resize_window};
+pub use window::{Shot, Window, capture_screen, capture_window, resize_window, see_real_pixels, windows_of};
 
 /// Why a program could not be found or started.
 #[derive(Debug, Clone, PartialEq, Eq)]

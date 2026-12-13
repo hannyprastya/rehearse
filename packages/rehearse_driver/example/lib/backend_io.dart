@@ -11,3 +11,6 @@ Future<Uri> startBackend() async {
   });
   return Uri.parse('http://127.0.0.1:${backend.port}/sync');
 }
+
+/// Where a file dialog opens: the app's own folder, so a flow knows what is in it.
+String? startFolder() => Directory.current.path;

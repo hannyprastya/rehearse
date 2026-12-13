@@ -1714,3 +1714,28 @@ async fn a_video_guide_keeps_the_screen_as_it_is_and_the_screen_after() {
     let at = |x: u32, y: u32| pic.rgba[((y * pic.width + x) * 4) as usize..][..4].to_vec();
     assert_eq!(at(17, 177), [17, 177, 0, 255], "the screen's own pixel, not a ring");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_crashed_apps_failure_has_the_devices_own_picture() {
+    let (r, system) = rig_with_system();
+    system.set_screen(screen_png(77));
+    let device = r.device.clone();
+    let drivers = r.drivers.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Some(d) = drivers.lock().unwrap().get("app") {
+            d.set_faults(Faults { crashed: true, ..Default::default() });
+        }
+        device.exit("app");
+    });
+    let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 1s\n  - see: { id: pin }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Crashed], "{}", c.failure_message());
+    let arts = c.artifacts();
+    let device_png = arts.iter().find(|(p, k, _)| *k == ArtifactKind::Screenshot && p.ends_with("/device.png"));
+    assert_eq!(
+        device_png.map(|(_, _, b)| b.clone()),
+        Some(screen_png(77)),
+        "the device's picture, from its outside driver"
+    );
+    assert!(!arts.iter().any(|(p, _, _)| p.ends_with("/screen.png")), "none asked of the app that has gone");
+}

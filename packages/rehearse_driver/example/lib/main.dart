@@ -7,6 +7,7 @@
 // Android, two buttons make the system show its own screens over the app:
 // the camera permission's dialog, and the prompt for the device's PIN.
 
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -151,6 +152,15 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => deviceState = '$label: $answer');
   }
 
+  String? picked;
+
+  Future<void> chooseFile() async {
+    // Only Windows shows the button: its plugin alone is a dependency, so other platforms build without one.
+    final file = await FileSelectorPlatform.instance.openFile(initialDirectory: startFolder());
+    debugPrint('picked: ${file?.name}');
+    setState(() => picked = file == null ? 'Nothing chosen' : 'Chose ${file.name}');
+  }
+
   void say(String s) {
     debugPrint(s);
     setState(() => status = s);
@@ -225,6 +235,22 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+              // Windows: the system's own file dialog, which `system:` steps answer.
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Semantics(
+                        identifier: 'chooseFile',
+                        child: OutlinedButton(onPressed: chooseFile, child: const Text('Choose a file')),
+                      ),
+                      if (picked != null) Semantics(identifier: 'picked', child: Text(picked!)),
+                    ],
+                  ),
+                ),
               if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),

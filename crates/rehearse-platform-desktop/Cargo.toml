@@ -14,7 +14,11 @@ rehearse-ports.workspace = true
 rehearse-process.workspace = true
 rehearse-protocol.workspace = true
 rehearse-video.workspace = true
+png.workspace = true
 tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+uiautomation.workspace = true
 
 [dev-dependencies]
 rehearse-remote.workspace = true

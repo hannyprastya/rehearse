@@ -1,0 +1,19 @@
+# Windows' own file dialog, answered by `system:` steps: what the system
+# shows over the app is out of the app's driver's sight, and in UI
+# Automation's. The dialog's ids are Windows' own, the same in every language.
+name: a file chosen in the system's dialog
+app:
+  windows: build/windows/x64/runner/Release/rehearse_example.exe
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: chooseFile }
+  - system: { see: { id: "1148", role: textField } }
+  - system: { screenshot: dialog }
+  - system: { setText: { id: "1148", role: textField, to: rehearse_example.exe } }
+  - system: { tap: { id: "1", role: button } }
+  - see: { id: picked, text: Chose rehearse_example.exe }
+  # Cancelled, the app hears that nothing was chosen.
+  - tap: { id: chooseFile }
+  - system: { see: { id: "1148", role: textField } }
+  - system: { key: escape }
+  - see: { id: picked, text: Nothing chosen }

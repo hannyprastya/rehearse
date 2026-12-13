@@ -83,9 +83,11 @@ A driver is what touches an app: it gives the tree of what is on screen, acts on
 There are two kinds, behind the one contract:
 
 - **Inside drivers** are compiled into the app and dial the core. They see what the framework knows: when a frame is due, the app's own HTTP, what it prints. `rehearse_driver` for Flutter is the one there is.
-- **Outside drivers** run in the core and use what the operating system offers every app: its accessibility tree and its input. The one there is drives Android's own screens: the tree from `uiautomator dump`, taps, presses, swipes, keys and text through `input`, the picture from `screencap`, all through `adb`. `system:` in a flow means: send this step to the device's outside driver.
+- **Outside drivers** run in the core and use what the operating system offers every app: its accessibility tree and its input. One drives Android's own screens: the tree from `uiautomator dump`, taps, presses, swipes, keys and text through `input`, the picture from `screencap`, all through `adb`. Another drives Windows' own, through UI Automation. `system:` in a flow means: send this step to the device's outside driver.
 
 The Android outside driver is slower than an app's own (a tree takes about two seconds) and does less: it can't double-tap, since `input` makes two taps too far apart to be one; it types ASCII only; and a screen the system keeps out of pictures (the PIN prompt, a password field) is black in its screenshot, though its tree is read as usual.
+
+The Windows outside driver reads UI Automation, as a screen reader does: the visible windows of the apps the flow started, and those they own (a file dialog, a message box, a credential prompt), each read once, front first. An element's `id` is its `AutomationId`, its role its control type, its label its name, its value the Value pattern's. It acts through the element's own pattern where it has one (invoke, toggle, select, expand, set a value), so a step doesn't move the person's mouse; else it clicks the element's centre, and types and presses keys into the app's front window. Its picture is the screen as it shows, the app's windows only, the rest black. It can't long-press or swipe, and the machine's network is not its to cut.
 
 **An element**, from any driver:
 
@@ -375,7 +377,7 @@ steps:
 
 ### The System's Own Screens
 
-What the operating system draws over the app (the PIN pad, a credential prompt, a permission dialog, Google's location dialog) is out of the inside driver's sight. `system:` steps go to the device's outside driver instead, on Android. A `system:` step is an ordinary step under another driver, so it takes the same verbs and selectors:
+What the operating system draws over the app (the PIN pad, a credential prompt, a permission dialog, Google's location dialog) is out of the inside driver's sight. `system:` steps go to the device's outside driver instead, on Android and Windows. A `system:` step is an ordinary step under another driver, so it takes the same verbs and selectors:
 
 - `system: { tap: { id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button" } }` taps what the system shows. Prefer the system's ids to its words (`{ text: While using the app }`), which change with the device's language and its Android version;
 - `system: { see: … }`, `notSee`, `read`, `longPress`, `swipe`, `scroll`, `setText`, `type`, `erase` and `screenshot` work as they do on an app;
@@ -385,9 +387,9 @@ What the operating system draws over the app (the PIN pad, a credential prompt, 
 - `system: { dismiss: anr }` answers Android's "isn't responding" dialog with Wait, so the app goes on once it is free. When an app stops answering, the run also asks the device what it shows, and a failure names the dialog: `app_hung: app `till` stopped answering: no reply in 10s; Android shows that dev.x isn't responding`. A key sent to a frozen app does not wait for it to be taken, so Android can raise that dialog.
 - In a flow on several devices, a `system:` step names an app with `on:`, and goes to that app's device: `{ on: team, system: pin }` types the PIN of the team app's phone. Without `on:` it is refused, never sent to a device chosen for it.
 
-`on:`, `timeout:`, `when:` and the rest go beside `system:`, not inside it. The core calls the device's screens `system` in results, so no app may take that name. On a desktop, `system:` steps fail as `unsupported`.
+`on:`, `timeout:`, `when:` and the rest go beside `system:`, not inside it. The core calls the device's screens `system` in results, so no app may take that name. On Windows, a file dialog is answered with its own ids, the same in every language: `system: { setText: { id: "1148", role: textField, to: report.pdf } }`, then `system: { tap: { id: "1", role: button } }`; on macOS and Linux, `system:` steps fail as `unsupported`.
 
-Permissions are better given up front (`permissions:` in the app's block, applied after install), keeping `system:` for what a flow means to test. A failed `system:` step's bundle holds the outside driver's tree and the device's own screenshot.
+Permissions are better given up front (`permissions:` in the app's block, applied after install), keeping `system:` for what a flow means to test. A failed `system:` step's bundle holds the outside driver's tree and the device's own screenshot; so does an app's that crashed or stopped answering, as `device.png`, where the device has an outside driver.
 
 The example app's `flows/android/` holds one flow of each: a permission dialog answered, a permission refused up front, and a request approved through the PIN prompt, with the phone locked and unlocked again.
 

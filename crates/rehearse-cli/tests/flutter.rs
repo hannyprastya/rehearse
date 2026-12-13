@@ -175,7 +175,7 @@ fn android_the_systems_own_screens_are_answered() {
 #[cfg(windows)]
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
-fn windows_dark_mode_and_a_video_of_the_window() {
+fn windows_dark_mode_a_video_and_the_systems_file_dialog() {
     let _alone = DESKTOP.write().unwrap_or_else(|e| e.into_inner());
     let theme = || rehearse_process::apps_theme().unwrap();
     let before = theme();
@@ -185,7 +185,7 @@ fn windows_dark_mode_and_a_video_of_the_window() {
         &["test", "--platform", "windows", "flows/windows", "--output", out.path().to_str().unwrap()],
     );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("2 passed, 0 failed"), "{}", text(&o));
     // The app heard the theme change (the flow saw it say Dark, then Light), and it was put back.
     assert_eq!(theme(), before, "the theme as it was");
     assert!(!rehearse_process::state_dir().join("this-machine.theme").exists(), "no record left");
@@ -194,6 +194,9 @@ fn windows_dark_mode_and_a_video_of_the_window() {
     let video = std::fs::read(run_dir.join("01-dark-mode-and-a-video-of-the-window/video.mp4")).unwrap();
     assert_eq!(&video[4..8], b"ftyp", "an MP4");
     assert!(video.len() > 20_000, "frames in it: {} bytes", video.len());
+    // The system's file dialog, answered by `system:` steps: its picture is the dialog over the app.
+    let dialog = std::fs::read(run_dir.join("02-a-file-chosen-in-the-system-s-dialog/screenshots/dialog.png")).unwrap();
+    assert_eq!(&dialog[..8], b"\x89PNG\r\n\x1a\n");
 }
 
 /// Every flow of the example passes on `platform`, and the results hold what the app did.

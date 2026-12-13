@@ -38,6 +38,51 @@ pub fn capture_window(pid: u32) -> Result<Shot, String> {
         Err("pictures of a window are taken on Windows only, so far".into())
     }
 }
+
+/// A top-level window on this machine's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// Its handle, as a number.
+    pub handle: isize,
+    pub pid: u32,
+    /// Where it is on the screen, in pixels: left, top, right, bottom.
+    pub rect: (i32, i32, i32, i32),
+}
+
+/// The visible top-level windows of these processes, and those any of their
+/// windows own (a dialog another process shows for them), front first.
+/// Windows only for now.
+pub fn windows_of(pids: &[u32]) -> Vec<Window> {
+    #[cfg(windows)]
+    {
+        windows::windows_of(pids)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pids;
+        Vec::new()
+    }
+}
+
+/// The whole screen (every monitor), as it shows now; and where its top-left
+/// corner is in screen coordinates. Windows only for now.
+pub fn capture_screen() -> Result<(Shot, (i32, i32)), String> {
+    #[cfg(windows)]
+    {
+        windows::capture_screen()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("pictures of the screen are taken on Windows only, so far".into())
+    }
+}
+
+/// Makes this process see the screen in its real pixels, so what the
+/// accessibility API says and what a picture shows agree on every monitor.
+pub fn see_real_pixels() {
+    #[cfg(windows)]
+    windows::per_monitor_aware();
+}
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod windows {
@@ -201,6 +246,130 @@ mod windows {
             }
             let rgb = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
             Ok(super::Shot { width: w as u32, height: h as u32, rgb })
+        }
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+        fn IsIconic(hwnd: Hwnd) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn BitBlt(dst: Hdc, x: i32, y: i32, w: i32, h: i32, src: Hdc, sx: i32, sy: i32, rop: u32) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmGetWindowAttribute(hwnd: Hwnd, attribute: u32, value: *mut c_void, size: u32) -> i32;
+    }
+
+    /// The window as drawn, without the invisible borders it is resized by.
+    const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    const SM_CYVIRTUALSCREEN: i32 = 79;
+    const SRCCOPY_CAPTUREBLT: u32 = 0x00CC_0020 | 0x4000_0000;
+    const PER_MONITOR_AWARE_V2: isize = -4;
+
+    pub(super) fn per_monitor_aware() {
+        // SAFETY: a process-wide setting; it fails harmlessly once already set.
+        unsafe {
+            SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2);
+        }
+    }
+
+    /// Every visible top-level window, front first, with its process.
+    struct All {
+        found: Vec<(Hwnd, u32, Hwnd)>,
+    }
+
+    unsafe extern "system" fn each_any(hwnd: Hwnd, param: isize) -> i32 {
+        // SAFETY: as in `each`: `param` is the `All` that `windows_of` owns,
+        // alive until EnumWindows returns; the calls only read the window.
+        unsafe {
+            let all = &mut *(param as *mut All);
+            if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                all.found.push((hwnd, pid, GetWindow(hwnd, GW_OWNER)));
+            }
+        }
+        1
+    }
+
+    pub(super) fn windows_of(pids: &[u32]) -> Vec<super::Window> {
+        let mut all = All { found: Vec::new() };
+        // SAFETY: `each_any` reads `param` as the `All` above, which lives
+        // until this call returns; EnumWindows calls it only meanwhile.
+        unsafe {
+            EnumWindows(each_any, &mut all as *mut All as isize);
+        }
+        let pid_of = |w: Hwnd| all.found.iter().find(|(h, _, _)| *h == w).map(|(_, p, _)| *p);
+        let mut out = Vec::new();
+        for &(hwnd, pid, owner) in &all.found {
+            let ours = pids.contains(&pid) || (!owner.is_null() && pid_of(owner).is_some_and(|p| pids.contains(&p)));
+            if !ours {
+                continue;
+            }
+            let mut r = Rect::default();
+            // SAFETY: a window EnumWindows gave a moment ago; if it has gone,
+            // each call fails. `r` is the 16 bytes the attribute is.
+            let drawn = unsafe {
+                DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&mut r as *mut Rect).cast(), 16) == 0
+                    || GetWindowRect(hwnd, &mut r) != 0
+            };
+            if drawn && r.right > r.left && r.bottom > r.top {
+                out.push(super::Window { handle: hwnd as isize, pid, rect: (r.left, r.top, r.right, r.bottom) });
+            }
+        }
+        out
+    }
+
+    pub(super) fn capture_screen() -> Result<(super::Shot, (i32, i32)), String> {
+        // SAFETY: as in `capture`: every DC and bitmap made here is released
+        // on each path, and `pixels` is as long as the rows asked for.
+        unsafe {
+            let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+            let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            if w <= 0 || h <= 0 {
+                return Err("Windows says the screen has no size".into());
+            }
+            let screen = GetDC(core::ptr::null_mut());
+            let mem = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, w, h);
+            let old = SelectObject(mem, bmp);
+            let copied = BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY_CAPTUREBLT);
+            SelectObject(mem, old);
+            let mut info = BitmapInfo {
+                size: (core::mem::size_of::<BitmapInfo>() - 4) as u32,
+                width: w,
+                height: -h,
+                planes: 1,
+                bit_count: 32,
+                compression: 0,
+                size_image: 0,
+                x_per_meter: 0,
+                y_per_meter: 0,
+                clr_used: 0,
+                clr_important: 0,
+                colors: [0],
+            };
+            let mut pixels = vec![0u8; w as usize * h as usize * 4];
+            let rows = GetDIBits(mem, bmp, 0, h as u32, pixels.as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            ReleaseDC(core::ptr::null_mut(), screen);
+            if copied == 0 || rows != h {
+                return Err("Windows gave no picture of the screen".into());
+            }
+            let rgb = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            Ok((super::Shot { width: w as u32, height: h as u32, rgb }, (x, y)))
         }
     }
 

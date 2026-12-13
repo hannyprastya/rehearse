@@ -634,6 +634,14 @@ impl FlowRun<'_> {
         }
         if alive {
             self.take_screenshot(step, path, &format!("{dir}/screen.png")).await;
+        } else if !is_system(&app) {
+            // The app can't be asked: the device shows what became of it (a
+            // window that stopped answering, the system's dialog about it).
+            let Ok(device) = self.device_of(&app) else { return };
+            let Ok(Ok(system)) = tokio::time::timeout(CALL_LIMIT, device.system_driver()).await else { return };
+            if let Ok(Ok(png)) = tokio::time::timeout(CALL_LIMIT * 2, system.screenshot()).await {
+                self.artifact(path, format!("{dir}/device.png"), ArtifactKind::Screenshot, png);
+            }
         }
     }
 }
