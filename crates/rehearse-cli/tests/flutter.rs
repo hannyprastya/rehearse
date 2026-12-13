@@ -140,12 +140,20 @@ fn on_device(line: &str) -> String {
     rt.block_on(adb.run(serial.as_deref(), &["shell", line])).unwrap_or_else(|e| e.0)
 }
 
+/// Whether the shell may feed test locations: a new emulator says `deny`,
+/// another device `default`, or nothing, which is the same.
+fn mock_locations() -> &'static str {
+    let out = on_device("appops get com.android.shell android:mock_location");
+    ["allow", "ignore", "deny"].into_iter().find(|m| out.contains(&format!(": {m}"))).unwrap_or("default")
+}
+
 #[test]
 #[ignore = "needs the example's APK and an Android device or emulator: cargo xtask driver"]
 fn android_the_systems_own_screens_are_answered() {
     let _device = device();
     let apk = example().join("build/app/outputs/flutter-apk/app-release.apk");
     assert!(apk.is_file(), "{} is not built: run `cargo xtask driver` with a device attached", apk.display());
+    let mocking = mock_locations();
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(
         &example(),
@@ -188,10 +196,7 @@ fn android_the_systems_own_screens_are_answered() {
     assert!(on_device("ls /sdcard/Pictures/Rehearse 2>&1").contains("No such file"), "the picture taken away");
     // The location: the test providers gone, and the shell not left able to make more.
     assert!(!on_device("dumpsys location").contains("[mock]"), "the test providers removed");
-    assert!(
-        on_device("appops get com.android.shell android:mock_location").contains("default"),
-        "mock locations as they were"
-    );
+    assert_eq!(mock_locations(), mocking, "mock locations as they were");
 }
 
 #[cfg(windows)]
@@ -462,5 +467,5 @@ fn android_a_suite_split_across_two_phones() {
         assert!(n > 0, "{shard} ran flows");
         flows += n;
     }
-    assert_eq!(flows, 8, "every flow once, between the two");
+    assert_eq!(flows, 9, "every flow once, between the two");
 }

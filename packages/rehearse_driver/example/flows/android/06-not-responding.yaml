@@ -13,5 +13,8 @@ steps:
   - system: { see: { id: "android:id/aerr_wait" } }
     timeout: 20s
   - system: { dismiss: anr }
+  # It is busy for 40s in all, so that a slow device has time for the steps
+  # above. Waited for from outside: a step on the app itself fails as hung.
+  - system: { see: { text: thawed } }
+    timeout: 60s
   - see: { id: status, text: thawed }
-    timeout: 30s
