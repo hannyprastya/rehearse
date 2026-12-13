@@ -448,9 +448,12 @@ final class Surface {
         'setText needs a text field; node $node is ${seen.element.role ?? 'not one'}',
       );
     }
-    await _tap(await _target(node, null));
+    final spot = await _target(node, null);
+    await _tap(spot);
     await _afterAction();
-    final field = _focusedField();
+    // A window that is not the active one (another app's, on Linux) may keep
+    // the focus from the field: the field under the tap is then used as it is.
+    final field = _focusedField() ?? _fieldAt(spot.offset);
     if (field != null) {
       field.userUpdateTextEditingValue(
         TextEditingValue(
@@ -468,6 +471,31 @@ final class Surface {
       throw DriverException(p.ErrorCodes.unsupported, 'node $node did not take the focus, so its text cannot be set');
     }
     again.view.owner?.semanticsOwner?.performAction(node, SemanticsAction.setText, text);
+  }
+
+  /// The text field nearest a point, focused or not: the one a tap there meant.
+  EditableTextState? _fieldAt(Offset at) {
+    EditableTextState? best;
+    var bestDistance = double.infinity;
+    void visit(Element e) {
+      if (e is StatefulElement && e.state is EditableTextState) {
+        final state = e.state as EditableTextState;
+        final box = state.renderEditable;
+        if (box.attached && box.hasSize) {
+          final rect = box.localToGlobal(Offset.zero) & box.size;
+          final distance = rect.contains(at) ? 0.0 : (rect.center - at).distance;
+          if (distance < bestDistance) {
+            best = state;
+            bestDistance = distance;
+          }
+        }
+      }
+      e.visitChildren(visit);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildren(visit);
+    // Within a field's reach: a tap far from every field meant none of them.
+    return bestDistance < 64 ? best : null;
   }
 
   /// The text field that has the focus, if any.

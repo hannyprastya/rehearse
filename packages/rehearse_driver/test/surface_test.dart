@@ -27,6 +27,14 @@ class TestApp extends StatefulWidget {
 class _TestAppState extends State<TestApp> {
   bool remember = false;
   String shown = 'Nothing yet';
+  // A field that never takes the focus, as one in a window that is not the active one.
+  final FocusNode unfocusable = FocusNode(canRequestFocus: false);
+
+  @override
+  void dispose() {
+    unfocusable.dispose();
+    super.dispose();
+  }
 
   void hear(String e) => setState(() {
     widget.heard.events.add(e);
@@ -51,6 +59,15 @@ class _TestAppState extends State<TestApp> {
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     onChanged: (v) => widget.heard.events.add('changed $v'),
                     onSubmitted: (v) => hear('submitted $v'),
+                  ),
+                ),
+                Semantics(
+                  identifier: 'note',
+                  child: TextField(
+                    focusNode: unfocusable,
+                    decoration: const InputDecoration(labelText: 'Note'),
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (v) => widget.heard.events.add('note $v'),
                   ),
                 ),
                 Semantics(
@@ -143,7 +160,7 @@ void main() {
     expect(pin.label, 'PIN');
     expect(pin.states.enabled, isTrue);
     expect(pin.actions, containsAll(['tap', 'setText']));
-    final field = tester.getRect(find.byType(TextField));
+    final field = tester.getRect(find.byType(TextField).first);
     expect(pin.rect.x, closeTo(field.left * ratio, 1));
     expect(pin.rect.width, closeTo(field.width * ratio, 1));
 
@@ -230,6 +247,13 @@ void main() {
     expect(heard.events, contains('changed 1234'));
     expect(byId('pin').value, '1234');
     expect(byId('pin').states.focused, isTrue);
+  });
+
+  check('setText reaches a field that did not take the focus, as a keyboard would', (tester) async {
+    await start(tester);
+    await surface.act(p.SetText(node: byId('note').node, text: '42x'));
+    expect(heard.events, contains('note 42'), reason: 'its formatter and onChanged ran');
+    expect(byId('note').value, '42');
   });
 
   check('type adds at the cursor; erase removes before it; enter submits', (tester) async {
