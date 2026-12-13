@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use rehearse_core::{Engine, FlowSource, RunOptions};
 use rehearse_flow::Workspace;
+use rehearse_flow::steps::{StepsFile, files_called};
 use rehearse_ports::{Device, Sink};
 
 /// The workspace and the folder paths are read from.
@@ -36,13 +37,56 @@ pub fn read_flows(files: &[PathBuf], base: &Path) -> (Vec<FlowSource>, Vec<Strin
         let shown = f.strip_prefix(base).unwrap_or(f).to_string_lossy().replace('\\', "/");
         match std::fs::read_to_string(f) {
             Err(e) => errors.push(format!("{shown}: {e}")),
+            // A steps file is called by flows, not run on its own: checked, and left out.
+            Ok(text) if StepsFile::is_steps_file(&text) => match StepsFile::from_yaml(&text) {
+                Ok(s) => errors.extend(check_called(&files_called(&s.steps), base, &mut vec![shown.clone()])),
+                Err(e) => errors.push(format!("{shown}: {e}")),
+            },
             Ok(text) => match rehearse_flow::Flow::from_yaml(&text) {
-                Ok(flow) => flows.push(FlowSource { file: shown, flow }),
+                Ok(flow) => {
+                    let mut called = files_called(&flow.steps);
+                    called.extend(files_called(&flow.teardown));
+                    let problems = check_called(&called, base, &mut vec![shown.clone()]);
+                    if problems.is_empty() {
+                        flows.push(FlowSource { file: shown, flow });
+                    } else {
+                        errors.extend(problems);
+                    }
+                }
                 Err(e) => errors.push(format!("{shown}: {e}")),
             },
         }
     }
     (flows, errors)
+}
+
+/// The problems with the steps files these steps call, at any depth: each must
+/// exist and read as a steps file, and none may call itself through others.
+fn check_called(files: &[String], base: &Path, chain: &mut Vec<String>) -> Vec<String> {
+    let mut errors = Vec::new();
+    for f in files {
+        let from = chain.last().cloned().unwrap_or_default();
+        if chain.contains(f) {
+            errors.push(format!("{from}: steps files call each other in a loop: {} → {f}", chain.join(" → ")));
+            continue;
+        }
+        let text = match std::fs::read_to_string(base.join(f)) {
+            Ok(t) => t,
+            Err(e) => {
+                errors.push(format!("{from}: calls the steps file `{f}`: {e}"));
+                continue;
+            }
+        };
+        match StepsFile::from_yaml(&text) {
+            Err(e) => errors.push(format!("{f} (called from {from}): {e}")),
+            Ok(s) => {
+                chain.push(f.clone());
+                errors.extend(check_called(&files_called(&s.steps), base, chain));
+                chain.pop();
+            }
+        }
+    }
+    errors
 }
 
 /// Flows from files or folders (the workspace's `flows` when none), read and

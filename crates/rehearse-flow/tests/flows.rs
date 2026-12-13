@@ -329,3 +329,41 @@ fn the_devices_own_keys_are_pressed_only_in_system_steps() {
     let e = one_step("key: lock");
     assert!(e.contains("go in a `system:` step"), "{e}");
 }
+
+#[test]
+fn flow_steps_read_and_write_back() {
+    use rehearse_flow::steps::{FlowStep, files_called};
+    let flow = Flow::from_yaml(
+        "name: x\napp: { windows: a.exe }\nsteps:\n  - flow: shared/sign-in.yaml\n  - flow: { file: shared/sign-in.yaml, vars: { pin: \"9999\" } }\n  - flow: { steps: [ { tap: { id: a } } ] }\n  - retry: { times: 2, file: shared/flaky.yaml }\n",
+    )
+    .unwrap();
+    let StepKind::FlowStep(FlowStep { file, vars, .. }) = &flow.steps[1].kind else { panic!() };
+    assert_eq!(file.as_deref(), Some("shared/sign-in.yaml"));
+    assert_eq!(vars["pin"], serde_yaml_ng::Value::String("9999".into()));
+    assert_eq!(files_called(&flow.steps), ["shared/sign-in.yaml", "shared/sign-in.yaml", "shared/flaky.yaml"]);
+    let yaml = flow.to_yaml().unwrap();
+    assert!(yaml.contains("- flow: shared/sign-in.yaml"), "the short form stays short:\n{yaml}");
+    assert_eq!(Flow::from_yaml(&yaml).unwrap(), flow);
+}
+
+#[test]
+fn what_flow_and_retry_take() {
+    assert!(one_step("flow: {}").contains("names a steps file"));
+    assert!(one_step("flow: { file: a.yaml, steps: [ { wait: 1ms } ] }").contains("not both"));
+    assert!(one_step("flow: { file: a.yaml, vars: { 1x: 2 } }").contains("variable's name"));
+    assert!(one_step("retry: { times: 2 }").contains("or a steps `file`"));
+    assert!(one_step("retry: { times: 2, file: a.yaml, steps: [ { wait: 1ms } ] }").contains("not both"));
+}
+
+#[test]
+fn a_steps_file_is_told_from_a_flow() {
+    use rehearse_flow::steps::StepsFile;
+    let steps = "name: sign in\nvars: { pin: \"1234\" }\nsteps:\n  - setText: { id: pin, to: \"${pin}\" }\n";
+    assert!(StepsFile::is_steps_file(steps));
+    let s = StepsFile::from_yaml(steps).unwrap();
+    assert_eq!(s.steps.len(), 1);
+    assert!(!StepsFile::is_steps_file("name: x\napp: { windows: a }\nsteps:\n  - wait: 1ms\n"));
+    assert!(!StepsFile::is_steps_file("flows: [a]\n"), "a workspace file is neither");
+    assert!(StepsFile::from_yaml("steps: []\n").unwrap_err().to_string().contains("at least one step"));
+    assert!(StepsFile::from_yaml("steps:\n  - wait: 1ms\napp: x\n").is_err());
+}

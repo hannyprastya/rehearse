@@ -188,14 +188,19 @@ impl StepArgs for Repeat {
 #[serde(deny_unknown_fields)]
 struct RetryMap {
     times: u32,
+    #[serde(default)]
     steps: Vec<Step>,
+    #[serde(default)]
+    file: Option<String>,
 }
 
-/// Steps tried again when they fail, up to `times` more.
+/// Steps (or a steps file's) tried again when they fail, up to `times` more.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Retry {
     pub times: u32,
     pub steps: Vec<Step>,
+    /// A steps file, in place of `steps`.
+    pub file: Option<String>,
 }
 
 impl StepArgs for Retry {
@@ -204,15 +209,24 @@ impl StepArgs for Retry {
         if !(1..=10).contains(&r.times) {
             return Err("`retry` takes `times` from 1 to 10".into());
         }
-        if r.steps.is_empty() {
-            return Err("`retry` needs `steps`".into());
+        match (r.steps.is_empty(), &r.file) {
+            (true, None) => return Err("`retry` needs `steps`, or a steps `file`".into()),
+            (false, Some(_)) => return Err("`retry` takes `steps` or `file`, not both".into()),
+            _ => {}
         }
-        Ok(Retry { times: r.times, steps: r.steps })
+        Ok(Retry { times: r.times, steps: r.steps, file: r.file })
     }
     fn to_value(&self) -> Result<Value, String> {
         let mut m = Mapping::new();
         m.insert("times".into(), self.times.into());
-        m.insert("steps".into(), steps_value(&self.steps)?);
+        match &self.file {
+            Some(f) => {
+                m.insert("file".into(), f.clone().into());
+            }
+            None => {
+                m.insert("steps".into(), steps_value(&self.steps)?);
+            }
+        }
         Ok(Value::Mapping(m))
     }
     fn inner_steps(&self) -> &[Step] {
@@ -220,7 +234,7 @@ impl StepArgs for Retry {
     }
 }
 
-fn steps_value(steps: &[Step]) -> Result<Value, String> {
+pub(crate) fn steps_value(steps: &[Step]) -> Result<Value, String> {
     Ok(Value::Sequence(steps.iter().map(Step::to_value).collect::<Result<_, _>>()?))
 }
 

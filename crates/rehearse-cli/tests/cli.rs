@@ -297,3 +297,34 @@ fn a_platform_that_does_not_exist_is_refused_before_anything_starts() {
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     assert!(text(&o).contains("`platform: amiga` is not a platform"), "{}", text(&o));
 }
+
+#[test]
+fn a_steps_file_among_the_flows_is_checked_and_called_not_run_on_its_own() {
+    let ws = Ws::new("");
+    std::fs::create_dir(ws.path().join("flows/shared")).unwrap();
+    std::fs::write(ws.path().join("flows/shared/sign-in.yaml"), format!("name: sign in\nsteps:\n{SIGN_IN}")).unwrap();
+    ws.flow("a", "", "  - flow: flows/shared/sign-in.yaml\n  - tap: { id: signOut }\n");
+    let o = ws.rehearse(&["check"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 flow checked"), "the steps file is not a flow: {}", text(&o));
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+}
+
+#[test]
+fn a_called_file_that_is_missing_or_loops_is_found_before_anything_runs() {
+    let ws = Ws::new("");
+    ws.flow("a", "", "  - flow: nowhere.yaml\n");
+    let o = ws.rehearse(&["check"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("flows/a.yaml: calls the steps file `nowhere.yaml`"), "{}", text(&o));
+
+    let ws = Ws::new("");
+    std::fs::write(ws.path().join("one.yaml"), "steps:\n  - flow: two.yaml\n").unwrap();
+    std::fs::write(ws.path().join("two.yaml"), "steps:\n  - retry: { times: 1, file: one.yaml }\n").unwrap();
+    ws.flow("a", "", "  - flow: one.yaml\n");
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(2), "nothing starts: {}", text(&o));
+    assert!(text(&o).contains("loop: flows/a.yaml → one.yaml → two.yaml → one.yaml"), "{}", text(&o));
+}

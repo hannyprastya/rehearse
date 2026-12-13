@@ -8,8 +8,7 @@ app:
   device: phone
   permissions: { camera: allow }
 steps:
-  - setText: { id: pin, to: "1234" }
-  - tap: { id: signIn }
+  - flow: flows/shared/sign-in.yaml
   - tap: { id: askCamera }
   - see: { id: deviceState, text: "camera: allowed" }
   - tap: { id: approve }

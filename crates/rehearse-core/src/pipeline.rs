@@ -60,7 +60,10 @@ fn path_text(p: &[usize]) -> String {
 
 /// Whether a verb touches an app.
 pub(crate) fn needs_app(kind: &StepKind) -> bool {
-    !matches!(kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_))
+    !matches!(
+        kind,
+        StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_) | StepKind::FlowStep(_)
+    )
 }
 
 /// The step as one line, for the report: its label, or its verb and arguments.

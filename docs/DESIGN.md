@@ -277,12 +277,14 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `system` | A step for the device's outside driver (see The System's Own Screens) |
 | `run` | A command; its output into a variable (`as:`), parsed when it is JSON |
 | `repeat` | Steps `times:` over, or `while:` a condition holds |
-| `retry` | Steps (`steps:`) tried again when they fail, up to `times:` |
+| `retry` | Steps (`steps:`), or a steps file's (`file:`), tried again when they fail, up to `times:` |
+| `flow` | A steps file's steps (`flow: flows/shared/sign-in.yaml`), or steps written in place (`steps:`), with `vars:` set first |
 
 - **Conditions.** `when:` beside a step, and `while:` in a `repeat`, take `{ see: selector }`, `{ notSee: selector }`, `{ platform: android }`, a `${…}` value that must be true, or several of these, which must all hold. A condition's selector is looked at once, not waited for.
 - **Setup and teardown.** `setup:` holds `run` (a command, to its end) and `start` (a command left running, after its `ready` check: an HTTP status, a port, a line in its output). `teardown:` holds steps that run at the end, pass or fail. Whatever a flow started is stopped at the end, however it ends. `reverse: [9000]` names further ports of this machine an Android device should reach, beyond those the `ready` checks name.
 - **Commands** (`run`, `start`) are a list: the program, then its arguments, with no shell between. The program is looked for in `cwd` first, then on the `PATH`, with `.exe` tried on Windows, so one line serves every OS. For a shell's features, name the shell: `[sh, -c, "…"]`. Where the OSes must differ: `run: { windows: […], unix: […] }`.
 - **Paths** are relative to the workspace file's folder; with no workspace file, to the folder `rehearse` was run in.
+- **Steps files.** Steps several flows share go in a file of their own: `steps:`, with an optional `name:` and `vars:` (defaults, used only for a variable that has no value yet), and no app. A flow calls it with `flow:`; the caller's `vars:` win over the file's and over what was set before, and stay set after. Its steps are numbered under the calling step (`3.1`, `3.2`). Because it names no app, `rehearse test` leaves a steps file out when it finds one among the flows; `rehearse check` and `rehearse test` read every file a flow calls, at any depth, before anything starts, and refuse files that call each other in a loop.
 - **A fresh start.** Each flow starts each app with its stored data cleared (`pm clear` on Android; on a desktop, the folders its block lists under `data:`), so what one flow queued offline is not there for the next. `keepState: true` in the app's block turns that off.
 
 ### Variables
@@ -437,7 +439,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | `network` | The app's driver | `network` |
 | `system` | The device's outside driver | The same calls, made in the core |
 | `run`, `wait` | The core | — |
-| `repeat`, `retry`, and `when` | The core | They hold other steps |
+| `repeat`, `retry`, `flow`, and `when` | The core | They hold other steps |
 
 ## Results
 

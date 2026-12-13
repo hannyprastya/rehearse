@@ -33,6 +33,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::Run(a) => other::run_command(run, step, a).await,
         StepKind::Repeat(a) => other::repeat(run, step, a, path).await,
         StepKind::Retry(a) => other::retry(run, a, path).await,
+        StepKind::FlowStep(a) => other::flow(run, a, path).await,
         StepKind::System(a) => system::system(run, step, a, path).await,
     }
 }

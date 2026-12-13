@@ -60,6 +60,7 @@ steps! {
     "run" => Run,
     "repeat" => Repeat,
     "retry" => Retry,
+    "flow" => FlowStep,
     "system" => System,
 }
 
@@ -91,6 +92,7 @@ impl StepKind {
             | StepKind::Run(_)
             | StepKind::Repeat(_)
             | StepKind::Retry(_)
+            | StepKind::FlowStep(_)
             | StepKind::System(System::Pin(_)) => {}
         }
         out.retain(|s| !s.is_empty());

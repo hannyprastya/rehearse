@@ -1,5 +1,5 @@
 use rehearse_flow::Step;
-use rehearse_flow::steps::{Network, Repeat, Retry, Run, Wait};
+use rehearse_flow::steps::{FlowStep, Network, Repeat, Retry, Run, StepsFile, Wait};
 use rehearse_protocol::ErrorCode;
 
 use crate::pipeline::{CALL_LIMIT, Done, StepResult};
@@ -55,15 +55,96 @@ pub(super) async fn repeat(run: &mut FlowRun<'_>, step: &Step, a: &Repeat, path:
 }
 
 pub(super) async fn retry(run: &mut FlowRun<'_>, a: &Retry, path: &[usize]) -> StepResult {
+    let (steps, file) = match &a.file {
+        Some(f) => {
+            let loaded = run.load_steps(f)?;
+            run.set_defaults(&loaded);
+            (loaded.steps, Some(f.clone()))
+        }
+        None => (a.steps.clone(), None),
+    };
     let mut last = None;
     for attempt in 1..=a.times + 1 {
         let mut prefix = path.to_vec();
         prefix.push(attempt as usize);
-        match run.run_steps(&a.steps, prefix).await {
+        let r = run.called(file.as_deref(), &steps, prefix).await;
+        match r {
             Ok(()) => return Ok(Done::default()),
             Err(f) if matches!(f.code, ErrorCode::AppCrashed | ErrorCode::AppHung) => return Err(f),
             Err(f) => last = Some(f),
         }
     }
     Err(last.unwrap_or_else(|| fail(ErrorCode::Internal, "retry ran nothing")))
+}
+
+pub(super) async fn flow(run: &mut FlowRun<'_>, a: &FlowStep, path: &[usize]) -> StepResult {
+    let (steps, file) = match &a.file {
+        Some(f) => {
+            let loaded = run.load_steps(f)?;
+            run.set_defaults(&loaded);
+            (loaded.steps, Some(f.clone()))
+        }
+        None => (a.steps.clone(), None),
+    };
+    // The caller's values win over the file's defaults, and over what was set before.
+    for (name, v) in &a.vars {
+        let value = match v {
+            serde_yaml_ng::Value::String(s) => serde_json::Value::String(run.resolve(&rehearse_flow::Text(s.clone()))?),
+            other => crate::vars::from_yaml(other),
+        };
+        run.vars.set(name, value);
+    }
+    run.called(file.as_deref(), &steps, path.to_vec()).await?;
+    Ok(Done::default())
+}
+
+impl FlowRun<'_> {
+    /// A steps file, read from the workspace's folder.
+    pub(crate) fn load_steps(&self, file: &str) -> Result<StepsFile, rehearse_ports::events::Failure> {
+        let path = self.opts.base.join(file);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| fail(ErrorCode::BadFlow, format!("the steps file `{file}`: {e}")))?;
+        StepsFile::from_yaml(&text).map_err(|e| fail(ErrorCode::BadFlow, format!("the steps file `{file}`: {e}")))
+    }
+
+    /// A steps file's `vars`, for the variables that have no value yet.
+    pub(crate) fn set_defaults(&mut self, loaded: &StepsFile) {
+        for (name, v) in &loaded.vars {
+            if self.vars.get(name).is_none() {
+                let value = match v {
+                    serde_yaml_ng::Value::String(s) => match self.vars.resolve(&rehearse_flow::Text(s.clone())) {
+                        Ok(r) => serde_json::Value::String(r),
+                        Err(_) => serde_json::Value::String(s.clone()),
+                    },
+                    other => crate::vars::from_yaml(other),
+                };
+                self.vars.set(name, value);
+            }
+        }
+    }
+
+    /// Runs steps a `flow` or `retry` brought in, refusing a file that is already being run below.
+    pub(crate) async fn called(
+        &mut self,
+        file: Option<&str>,
+        steps: &[Step],
+        prefix: Vec<usize>,
+    ) -> Result<(), rehearse_ports::events::Failure> {
+        if let Some(f) = file {
+            if self.calling.iter().any(|c| c == f) {
+                let mut chain = self.calling.clone();
+                chain.push(f.to_string());
+                return Err(fail(
+                    ErrorCode::BadFlow,
+                    format!("steps files call each other in a loop: {}", chain.join(" → ")),
+                ));
+            }
+            self.calling.push(f.to_string());
+        }
+        let r = self.run_steps(steps, prefix).await;
+        if file.is_some() {
+            self.calling.pop();
+        }
+        r
+    }
 }

@@ -4,8 +4,7 @@ app:
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
   permissions: { camera: deny }
 steps:
-  - setText: { id: pin, to: "1234" }
-  - tap: { id: signIn }
+  - flow: flows/shared/sign-in.yaml
   - tap: { id: askCamera }
   - see: { id: deviceState, text: "camera: denied" }
   - system: { notSee: { id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button" } }

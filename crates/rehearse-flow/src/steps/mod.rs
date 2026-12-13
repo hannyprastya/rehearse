@@ -6,6 +6,7 @@ mod gesture;
 mod input;
 mod look;
 mod other;
+mod reuse;
 mod shared;
 mod system;
 
@@ -13,6 +14,7 @@ pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};
 pub use input::{Erase, Key, SetText, Type};
 pub use look::{NotSee, Read, See};
 pub use other::{Network, Repeat, Retry, Run, Screenshot, Wait};
+pub use reuse::{FlowStep, StepsFile, files_called};
 pub use shared::{Coord, Direction, PointSpec, StepArgs};
 pub use system::System;
 

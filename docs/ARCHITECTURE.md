@@ -246,11 +246,11 @@ steps! {
     "tap" => Tap, "doubleTap" => DoubleTap, "longPress" => LongPress, "swipe" => Swipe, "scroll" => Scroll,
     "setText" => SetText, "type" => Type, "erase" => Erase, "key" => Key,
     "see" => See, "notSee" => NotSee, "read" => Read, "screenshot" => Screenshot, "wait" => Wait,
-    "network" => Network, "run" => Run, "repeat" => Repeat, "retry" => Retry, "system" => System,
+    "network" => Network, "run" => Run, "repeat" => Repeat, "retry" => Retry, "flow" => FlowStep, "system" => System,
 }
 ```
 
-Each name is a struct holding the verb's arguments, in a file per family (`rehearse-flow/src/steps/gesture.rs`, `input.rs`, `look.rs`, `other.rs`, `system.rs`), with how it is read from YAML and written back:
+Each name is a struct holding the verb's arguments, in a file per family (`rehearse-flow/src/steps/gesture.rs`, `input.rs`, `look.rs`, `other.rs`, `reuse.rs`, `system.rs`), with how it is read from YAML and written back:
 
 ```rust
 // rehearse-flow/src/steps/input.rs

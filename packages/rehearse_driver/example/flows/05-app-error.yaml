@@ -5,8 +5,6 @@ app:
   macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
 steps:
-  - setText: { id: pin, to: "1234" }
-  - tap: { id: signIn }
-  - see: { text: Welcome back }
+  - flow: flows/shared/sign-in.yaml
   - tap: { id: break }
   - see: { text: Welcome back }

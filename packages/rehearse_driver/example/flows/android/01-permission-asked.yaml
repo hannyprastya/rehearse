@@ -4,8 +4,7 @@ app:
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
   permissions: { camera: ask }
 steps:
-  - setText: { id: pin, to: "1234" }
-  - tap: { id: signIn }
+  - flow: flows/shared/sign-in.yaml
   - tap: { id: askCamera }
   - system: { see: { id: "com.android.permissioncontroller:id/permission_message" } }
   - system: { screenshot: dialog }

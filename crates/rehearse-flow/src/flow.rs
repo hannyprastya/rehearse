@@ -357,7 +357,12 @@ fn check_step(
 ) -> Result<(), String> {
     let needs_app = !matches!(
         step.kind,
-        StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_) | StepKind::System(_)
+        StepKind::Wait(_)
+            | StepKind::Run(_)
+            | StepKind::Repeat(_)
+            | StepKind::Retry(_)
+            | StepKind::FlowStep(_)
+            | StepKind::System(_)
     );
     match &step.on {
         Some(on) if !apps.contains_key(on) => {

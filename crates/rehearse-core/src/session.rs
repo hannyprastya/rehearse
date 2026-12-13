@@ -273,7 +273,10 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
 }
 
 fn touches_app(kind: &StepKind) -> bool {
-    !matches!(kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_))
+    !matches!(
+        kind,
+        StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_) | StepKind::FlowStep(_)
+    )
 }
 
 /// Replaces each ref in a step with the selector a flow should use.

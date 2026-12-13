@@ -1,0 +1,9 @@
+# Steps that flows call with `flow: flows/shared/sign-in.yaml`. A steps file
+# names no app, so `rehearse test` doesn't run it on its own.
+name: sign in
+vars:
+  pin: "1234"        # a caller can give another: `flow: { file: …, vars: { pin: "0000" } }`
+steps:
+  - setText: { id: pin, to: "${pin}" }
+  - tap: { id: signIn }
+  - see: { text: Welcome back }

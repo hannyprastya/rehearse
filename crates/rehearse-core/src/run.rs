@@ -75,6 +75,8 @@ pub(crate) struct FlowRun<'r> {
     pub refs: crate::view::Refs,
     /// The variables steps captured, by name, in order: a recorded step types `${name}` for their values.
     pub captured: Vec<String>,
+    /// The steps files being run, outermost first, to refuse a loop.
+    pub calling: Vec<String>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -178,6 +180,7 @@ impl<'r> FlowRun<'r> {
             app_error: None,
             refs: crate::view::Refs::default(),
             captured: Vec::new(),
+            calling: Vec::new(),
         }
     }
 }

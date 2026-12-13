@@ -863,3 +863,67 @@ async fn a_session_shows_the_systems_screens_and_the_device_picture() {
     assert!(yaml.contains("system:") && yaml.contains("id: signIn"), "{yaml}");
     s.stop().await;
 }
+
+// Steps files, called with `flow:` and `retry: { file }`.
+
+fn options_in(dir: &std::path::Path) -> RunOptions {
+    let mut o = options();
+    o.base = dir.to_path_buf();
+    o
+}
+
+#[tokio::test]
+async fn a_flow_calls_a_steps_file_with_its_own_values_or_the_files() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("shared")).unwrap();
+    std::fs::write(
+        dir.path().join("shared/sign-in.yaml"),
+        "name: sign in\nvars: { pin: \"1234\" }\nsteps:\n  - setText: { id: pin, to: \"${pin}\" }\n  - tap: { id: signIn }\n",
+    )
+    .unwrap();
+    let r = rig();
+    // The file's default PIN signs in; then a caller's own value wins, and the wrong PIN keeps the sign-in screen.
+    let yaml = flow(
+        "  - flow: shared/sign-in.yaml\n  - see: { text: Welcome back }\n  - tap: { id: signOut }\n  - flow: { file: shared/sign-in.yaml, vars: { pin: \"0000\" } }\n  - see: { id: signIn }\n",
+    );
+    let c = run(&r, &yaml, &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let steps: Vec<(Vec<usize>, String)> = c.steps().into_iter().map(|s| (s.0, s.1)).collect();
+    assert!(
+        steps.contains(&(vec![1, 1], "setText".to_string())),
+        "the file's steps are numbered under the flow step: {steps:?}"
+    );
+    assert!(steps.contains(&(vec![4, 2], "tap".to_string())), "{steps:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_runs_a_steps_file_again() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("look.yaml"), "steps:\n  - see: { text: Nobody }\n    timeout: 100ms\n").unwrap();
+    let r = rig();
+    let c = run(&r, &flow("  - retry: { times: 2, file: look.yaml }\n"), &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let tries = c.steps().iter().filter(|s| s.1 == "see").count();
+    assert_eq!(tries, 3, "once, then twice more");
+}
+
+#[tokio::test]
+async fn steps_files_that_call_each_other_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.yaml"), "steps:\n  - flow: b.yaml\n").unwrap();
+    std::fs::write(dir.path().join("b.yaml"), "steps:\n  - flow: a.yaml\n").unwrap();
+    let r = rig();
+    let c = run(&r, &flow("  - flow: a.yaml\n"), &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.contains("loop: a.yaml → b.yaml → a.yaml"), "{msg}");
+}
+
+#[tokio::test]
+async fn a_missing_steps_file_says_which() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = rig();
+    let c = run(&r, &flow("  - flow: nowhere.yaml\n"), &options_in(dir.path())).await;
+    let msg = c.failure_message();
+    assert!(msg.starts_with("bad_flow:") && msg.contains("nowhere.yaml"), "{msg}");
+}
