@@ -38,6 +38,7 @@ class _ExampleAppState extends State<ExampleApp> {
     return MaterialApp(
       title: 'Rehearse example',
       theme: ThemeData(colorSchemeSeed: Colors.teal),
+      darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
       home: signedIn
           ? HomeScreen(backend: widget.backend, onSignOut: () => setState(() => signedIn = false))
           : SignInScreen(onSignedIn: () => setState(() => signedIn = true)),
@@ -77,7 +78,7 @@ class _SignInScreenState extends State<SignInScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sign in')),
+      appBar: AppBar(title: const Text('Sign in'), actions: const [ThemeShown()]),
       body: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -173,7 +174,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Focus(
         autofocus: true,
         child: Scaffold(
-          appBar: AppBar(title: const Text('Home')),
+          appBar: AppBar(title: const Text('Home'), actions: const [ThemeShown()]),
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -259,6 +260,22 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Whether the system asks for light or dark: what a flow's `darkMode` changed, as the app heard it.
+class ThemeShown extends StatelessWidget {
+  const ThemeShown({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Center(
+        child: Semantics(identifier: 'theme', child: Text(dark ? 'Dark' : 'Light')),
       ),
     );
   }

@@ -114,6 +114,70 @@ pub fn file_url(path: &Path) -> String {
     if encoded.starts_with('/') { format!("file://{encoded}") } else { format!("file:///{encoded}") }
 }
 
+/// An H.264 MP4 made frame by frame: RGB pixels in, each at its time.
+pub struct Mp4<W: std::io::Write> {
+    width: u32,
+    height: u32,
+    encoder: Encoder,
+    muxer: muxide::api::Muxer<W>,
+    frames: u32,
+}
+
+impl<W: std::io::Write> std::fmt::Debug for Mp4<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mp4")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("frames", &self.frames)
+            .finish()
+    }
+}
+
+impl<W: std::io::Write> Mp4<W> {
+    /// A video `width` by `height` (both even), about `fps` frames a second, written to `out`.
+    pub fn new(out: W, width: u32, height: u32, fps: u32) -> Result<Self, String> {
+        if width % 2 != 0 || height % 2 != 0 || width == 0 || height == 0 || fps == 0 {
+            return Err("a video's width and height are even, and its frame rate more than 0".into());
+        }
+        let config = EncoderConfig::new()
+            .bitrate(BitRate::from_bps(bitrate(width, height)))
+            .max_frame_rate(FrameRate::from_hz(fps as f32));
+        let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
+        let muxer = MuxerBuilder::new(out)
+            .video(VideoCodec::H264, width, height, f64::from(fps))
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(Self { width, height, encoder, muxer, frames: 0 })
+    }
+
+    /// The frame shown from `seconds` on: `width * height * 3` bytes of RGB, row by row.
+    pub fn push(&mut self, rgb: &[u8], seconds: f64) -> Result<(), String> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        if rgb.len() != w * h * 3 {
+            return Err(format!("a frame of {} bytes, not {w}x{h} RGB", rgb.len()));
+        }
+        let yuv = YUVBuffer::from_rgb_source(RgbSliceU8::new(rgb, (w, h)));
+        let bits = self.encoder.encode(&yuv).map_err(|e| e.to_string())?;
+        let key = bits.frame_type() == FrameType::IDR;
+        let annexb = bits.to_vec();
+        if annexb.is_empty() {
+            return Ok(());
+        }
+        self.muxer.write_video(seconds, &annexb, key).map_err(|e| format!("{e:?}"))?;
+        self.frames += 1;
+        Ok(())
+    }
+
+    /// Frames written so far.
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    /// Ends the file: how many bytes it is.
+    pub fn finish(self) -> Result<u64, String> {
+        Ok(self.muxer.finish_with_stats().map_err(|e| format!("{e:?}"))?.bytes_written)
+    }
+}
 /// How many pages take frames at once: a browser draws a frame on request in
 /// about a sixth of a second, so frames are taken side by side and encoded in order.
 const PAGES: usize = 6;
@@ -127,30 +191,14 @@ pub async fn render(browser: &Path, page: &Path, out: &Path, r: Render) -> Resul
     let times: Vec<f64> = (0..total).map(|i| f64::from(i) / f64::from(r.fps)).collect();
     let out = out.to_path_buf();
     with_browser(browser, r, move |profile| async move {
-        let config = EncoderConfig::new()
-            .bitrate(BitRate::from_bps(bitrate(r.width, r.height)))
-            .max_frame_rate(FrameRate::from_hz(r.fps as f32));
-        let mut encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
         let file = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-        let mut muxer = MuxerBuilder::new(file)
-            .video(VideoCodec::H264, r.width, r.height, f64::from(r.fps))
-            .build()
-            .map_err(|e| format!("{e:?}"))?;
-        let mut written = 0u32;
+        let mut mp4 = Mp4::new(std::io::BufWriter::new(file), r.width, r.height, r.fps)?;
         let mut frames = taken(&profile, page, r, &times).await?;
         while let Some((i, rgb)) = frames.next_in_order().await? {
-            let yuv = YUVBuffer::from_rgb_source(RgbSliceU8::new(&rgb, (r.width as usize, r.height as usize)));
-            let bits = encoder.encode(&yuv).map_err(|e| e.to_string())?;
-            let key = bits.frame_type() == FrameType::IDR;
-            let annexb = bits.to_vec();
-            if annexb.is_empty() {
-                continue;
-            }
-            muxer.write_video(times[i], &annexb, key).map_err(|e| format!("{e:?}"))?;
-            written += 1;
+            mp4.push(&rgb, times[i])?;
         }
-        let stats = muxer.finish_with_stats().map_err(|e| format!("{e:?}"))?;
-        Ok(Rendered { frames: written, bytes: stats.bytes_written })
+        let written = mp4.frames();
+        Ok(Rendered { frames: written, bytes: mp4.finish()? })
     })
     .await
 }

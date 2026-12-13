@@ -10,6 +10,7 @@ steps:
   - travel: { route: ["52.37,4.89", "52.38,4.90"], duration: 3s }
   - orientation: landscape
   - darkMode: true
+  - see: { id: theme, text: Dark }
   - check: ${rehearse.darkMode}
   - window: { width: 400, height: 700 }
   - addMedia: flows/android/media/receipt.png

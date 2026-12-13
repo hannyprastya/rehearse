@@ -298,10 +298,10 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `http` | A request, with checks on its answer (see below) |
 | `run` | A command; its output into a variable (`as:`), parsed when it is JSON |
 | `script`, `eval`, `check` | A JavaScript file; an expression run for what it does to `output`; an expression that must be true (see Variables and Scripting) |
-| `location` | Where the device says it is: `location: "52.37,4.89"` (Android emulator) |
-| `travel` | The device moved along a route, a place each second, each leg its share of the time: `travel: { route: ["52.37,4.89", "52.38,4.90"], duration: 30s }` (Android emulator) |
+| `location` | Where the device says it is: `location: "52.37,4.89"` (Android: a phone from Android 12 on, through the system's test location providers; an emulator of any version) |
+| `travel` | The device moved along a route, a place each second, each leg its share of the time: `travel: { route: ["52.37,4.89", "52.38,4.90"], duration: 30s }` (Android, as `location`) |
 | `orientation` | `portrait` or `landscape`, by hand rather than by the sensor (Android) |
-| `darkMode` | The system's dark mode, `true` or `false` (Android); `${rehearse.darkMode}` says which, from the flow's start |
+| `darkMode` | The system's dark mode, `true` or `false` (Android; Windows, as the apps' theme in Settings); `${rehearse.darkMode}` says which, from the flow's start |
 | `window` | The app's window, `{ width, height }` in logical pixels for its content (Windows); on a phone, the screen's size |
 | `addMedia` | Pictures or videos put in the gallery for the app to pick: a file or a list (Android) |
 | `clipboard` | `clipboard: SAVE-10` puts text on it; `clipboard: { as: name }` reads it into a variable (through the app's driver, every platform) |
@@ -514,7 +514,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | `http`, `run`, `script`, `eval`, `check`, `wait` | The core | — |
 | `launch`, `stop`, `kill`, `clearState`, `openLink`, `permissions` | The core, on the device | The device, or `adb` |
 | `back` | The device's outside driver | `act` with the back key |
-| `location`, `travel`, `orientation`, `darkMode`, `window`, `addMedia` | The core, on the device | `adb` (an emulator's console for a location), or the OS's window calls. What the device can't do fails `unsupported`, by name, before anything is tried. Each change is put back at the end with the device's others |
+| `location`, `travel`, `orientation`, `darkMode`, `window`, `addMedia` | The core, on the device | `adb` (for a location, the system's test providers, which the shell is let feed; an older emulator's console), or the OS's own calls (Windows' theme setting, written back from a record on disk if a run is killed: `rehearse devices restore`). What the device can't do fails `unsupported`, by name, before anything is tried. Each change is put back at the end with the device's others |
 | `clipboard`, `hideKeyboard`, `paste` | The app's driver | `act` (`setClipboard`, `hideKeyboard`, `paste`), and `clipboard` to read it |
 | `repeat`, `retry`, `flow`, and `when` | The core | They hold other steps |
 
@@ -567,7 +567,7 @@ Every run writes `rehearse-results/<run>/`:
 
 - `run.json`: the run, versioned (`rehearse-results/1`): the flows, each step with its status, timing, its screenshot and its log lines, and the device and versions it ran on;
 - `events.jsonl`: the same as it happened, one event per line, which `--json` prints too;
-- **A video** of a flow, when it says `video: true` or the run is `rehearse test --video`: `video.mp4` in the flow's folder, and in the report. An Android device records it with `screenrecord`, in parts of three minutes (its limit), which slows a phone a little while it runs; a desktop can't yet, and the flow's log says so rather than failing it.
+- **A video** of a flow, when it says `video: true` or the run is `rehearse test --video`: `video.mp4` in the flow's folder, and in the report. An Android device records it with `screenrecord`, in parts of three minutes (its limit), which slows a phone a little while it runs. On Windows it is the window of the app the flow started last, taken ten times a second as it is drawn (covered or not) and encoded here; macOS and Linux can't yet, and the flow's log says so rather than failing it.
 - `junit.xml`, for any CI: a `<testsuite>` named by the workspace's `name:` (`rehearse` when none), a `<testcase>` per flow with its `properties:` (`properties: { team: payments, ticket: PAY-12 }` in a flow); and `report.html`, for people;
 - per failed step, its bundle: `step.json`, `tree.json`, `screen.png`, `log.txt`.
 

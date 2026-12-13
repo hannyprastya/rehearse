@@ -67,3 +67,19 @@ async fn each_frame_shows_exactly_its_time() {
     assert!(red(&frames[2], 200, 160), "t=0.5: the box at 140-260");
     assert_eq!(frames[3], frames[0], "the same time, the same frame");
 }
+
+#[test]
+fn frames_in_make_an_mp4() {
+    let mut out = Vec::new();
+    let mut mp4 = rehearse_video::Mp4::new(&mut out, 64, 48, 10).unwrap();
+    for i in 0..20u8 {
+        let rgb: Vec<u8> = (0..64 * 48).flat_map(|_| [i * 10, 100, 200 - i * 5]).collect();
+        mp4.push(&rgb, f64::from(i) / 10.0).unwrap();
+    }
+    assert!(mp4.push(&[0; 10], 2.0).is_err(), "a frame of the wrong size");
+    assert_eq!(mp4.frames(), 20);
+    let bytes = mp4.finish().unwrap();
+    assert_eq!(bytes as usize, out.len());
+    assert_eq!(&out[4..8], b"ftyp");
+    assert!(rehearse_video::Mp4::new(Vec::new(), 63, 48, 10).is_err(), "an odd width");
+}

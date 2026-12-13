@@ -13,6 +13,7 @@ rehearse-flow.workspace = true
 rehearse-ports.workspace = true
 rehearse-process.workspace = true
 rehearse-protocol.workspace = true
+rehearse-video.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

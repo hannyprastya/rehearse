@@ -64,6 +64,7 @@ const SIGN_IN: &str =
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
 fn the_example_flows_pass() {
+    let _desktop = desktop();
     build();
     the_example_flows_pass_on(platform());
 }
@@ -71,6 +72,7 @@ fn the_example_flows_pass() {
 #[test]
 #[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
 fn web_the_example_flows_pass() {
+    let _desktop = desktop();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the web flows were not run");
         return;
@@ -95,6 +97,14 @@ static DEVICE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn device() -> std::sync::MutexGuard<'static, ()> {
     DEVICE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// This machine's theme is one for every app on it: a test that changes it
+/// runs alone, and the other desktop tests side by side.
+static DESKTOP: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn desktop() -> std::sync::RwLockReadGuard<'static, ()> {
+    DESKTOP.read().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A shell line on the attached Android device, as `rehearse` runs it.
@@ -154,6 +164,36 @@ fn android_the_systems_own_screens_are_answered() {
     assert!(on_device("cmd uimode night").contains("Night mode: no"), "dark mode put back");
     assert!(!on_device("wm size").contains("Override"), "the screen size put back");
     assert!(on_device("ls /sdcard/Pictures/Rehearse 2>&1").contains("No such file"), "the picture taken away");
+    // The location: the test providers gone, and the shell not left able to make more.
+    assert!(!on_device("dumpsys location").contains("[mock]"), "the test providers removed");
+    assert!(
+        on_device("appops get com.android.shell android:mock_location").contains("default"),
+        "mock locations as they were"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "needs the example app built with Flutter: cargo xtask driver"]
+fn windows_dark_mode_and_a_video_of_the_window() {
+    let _alone = DESKTOP.write().unwrap_or_else(|e| e.into_inner());
+    let theme = || rehearse_process::apps_theme().unwrap();
+    let before = theme();
+    let out = tempfile::tempdir().unwrap();
+    let o = rehearse(
+        &example(),
+        &["test", "--platform", "windows", "flows/windows", "--output", out.path().to_str().unwrap()],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    // The app heard the theme change (the flow saw it say Dark, then Light), and it was put back.
+    assert_eq!(theme(), before, "the theme as it was");
+    assert!(!rehearse_process::state_dir().join("this-machine.theme").exists(), "no record left");
+    // A video of the window, for the whole flow.
+    let run_dir = only_run(out.path());
+    let video = std::fs::read(run_dir.join("01-dark-mode-and-a-video-of-the-window/video.mp4")).unwrap();
+    assert_eq!(&video[4..8], b"ftyp", "an MP4");
+    assert!(video.len() > 20_000, "frames in it: {} bytes", video.len());
 }
 
 /// Every flow of the example passes on `platform`, and the results hold what the app did.
@@ -194,6 +234,7 @@ fn the_example_flows_pass_on(platform: &str) {
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
 fn a_wrong_selector_names_what_the_real_app_shows() {
+    let _desktop = desktop();
     let ws = workspace("timeouts: { step: 2s }\nscreenshots: none\n", &[("typo", "  - tap: { text: Sign inn }\n")]);
     let o = rehearse(ws.path(), &["test"]);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
@@ -209,6 +250,7 @@ fn a_wrong_selector_names_what_the_real_app_shows() {
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
 fn an_uncaught_error_fails_the_step_when_the_workspace_says_so() {
+    let _desktop = desktop();
     let steps = format!("{SIGN_IN}  - tap: {{ id: break }}\n");
     let ws = workspace("failOnAppError: true\nscreenshots: none\n", &[("strict", &steps)]);
     let o = rehearse(ws.path(), &["test"]);
@@ -221,6 +263,7 @@ fn an_uncaught_error_fails_the_step_when_the_workspace_says_so() {
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
 fn started_by_hand_the_app_runs_without_the_driver() {
+    let _desktop = desktop();
     // No runner to dial: the driver stays off, and the app runs as usual.
     let mut child = Command::new(build()).env_remove("REHEARSE_URL").spawn().unwrap();
     std::thread::sleep(std::time::Duration::from_secs(3));
@@ -239,6 +282,7 @@ fn ref_of(tree: &str, marker: &str) -> String {
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
 fn a_session_from_the_shell_explores_the_real_app_and_its_flow_replays() {
+    let _desktop = desktop();
     let ws = workspace("screenshots: failures\n", &[("start", "  - wait: 1ms\n")]);
     let dir = ws.path();
     let o = rehearse(dir, &["session", "start", "flows/start.yaml"]);
@@ -317,6 +361,7 @@ impl Mcp {
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]
 fn an_agent_over_mcp_explores_the_real_app_and_its_flow_replays() {
+    let _desktop = desktop();
     let ws = workspace("screenshots: failures\n", &[("start", "  - wait: 1ms\n")]);
     let mut c = Mcp::start(ws.path());
     let init = c.request("initialize", serde_json::json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }));

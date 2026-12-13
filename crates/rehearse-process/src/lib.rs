@@ -8,6 +8,7 @@
 //!   `taskkill /T`, elsewhere by signalling the process group it leads.
 
 mod detached;
+mod theme;
 mod window;
 
 use std::ffi::OsString;
@@ -18,7 +19,8 @@ use std::time::Duration;
 use tokio::process::{Child, Command};
 
 pub use detached::spawn_detached;
-pub use window::resize_window;
+pub use theme::{apps_theme, set_apps_theme};
+pub use window::{Shot, capture_window, resize_window};
 
 /// Why a program could not be found or started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,4 +288,19 @@ mod tree_tests {
             assert!(!alive(k).await, "child {k} outlived its parent");
         }
     }
+}
+
+/// The folder Rehearse keeps what a run must put back in, for a run that is
+/// killed before its end: this user's own state folder.
+pub fn state_dir() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("Application Support"))
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("rehearse").join("devices")
 }

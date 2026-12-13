@@ -3,6 +3,9 @@
 #   rehearse test
 # `cargo xtask driver` does both from the repo's root.
 #
+# `flows/windows/` holds what only Windows does among the desktops, so far:
+# `rehearse test flows/windows`.
+#
 # `flows/android/` holds flows only Android can run, since they answer the
 # system's own screens: `rehearse test --platform android flows/android`.
 flows: [flows/*.yaml]

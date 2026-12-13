@@ -25,12 +25,53 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone)]
 pub struct Desktop {
     platform: &'static str,
+    /// The processes of the apps it started, newest last: whose window a video shows.
+    started: Arc<Mutex<Vec<u32>>>,
+    /// Where the theme setting as it was is kept, while a flow has it changed.
+    theme_record: PathBuf,
+    /// Whether this run changed the theme: only then does `restore` put it back,
+    /// and never for another run on the machine.
+    theme_changed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Desktop {
     pub fn this_machine() -> Self {
-        Self { platform: platform() }
+        Self {
+            platform: platform(),
+            started: Default::default(),
+            theme_record: theme_record(),
+            theme_changed: Default::default(),
+        }
     }
+}
+
+/// The file that holds the theme setting as it was before `darkMode`, written
+/// before it is changed and removed once it is put back: a run killed between
+/// leaves it for `rehearse devices restore`.
+fn theme_record() -> PathBuf {
+    rehearse_process::state_dir().join("this-machine.theme")
+}
+
+/// The setting a record holds: `none` when there was none.
+fn read_theme_record(path: &Path) -> Option<Option<u32>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    match text.trim() {
+        "none" => Some(None),
+        v => v.parse().ok().map(Some),
+    }
+}
+
+/// Puts back the theme a killed run left changed on this machine, if it did. Says what it did.
+pub fn restore_left() -> Option<String> {
+    let path = theme_record();
+    let was = read_theme_record(&path)?;
+    Some(match rehearse_process::set_apps_theme(was) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&path);
+            "this machine: put back the apps' light or dark theme".into()
+        }
+        Err(e) => format!("this machine: the theme could not be put back: {e}"),
+    })
 }
 
 /// `windows`, `macos` or `linux`.
@@ -201,7 +242,49 @@ impl Device for Desktop {
     }
 
     fn device_steps(&self) -> &[DeviceStep] {
-        if self.platform == "windows" { &[DeviceStep::Window] } else { &[] }
+        if self.platform == "windows" { &[DeviceStep::Window, DeviceStep::DarkMode] } else { &[] }
+    }
+
+    /// The apps' theme, as Settings sets it; the setting as it was is kept on
+    /// disk first, and put back by `restore`.
+    async fn set_dark_mode(&self, on: bool) -> Result<(), DeviceError> {
+        if read_theme_record(&self.theme_record).is_none() {
+            let was = rehearse_process::apps_theme().map_err(DeviceError)?;
+            let text = was.map_or_else(|| "none".to_string(), |v| v.to_string());
+            if let Some(dir) = self.theme_record.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| DeviceError(format!("{}: {e}", dir.display())))?;
+            }
+            std::fs::write(&self.theme_record, text)
+                .map_err(|e| DeviceError(format!("{}: {e}", self.theme_record.display())))?;
+        }
+        self.theme_changed.store(true, std::sync::atomic::Ordering::SeqCst);
+        rehearse_process::set_apps_theme(Some(u32::from(!on))).map_err(DeviceError)
+    }
+
+    async fn dark_mode(&self) -> Option<bool> {
+        if self.platform != "windows" {
+            return None;
+        }
+        rehearse_process::apps_theme().ok().map(|v| v == Some(0))
+    }
+
+    async fn restore(&self) {
+        if !self.theme_changed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        if let Some(was) = read_theme_record(&self.theme_record) {
+            if rehearse_process::set_apps_theme(was).is_ok() {
+                let _ = std::fs::remove_file(&self.theme_record);
+            }
+        }
+    }
+
+    /// The window of the app it started last, as it is drawn.
+    async fn record(&self) -> Result<Box<dyn rehearse_ports::Recording>, DeviceError> {
+        if self.platform != "windows" {
+            return Err(DeviceError(format!("a video on {} comes later; today on Windows and Android", self.platform)));
+        }
+        Ok(Box::new(record::DesktopRecording::start(self.started.clone())))
     }
 
     async fn resize(&self, _app: &AppSpec, running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
@@ -271,10 +354,14 @@ impl Device for Desktop {
         let mut child = cmd.spawn().map_err(|e| DeviceError(format!("{} could not start: {e}", exe.display())))?;
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();
         read_output(&mut child, &output);
+        if let Some(pid) = child.id() {
+            lock(&self.started).push(pid);
+        }
         Ok(Box::new(DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output }))
     }
 }
 
+mod record;
 pub mod web;
 
 #[cfg(test)]

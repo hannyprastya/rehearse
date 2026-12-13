@@ -1,0 +1,18 @@
+# What only Windows does among the desktops, so far: the apps' theme set
+# dark and put back at the end, and a video of the flow from the app's window.
+name: dark mode, and a video of the window
+video: true
+app:
+  windows: build/windows/x64/runner/Release/rehearse_example.exe
+steps:
+  # Light first, whatever this machine has: put back at the end either way.
+  - darkMode: false
+  - check: ${rehearse.darkMode == false}
+  - see: { id: theme, text: Light }
+  - darkMode: true
+  - see: { id: theme, text: Dark }
+  - check: ${rehearse.darkMode}
+  - flow: flows/shared/sign-in.yaml
+  - see: { text: Welcome back }
+  - darkMode: false
+  - see: { id: theme, text: Light }

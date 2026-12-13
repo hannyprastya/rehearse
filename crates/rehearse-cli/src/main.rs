@@ -451,6 +451,9 @@ async fn mcp(a: McpArgs) -> ExitCode {
 async fn devices(a: DevicesArgs) -> ExitCode {
     match a.action.as_deref() {
         Some("restore") => {
+            if let Some(line) = rehearse_platform_desktop::restore_left() {
+                println!("{line}");
+            }
             for line in rehearse_platform_android::restore_left().await {
                 println!("{line}");
             }

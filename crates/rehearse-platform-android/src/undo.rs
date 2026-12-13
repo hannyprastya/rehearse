@@ -10,16 +10,7 @@ use crate::lock;
 
 /// The folder records are kept in: this user's own state folder.
 pub fn state_dir() -> PathBuf {
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("Application Support"))
-    } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state")))
-    };
-    base.unwrap_or_else(std::env::temp_dir).join("rehearse").join("devices")
+    rehearse_process::state_dir()
 }
 
 /// A serial as a file's name: `192.168.1.4:5555` has no place in one.
@@ -84,6 +75,11 @@ impl Undo {
         let mut lines = lock(&self.lines);
         lines.push(line);
         self.save(&lines);
+    }
+
+    /// Whether this line is waiting to be run.
+    pub(crate) fn has(&self, line: &str) -> bool {
+        lock(&self.lines).iter().any(|l| l == line)
     }
 
     /// Forgets a line, once what it puts back has been put back.

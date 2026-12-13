@@ -1557,6 +1557,7 @@ dependencies = [
  "rehearse-process",
  "rehearse-protocol",
  "rehearse-remote",
+ "rehearse-video",
  "tempfile",
  "tokio",
 ]

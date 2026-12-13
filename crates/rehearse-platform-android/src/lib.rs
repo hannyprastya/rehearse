@@ -317,6 +317,42 @@ impl AndroidDevice {
         self.adb(&["shell", line]).await
     }
 
+    /// The device's Android API level (31 is Android 12).
+    async fn sdk(&self) -> Result<u32, DeviceError> {
+        let out = self.shell("getprop ro.build.version.sdk").await?;
+        out.trim().parse().map_err(|_| DeviceError(format!("the device's Android version is unknown: {}", out.trim())))
+    }
+
+    /// Readies the test providers [`Device::set_location`] feeds, once a
+    /// flow: the shell allowed to mock locations, location on, a test
+    /// provider in place of each real one. Each put back by `restore`.
+    async fn mock_location(&self) -> Result<(), DeviceError> {
+        let remove = |p: &str| format!("cmd location providers remove-test-provider {p}");
+        if self.undo.has(&remove(LOCATION_PROVIDERS[0])) {
+            return Ok(());
+        }
+        let was = self.shell("appops get com.android.shell android:mock_location").await?;
+        self.undo.push(format!("appops set com.android.shell android:mock_location {}", appop_mode(&was)));
+        self.shell("appops set com.android.shell android:mock_location allow").await?;
+        if self.shell("cmd location is-location-enabled").await?.trim() == "false" {
+            self.undo.push("cmd location set-location-enabled false".into());
+            self.shell("cmd location set-location-enabled true").await?;
+        }
+        for p in LOCATION_PROVIDERS {
+            self.undo.push(remove(p));
+            let out = self
+                .shell(&format!(
+                    "cmd location providers add-test-provider {p} 2>&1 && \
+                     cmd location providers set-test-provider-enabled {p} true 2>&1"
+                ))
+                .await?;
+            if out.contains("Exception") || out.contains("Error") {
+                return Err(DeviceError(format!("the device would not take a test location for {p}: {}", out.trim())));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn adb_bytes(&self, args: &[&str]) -> Result<Vec<u8>, DeviceError> {
         self.adb.run_bytes(Some(&self.serial), args).await
     }
@@ -588,25 +624,34 @@ impl Device for AndroidDevice {
     }
 
     fn device_steps(&self) -> &[DeviceStep] {
-        // Only an emulator can be told where it is; a phone has its own GPS.
-        if self.serial.starts_with("emulator-") {
-            &[
-                DeviceStep::Location,
-                DeviceStep::Orientation,
-                DeviceStep::DarkMode,
-                DeviceStep::Window,
-                DeviceStep::AddMedia,
-            ]
-        } else {
-            &[DeviceStep::Orientation, DeviceStep::DarkMode, DeviceStep::Window, DeviceStep::AddMedia]
-        }
+        &[DeviceStep::Location, DeviceStep::Orientation, DeviceStep::DarkMode, DeviceStep::Window, DeviceStep::AddMedia]
     }
 
+    /// Android 12 and later: the system's own test providers, which the shell
+    /// may feed (a phone's GPS and network locations replaced, as a
+    /// mock-location app does), put back at the end. An older emulator: its
+    /// console's GPS fix. An older phone can't be told.
     async fn set_location(&self, place: Place) -> Result<(), DeviceError> {
-        let (lon, lat) = (place.longitude.to_string(), place.latitude.to_string());
-        let out = self.adb(&["emu", "geo", "fix", &lon, &lat]).await?;
-        if out.contains("KO") {
-            return Err(DeviceError(format!("the emulator refused the location: {}", out.trim())));
+        let at = format!("{},{}", place.latitude, place.longitude);
+        if self.sdk().await? < 31 {
+            if !self.serial.starts_with("emulator-") {
+                return Err(DeviceError("a phone is told where it is from Android 12 on; this one is older".into()));
+            }
+            let (lon, lat) = (place.longitude.to_string(), place.latitude.to_string());
+            let out = self.adb(&["emu", "geo", "fix", &lon, &lat]).await?;
+            if out.contains("KO") {
+                return Err(DeviceError(format!("the emulator refused the location: {}", out.trim())));
+            }
+            return Ok(());
+        }
+        self.mock_location().await?;
+        for p in LOCATION_PROVIDERS {
+            let out = self
+                .shell(&format!("cmd location providers set-test-provider-location {p} --location {at} 2>&1"))
+                .await?;
+            if out.contains("Exception") || out.contains("Error") {
+                return Err(DeviceError(format!("the device refused the location for {p}: {}", out.trim())));
+            }
         }
         Ok(())
     }
@@ -803,6 +848,15 @@ impl Device for AndroidDevice {
     }
 }
 
+/// The location providers a test location replaces: satellites, and the network's.
+const LOCATION_PROVIDERS: [&str; 2] = ["gps", "network"];
+
+/// An app operation's mode, from `appops get`: `allow`, `ignore`, `deny`, or
+/// `default` when the app has none set.
+fn appop_mode(out: &str) -> &'static str {
+    let mode = out.split_once(':').map(|(_, m)| m.trim()).unwrap_or("");
+    ["allow", "ignore", "deny", "foreground"].into_iter().find(|m| mode.starts_with(m)).unwrap_or("default")
+}
 /// Where a flow's video is recorded on the device, part by part.
 const VIDEO_PREFIX: &str = "/sdcard/rehearse-video-";
 
@@ -966,6 +1020,13 @@ pub async fn restore_left() -> Vec<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mode_an_app_operation_had() {
+        assert_eq!(appop_mode("MOCK_LOCATION: allow; time=+2m ago"), "allow");
+        assert_eq!(appop_mode("MOCK_LOCATION: ignore"), "ignore");
+        assert_eq!(appop_mode("No operations."), "default");
+    }
 
     #[test]
     fn devices_ready_to_use() {

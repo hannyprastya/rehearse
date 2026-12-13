@@ -61,8 +61,8 @@ expect_used = "deny"
 panic = "deny"
 dbg_macro = "deny"
 
-# Encoding a video is the one hot loop: fast even in a debug build, where
-# unoptimized it is several times slower.
+# Encoding a video, and taking a window's pictures for one, are the hot
+# loops: fast even in a debug build, where unoptimized they are several times slower.
 [profile.dev.package.openh264-sys2]
 opt-level = 3
 [profile.dev.package.openh264]
@@ -70,4 +70,8 @@ opt-level = 3
 [profile.dev.package.jpeg-decoder]
 opt-level = 3
 [profile.dev.package.rehearse-video]
+opt-level = 3
+[profile.dev.package.rehearse-process]
+opt-level = 3
+[profile.dev.package.rehearse-platform-desktop]
 opt-level = 3
