@@ -361,6 +361,7 @@ impl FlowRun<'_> {
     fn set_variables(&mut self, file: &str) -> Result<(), Failure> {
         let bad = |e: String| fail(ErrorCode::ScriptError, e);
         self.vars.set_given("flow", file);
+        self.vars.seed = vars::flow_seed(self.opts.seed, file);
         let ws = &self.opts.workspace;
         for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()) {
             let value = match v {

@@ -88,6 +88,9 @@ pub enum Event {
         run: String,
         time: String,
         platform: String,
+        /// The seed of the run's random data: `--seed` repeats it.
+        #[serde(default)]
+        seed: u64,
     },
     FlowStarted {
         flow: usize,

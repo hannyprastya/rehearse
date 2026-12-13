@@ -62,6 +62,9 @@ pub struct RunDoc {
     pub run: String,
     pub time: String,
     pub platform: String,
+    /// The seed of the run's random data: `rehearse test --seed` repeats it.
+    #[serde(default)]
+    pub seed: u64,
     pub flows: Vec<FlowDoc>,
     pub passed: usize,
     pub failed: usize,
@@ -94,13 +97,14 @@ impl Report {
 
     pub fn add(&mut self, e: &Event) {
         match e {
-            Event::RunStarted { version, rehearse, run, time, platform } => {
+            Event::RunStarted { version, rehearse, run, time, platform, seed } => {
                 self.doc = RunDoc {
                     version: version.clone(),
                     rehearse: rehearse.clone(),
                     run: run.clone(),
                     time: time.clone(),
                     platform: platform.clone(),
+                    seed: *seed,
                     ..RunDoc::default()
                 };
             }

@@ -1472,3 +1472,33 @@ async fn the_clipboard_is_set_and_read_and_the_keyboard_put_away() {
     assert!(actions.contains(&Action::SetClipboard { text: "SAVE-10".into() }), "{actions:?}");
     assert!(actions.contains(&Action::HideKeyboard), "{actions:?}");
 }
+
+#[tokio::test]
+async fn random_data_comes_again_from_the_runs_seed() {
+    let r = rig();
+    let yaml = flow(
+        "  - eval: \"${output.email = random.email()}\"\n  - eval: \"${output.again = random.email()}\"\n  - eval: \"${output.n = random.number(8)}\"\n  - eval: \"${output.phone = random.phone()}\"\n  - eval: \"${output.id = random.uuid()}\"\n  - check: \"${output.email != output.again}\"\n  - check: \"${/^[1-9][0-9]{7}$/.test(output.n)}\"\n  - check: \"${output.phone.startsWith('+120255501') && output.phone.length == 12}\"\n  - check: \"${/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(output.id)}\"\n  - check: \"${output.email.endsWith('@example.com')}\"\n  - eval: \"${console.log(output.email + ' ' + output.n)}\"\n",
+    );
+    let drawn = |c: &Collect| {
+        c.events()
+            .into_iter()
+            .find_map(|e| match e {
+                Event::Log { message, .. } if message.contains("@example.com") => Some(message),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut opts = options();
+    opts.seed = 42;
+    let first = run(&r, &yaml, &opts).await;
+    assert_eq!(first.flow_status(), [FlowStatus::Passed], "{}", first.failure_message());
+    let again = run(&r, &yaml, &opts).await;
+    assert_eq!(drawn(&first), drawn(&again), "the same seed, the same data");
+    opts.seed = 43;
+    let other = run(&r, &yaml, &opts).await;
+    assert_ne!(drawn(&first), drawn(&other), "another seed, other data");
+    assert!(
+        first.events().iter().any(|e| matches!(e, Event::RunStarted { seed: 42, .. })),
+        "the seed is in the results"
+    );
+}

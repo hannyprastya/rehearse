@@ -173,6 +173,7 @@ async fn run_session(
         run: options.run_id.clone(),
         time: now(),
         platform: options.platform.clone().unwrap_or_else(|| std::env::consts::OS.into()),
+        seed: options.seed,
     });
     bus.emit(Event::FlowStarted { flow: 1, name: flow.name.clone(), file: source.file.clone(), time: now() });
     let mut stopped: Option<oneshot::Sender<()>> = None;

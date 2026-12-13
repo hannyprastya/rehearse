@@ -34,6 +34,9 @@ pub struct RunOptions {
     pub run_id: String,
     /// Becomes true to stop the run (Ctrl-C). What has started is still put back.
     pub cancel: Option<watch::Receiver<bool>>,
+    /// The seed of the run's random data (`random.*` in scripts): a fresh one
+    /// each run unless `--seed` repeats one, and in the results either way.
+    pub seed: u64,
     /// Whether `run` steps may start programs. Off in a session an agent opened
     /// over MCP, where what the app shows could ask for one.
     pub allow_commands: bool,
@@ -51,6 +54,7 @@ impl RunOptions {
             run_id: "run".into(),
             cancel: None,
             allow_commands: true,
+            seed: fresh_seed(),
         }
     }
 
@@ -111,6 +115,7 @@ impl Engine {
             run: options.run_id.clone(),
             time: now(),
             platform: options.platform.clone().unwrap_or_else(|| std::env::consts::OS.into()),
+            seed: options.seed,
         });
         let mut summary = RunSummary::default();
         for (i, source) in flows.iter().enumerate() {
@@ -130,4 +135,10 @@ impl Engine {
         });
         summary
     }
+}
+
+/// A seed no two runs are likely to share: the time, mixed.
+pub fn fresh_seed() -> u64 {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    crate::vars::mix(nanos as u64, u64::from(std::process::id()))
 }

@@ -23,6 +23,11 @@ pub struct Vars {
     env: BTreeMap<String, Option<String>>,
     /// `rehearse.platform`, `rehearse.app`…
     given: BTreeMap<String, String>,
+    /// The flow's seed for random data.
+    pub seed: u64,
+    /// How many evaluations have drawn from it, shared by every copy of
+    /// these variables, so each draws on.
+    draws: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Vars {
@@ -34,6 +39,8 @@ impl Vars {
             hosts: None,
             env,
             given: BTreeMap::new(),
+            seed: 0,
+            draws: Default::default(),
         }
     }
 
@@ -119,7 +126,11 @@ impl Vars {
     /// `program` a whole script. What it does to `output` is not kept: see [`Vars::run_kept`].
     pub fn run(&self, code: &str, program: bool) -> Result<crate::script::Outcome, String> {
         let js = self.js.as_ref().ok_or("the script engine could not start")?;
-        js.run(code, &self.globals(), self.limit, program, self.hosts.clone())
+        let mut globals = self.globals();
+        // Each evaluation its own stream of the flow's seed: the same seed, the same draws, in order.
+        let draw = self.draws.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        globals.insert("__seed".into(), Value::from(mix(self.seed, draw) & 0xffff_ffff));
+        js.run(code, &globals, self.limit, program, self.hosts.clone())
     }
 
     /// The same, keeping `output` as the script left it, for the steps after.
@@ -383,4 +394,19 @@ fn given_value(v: &str) -> Value {
         "false" => Value::Bool(false),
         _ => Value::String(v.to_string()),
     }
+}
+
+/// Two numbers mixed into one (SplitMix64's finaliser): close inputs give
+/// unrelated outputs.
+pub fn mix(a: u64, b: u64) -> u64 {
+    let mut z = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// A flow's seed: the run's, and the flow's file, so one flow run again
+/// alone with the run's seed draws what it drew in the run.
+pub fn flow_seed(run: u64, file: &str) -> u64 {
+    file.bytes().fold(run, |s, b| mix(s, u64::from(b)))
 }

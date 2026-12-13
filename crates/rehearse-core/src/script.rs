@@ -49,6 +49,58 @@ pub struct Js {
     rt: Runtime,
 }
 
+/// `random`: made-up data from the flow's seed (`__seed`, set for each
+/// evaluation), so a run's seed makes the same data again. Mulberry32.
+const RANDOM: &str = r#"
+var random = (function () {
+  var state = null;
+  function next() {
+    if (state === null) state = (typeof __seed === 'number' ? __seed : 1) >>> 0;
+    state = (state + 0x6D2B79F5) >>> 0;
+    var t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function int(min, max) { return min + Math.floor(next() * (max - min + 1)); }
+  function pick(list) { return list[int(0, list.length - 1)]; }
+  function chars(n, from) { var s = ''; for (var i = 0; i < n; i++) s += from.charAt(int(0, from.length - 1)); return s; }
+  var first = ['Asha', 'Ben', 'Carla', 'Dmitri', 'Elif', 'Femi', 'Grace', 'Hiro', 'Ines', 'Jonas', 'Kemal', 'Lena',
+    'Mateo', 'Nadia', 'Omar', 'Priya', 'Quinn', 'Rosa', 'Sven', 'Tomoko', 'Uma', 'Victor', 'Wen', 'Yara', 'Zane'];
+  var last = ['Adeyemi', 'Berg', 'Costa', 'Dubois', 'Eriksen', 'Fischer', 'Garcia', 'Haddad', 'Ito', 'Jensen', 'Kowalski',
+    'Lindqvist', 'Moreau', 'Nakamura', 'Okafor', 'Patel', 'Rossi', 'Santos', 'Tanaka', 'Van Dijk', 'Weber', 'Yilmaz'];
+  var words = ['amber', 'basil', 'cedar', 'delta', 'ember', 'fable', 'grove', 'harbor', 'island', 'juniper', 'kettle',
+    'lantern', 'meadow', 'nectar', 'orchard', 'pebble', 'quartz', 'river', 'saffron', 'timber', 'umber', 'velvet'];
+  var digits = '0123456789', letters = 'abcdefghijklmnopqrstuvwxyz';
+  return {
+    /** A number from 0 up to 1, as Math.random. */
+    fraction: next,
+    /** A whole number from min to max, both included. */
+    int: int,
+    /** n digits, as text (the first never 0): random.number(8) is "40213377". */
+    number: function (n) { n = n || 6; return chars(1, '123456789') + chars(n - 1, digits); },
+    /** n lower-case letters. */
+    text: function (n) { return chars(n || 8, letters); },
+    /** One of a list. */
+    pick: pick,
+    firstName: function () { return pick(first); },
+    lastName: function () { return pick(last); },
+    name: function () { return pick(first) + ' ' + pick(last); },
+    /** An address at example.com, which no one receives mail at. */
+    email: function () { return pick(first).toLowerCase() + '.' + chars(6, letters + digits) + '@example.com'; },
+    /** A number in the range kept for fiction: +1 202 555 01xx. */
+    phone: function () { return '+120255501' + chars(2, digits); },
+    word: function () { return pick(words); },
+    words: function (n) { var w = []; for (var i = 0; i < (n || 3); i++) w.push(pick(words)); return w.join(' '); },
+    bool: function () { return next() < 0.5; },
+    uuid: function () {
+      var h = chars(32, '0123456789abcdef');
+      return h.slice(0, 8) + '-' + h.slice(8, 12) + '-4' + h.slice(13, 16) + '-' + '89ab'.charAt(int(0, 3)) + h.slice(17, 20) + '-' + h.slice(20);
+    }
+  };
+})();
+"#;
+
 impl std::fmt::Debug for Js {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Js")
@@ -107,6 +159,7 @@ impl Js {
             .map_err(|e| e.to_string())?;
             g.set("__http", http).map_err(|e| e.to_string())?;
             ctx.eval::<(), _>(PRELUDE).map_err(|e| caught(&ctx, e))?;
+            ctx.eval::<(), _>(RANDOM).map_err(|e| caught(&ctx, e))?;
             for (name, value) in globals {
                 let v = ctx.json_parse(value.to_string()).map_err(|e| caught(&ctx, e))?;
                 g.set(name.as_str(), v).map_err(|e| e.to_string())?;

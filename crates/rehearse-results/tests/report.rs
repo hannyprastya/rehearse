@@ -14,6 +14,7 @@ fn events() -> Vec<Event> {
             run: "r1".into(),
             time: "2026-12-12T10:00:00Z".into(),
             platform: "windows".into(),
+            seed: 42,
         },
         Event::FlowStarted {
             flow: 1,

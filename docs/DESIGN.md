@@ -324,6 +324,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 
 - **The engine** is QuickJS, inside the runner: nothing to install. A flow has one, from its first step to its last, sub-flows included. `output` carries what scripts make from one step to the next: `script` and `eval` keep what they leave in it; a `${…}` in a step's text sees it but does not change it.
 - **What a script has:** the flow's variables; `output`; `env` (the names the workspace allows) and `rehearse` (the given values); `http.get(url, { headers })`, `http.post(url, body, { headers })`, `http.put`, `http.patch`, `http.delete` and `http.request(url, { method, headers, body })`, each answering `{ ok, status, body, headers }` (a JSON body parsed); `json(text)`; and `console.log`, which goes to the step's log.
+- **Made-up data:** `random.email()` (at example.com), `random.name()`, `random.firstName()`, `random.lastName()`, `random.phone()` (+1 202 555 01xx, a range kept for fiction), `random.number(8)` (8 digits, as text), `random.text(8)` (letters), `random.int(1, 6)`, `random.pick([…])`, `random.word()`, `random.words(3)`, `random.bool()`, `random.uuid()` and `random.fraction()`. They come from the run's seed, which `run.json` and the report give: `rehearse test --seed 42` makes the same data again. Each flow draws from the seed and its file name, so one flow run again alone draws what it drew in the run.
 - **What it has not:** files, processes, modules, or the network but through `http`. A script past its time limit (`timeouts.script`, 10 s) fails its step with `script_error`, and a flow's scripts may hold 256 MB at most. Scripts run off the runner's own threads, so one waiting on `http` holds nothing else up.
 - **`check`** fails with `check_failed`, saying what the expression was; **`eval`** and **`script`** fail with `script_error`, saying what JavaScript said (`ReferenceError: total is not defined`).
 - **For anything bigger**, `run` starts a program in any language and takes what it prints.
@@ -423,7 +424,7 @@ platform: android                   # when more than one could run a flow here; 
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial` |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
