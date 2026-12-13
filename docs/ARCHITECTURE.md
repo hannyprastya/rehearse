@@ -378,7 +378,7 @@ Left out, on purpose:
 **Changes.**
 - A change touches one crate where it can. A change to a contract (a port, the protocol, the flow format) is its own pull request, with the reason written down.
 - Commits name what they touch, as CONTRIBUTING.md shows: `fix(core): …`, `feat(platform-android): …`.
-- `cargo xtask check` is what a change must pass. `cargo xtask driver` is the Dart side: it needs Flutter, and runs the driver's tests and the example app's flows.
+- `cargo xtask check` is what a change must pass, and CI (`.github/workflows/ci.yml`) runs it on Linux, Windows and macOS, with `cargo deny` (`deny.toml`). `cargo xtask driver` is the Dart side: it needs Flutter, and runs the driver's tests and the example app's flows; CI runs it on each desktop, and the Android flows on an emulator.
 
 ## How to Add…
 

@@ -62,7 +62,7 @@ What `rehearse test flows/sale.yaml` does, in order.
 9. **When a step fails**, the flow stops, and the step's bundle is written: the step, the error, the tree, the screen and the log. If the app has crashed or hung, the tree is the last one it gave.
 10. **End, however the flow ended.** The `teardown:` steps run, the apps stop, everything setup started stops, the ports opened to the device close, the device's settings go back, and the results are written. `rehearse test` exits 0 when every flow passed, 1 when one failed, 2 for a flow or a command it could not read, 3 when the machine was at fault (no device, an app that could not be started, a setup command that failed).
 
-**Who keeps time.** The core holds every deadline, never the driver, because an app that has hung cannot time itself out. A call to an app's driver that has no answer within 5 seconds (an action, 10) makes the app `hung`; the device's outside driver gets 30, since UIAutomator waits for an animation to end before it answers. The core watches each app's process, and a process that ends is `crashed`.
+**Who keeps time.** The core holds every deadline, never the driver, because an app that has hung cannot time itself out. A call to an app's driver that has no answer within 5 seconds (an action, 10) makes the app `hung`; the device's outside driver gets 30, since UIAutomator waits for an animation to end before it answers. The core watches each app's process, and a process that ends is `crashed`. While a step waits without touching an app (a `wait`, a `run` command, an `http` request asked again), the core pings each running app once a second, so one that hangs meanwhile is `hung` within seconds, and one whose connection goes is `crashed`, failing that step, not the next one to touch it.
 
 | Wait | Default | Changed by |
 | --- | --- | --- |
@@ -555,9 +555,12 @@ packages/
 skills/rehearse/SKILL.md      # the skill agents read
 docs/
 xtask/                        # cargo xtask check, deps, driver
+.github/workflows/ci.yml      # what a change must pass, on each OS and an Android emulator
+deny.toml                     # which licences and sources dependencies may have
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) lists the crates, what each may depend on, and how to add a step, a platform, a driver, a client or a report.
 
 - **Tests.** The core is tested against a fake driver and a fake device, with no app. The protocol's messages are shared vectors that the Rust crates and the Dart driver both run. The driver's parts (its reading of the tree, its input, the protocol, the offline gates) have unit tests under `flutter test`; the driver as a whole is tested by running Rehearse's flows against a real build of its example app (`packages/rehearse_driver/example`), on this desktop and, with one attached, an Android device, since `flutter test`'s fake clock and mocked HTTP can't hold the driver's socket. `cargo xtask driver` does both. Sessions and the MCP server are tested the same two ways: against the fakes, through a real pipe and a scripted MCP client; and against the example app, from a shell and over MCP.
+- **CI.** Every pull request runs `cargo xtask check` on Linux, Windows and macOS; `cargo deny` for known faults and licences that don't sit with AGPL-3.0 and MPL-2.0; the driver and the example's flows on each desktop (Linux under `xvfb`); and the Android flows on an emulator. Actions are pinned to a commit. Flows from a fork's pull request run with no secrets, as any code from a fork must.
 - **Versions.** The driver and the binary release together, and `hello` refuses a protocol version the runner doesn't speak, naming both.
