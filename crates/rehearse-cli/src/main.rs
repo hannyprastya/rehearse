@@ -136,6 +136,9 @@ struct DevicesArgs {
     /// For `start`: no window, as on a server.
     #[arg(long)]
     headless: bool,
+    /// For `start`: keep nothing, so several copies of one emulator can run side by side.
+    #[arg(long)]
+    read_only: bool,
 }
 
 #[derive(Debug, Args)]
@@ -377,7 +380,8 @@ async fn sharded(
                     return exit::MACHINE as i32;
                 }
             };
-            let mut sinks = match prep::result_sinks(&shard_dir) {
+            let made = std::fs::create_dir_all(&shard_dir);
+            let mut sinks = match made.map_err(|e| e.to_string()).and_then(|()| prep::result_sinks(&shard_dir)) {
                 Ok(s) => s,
                 Err(e) => {
                     eprintln!("[{n}] {e}");
@@ -434,9 +438,13 @@ async fn devices(a: DevicesArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("start") => {
-            let log = std::env::temp_dir().join("rehearse-emulator.log");
+            // One log each: an emulator already running keeps its own open.
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+            let log = std::env::temp_dir().join(format!("rehearse-emulator-{stamp}.log"));
             eprintln!("starting the emulator: this takes a minute or two");
-            match rehearse_platform_android::emulator::start(a.name.as_deref(), a.create, a.headless, &log).await {
+            match rehearse_platform_android::emulator::start(a.name.as_deref(), a.create, a.headless, a.read_only, &log)
+                .await
+            {
                 Ok(serial) => {
                     println!("{serial}");
                     ExitCode::SUCCESS

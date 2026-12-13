@@ -357,3 +357,29 @@ fn android_two_people_on_two_phones() {
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     assert!(text(&o).contains("could be any of"), "{}", text(&o));
 }
+
+#[test]
+#[ignore = "needs the example's APK and two Android devices or emulators: cargo xtask driver"]
+fn android_a_suite_split_across_two_phones() {
+    let _device = device();
+    let adb = rehearse_platform_android::Adb::find().expect("adb");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    if rt.block_on(adb.devices()).unwrap_or_default().len() < 2 {
+        eprintln!("note: one Android device attached, so the suite was not split");
+        return;
+    }
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path().to_str().unwrap();
+    let o = rehearse(&example(), &["test", "--shards", "2", "flows/android", "--output", output]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let run_dir = only_run(out.path());
+    let mut flows = 0;
+    for shard in ["shard-1", "shard-2"] {
+        let run: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(run_dir.join(shard).join("run.json")).unwrap()).unwrap();
+        let n = run["flows"].as_array().unwrap().len();
+        assert!(n > 0, "{shard} ran flows");
+        flows += n;
+    }
+    assert_eq!(flows, 8, "every flow once, between the two");
+}

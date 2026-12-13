@@ -430,7 +430,7 @@ platform: android                   # when more than one could run a flow here; 
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
 | `rehearse devices restore` | Puts back what runs that were killed left on attached devices: a lock, animations, airplane mode |
-| `rehearse devices start [name]` | Boots an Android emulator (the one named, else the first the SDK has) and waits until Android has started, then prints its serial. `--create` makes one, named `rehearse`, from the newest system image installed when there is none; `--headless` gives it no window |
+| `rehearse devices start [name]` | Boots an Android emulator (the one named, else the first the SDK has) and waits until Android has started, then prints its serial. `--create` makes one, named `rehearse`, from the newest system image installed when there is none; `--headless` gives it no window; `--read-only` keeps nothing, so several copies of one emulator run side by side (for `--shards`) |
 | `rehearse inspect <flow>` | Starts the app, prints its tree, then what changes while you use it, until Ctrl-C: for writing a flow by hand |
 | `rehearse session start <flow>` | Starts a session from a flow's apps, devices and setup (not its steps), and leaves it running. Takes `--platform`, `--var`, `--workspace`, `--output` |
 | `rehearse session stop`, `rehearse session list` | Ends a session; lists those running for the workspace |

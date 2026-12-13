@@ -104,7 +104,13 @@ fn create(adb: &Adb) -> Result<String, String> {
 /// Boots the emulator `name` (else the first there is; with `make`, one made
 /// when there is none), with no window when `headless`, and waits until
 /// Android has started. Gives its serial. Its output goes to `log`.
-pub async fn start(name: Option<&str>, make: bool, headless: bool, log: &Path) -> Result<String, String> {
+pub async fn start(
+    name: Option<&str>,
+    make: bool,
+    headless: bool,
+    read_only: bool,
+    log: &Path,
+) -> Result<String, String> {
     let adb = Adb::find().ok_or("no adb: install the Android SDK's platform-tools")?;
     let avds = list(&adb)?;
     let name = match name {
@@ -125,6 +131,10 @@ pub async fn start(name: Option<&str>, make: bool, headless: bool, log: &Path) -
     let mut args = vec!["-avd".to_string(), name.clone(), "-no-boot-anim".into(), "-no-snapshot-save".into()];
     if headless {
         args.extend(["-no-window".into(), "-no-audio".into()]);
+    }
+    // Several copies of one emulator run side by side only when each keeps nothing.
+    if read_only {
+        args.push("-read-only".into());
     }
     let file = std::fs::File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
     let emulator = emulator_program(&adb)?;
