@@ -200,3 +200,116 @@ fn started_by_hand_the_app_runs_without_the_driver() {
     child.wait().ok();
     assert!(still_running, "the app exited on its own");
 }
+
+/// The ref the tree gives the element whose line holds `marker`.
+fn ref_of(tree: &str, marker: &str) -> String {
+    let line = tree.lines().find(|l| l.contains(marker)).unwrap_or_else(|| panic!("no `{marker}` in:\n{tree}"));
+    line.split_whitespace().next().unwrap().to_string()
+}
+
+#[test]
+#[ignore = "needs the example app built with Flutter: cargo xtask driver"]
+fn a_session_from_the_shell_explores_the_real_app_and_its_flow_replays() {
+    let ws = workspace("screenshots: failures\n", &[("start", "  - wait: 1ms\n")]);
+    let dir = ws.path();
+    let o = rehearse(dir, &["session", "start", "flows/start.yaml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("started on"), "{}", text(&o));
+
+    let tree = text(&rehearse(dir, &["tree"]));
+    let pin = ref_of(&tree, "id=pin");
+    let sign_in = ref_of(&tree, "id=signIn");
+    let o = rehearse(dir, &["setText", &pin, "1234"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains(&format!("~ {pin} textField")), "a changed element is marked: {}", text(&o));
+    let o = rehearse(dir, &["tap", &sign_in]);
+    assert!(text(&o).contains("Welcome back"), "{}", text(&o));
+    let o = rehearse(dir, &["do", "see: { text: Nobody here }", "--json"]);
+    assert_eq!(o.status.code(), Some(1), "a failed step exits 1: {}", text(&o));
+    let report: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(report["failure"]["code"], "no_match");
+    let o = rehearse(dir, &["screenshot", "--out", "shot.png"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(&std::fs::read(dir.join("shot.png")).unwrap()[..4], b"\x89PNG");
+
+    let o = rehearse(dir, &["steps", "--out", "flows/recorded.yaml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let recorded = std::fs::read_to_string(dir.join("flows/recorded.yaml")).unwrap();
+    assert!(
+        recorded.contains("id: pin") && recorded.contains("id: signIn") && !recorded.contains("ref:"),
+        "{recorded}"
+    );
+
+    // The recorded flow, from a fresh start; the session is stopped first, and says so.
+    let o = rehearse(dir, &["test", "flows/recorded.yaml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("first, so the flows start fresh"), "{}", text(&o));
+    assert!(text(&rehearse(dir, &["session", "list"])).contains("No session is running"));
+}
+
+/// A client speaking MCP to `rehearse mcp`, a line each way.
+struct Mcp {
+    child: std::process::Child,
+    out: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+    next: u64,
+}
+
+impl Mcp {
+    fn start(dir: &Path) -> Mcp {
+        use std::io::BufRead;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rehearse"))
+            .arg("mcp")
+            .current_dir(dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        Mcp { child, out, next: 0 }
+    }
+    fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        use std::io::Write;
+        self.next += 1;
+        let msg = serde_json::json!({ "jsonrpc": "2.0", "id": self.next, "method": method, "params": params });
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+        let line = self.out.next().unwrap().unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+    fn tool(&mut self, name: &str, args: serde_json::Value) -> (bool, String, serde_json::Value) {
+        let v = self.request("tools/call", serde_json::json!({ "name": name, "arguments": args }));
+        let r = v["result"].clone();
+        let text = r["content"][0]["text"].as_str().unwrap_or_default().to_string();
+        (r["isError"].as_bool().unwrap_or(false), text, r)
+    }
+}
+
+#[test]
+#[ignore = "needs the example app built with Flutter: cargo xtask driver"]
+fn an_agent_over_mcp_explores_the_real_app_and_its_flow_replays() {
+    let ws = workspace("screenshots: failures\n", &[("start", "  - wait: 1ms\n")]);
+    let mut c = Mcp::start(ws.path());
+    let init = c.request("initialize", serde_json::json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }));
+    assert_eq!(init["result"]["serverInfo"]["name"], "rehearse");
+
+    let (err, started, _) = c.tool("start_app", serde_json::json!({ "flow": "flows/start.yaml" }));
+    assert!(!err, "{started}");
+    let pin = ref_of(&started, "id=pin");
+    let (err, out, _) =
+        c.tool("step", serde_json::json!({ "step": format!("setText: {{ ref: {pin}, to: \"1234\" }}") }));
+    assert!(!err, "{out}");
+    let (err, out, _) = c.tool("step", serde_json::json!({ "step": "tap: { id: signIn }" }));
+    assert!(!err && out.contains("Welcome back"), "{out}");
+    let (_, _, shot) = c.tool("screenshot", serde_json::json!({}));
+    assert_eq!(shot["content"][0]["type"], "image", "{shot}");
+    let (err, flow, _) = c.tool("steps_so_far", serde_json::json!({}));
+    assert!(!err && flow.contains("id: pin"), "{flow}");
+    std::fs::write(ws.path().join("flows/recorded.yaml"), &flow).unwrap();
+    let (err, out, _) = c.tool("run_flow", serde_json::json!({ "path": "flows/recorded.yaml" }));
+    assert!(!err && out.contains("1 passed, 0 failed"), "{out}");
+
+    drop(c.child.stdin.take());
+    let status = c.child.wait().unwrap();
+    assert!(status.success(), "the server ends when its input does");
+}

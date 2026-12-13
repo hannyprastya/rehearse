@@ -14,7 +14,12 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 regex.workspace = true
+async-trait.workspace = true
 rehearse-core.workspace = true
+rehearse-host.workspace = true
+rehearse-mcp.workspace = true
+rehearse-process.workspace = true
+rehearse-protocol.workspace = true
 rehearse-flow.workspace = true
 rehearse-platform-desktop.workspace = true
 rehearse-platform-android.workspace = true

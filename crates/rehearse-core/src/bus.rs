@@ -20,6 +20,11 @@ impl Bus {
         Self { sinks, secrets: Vec::new(), errors: Vec::new() }
     }
 
+    /// Another subscriber, from now on. It sees events masked, as the others do.
+    pub fn add_sink(&mut self, sink: Box<dyn Sink>) {
+        self.sinks.push(sink);
+    }
+
     /// Values to show as `***` from now on.
     pub fn add_secret(&mut self, value: &str) {
         if !value.is_empty() && !self.secrets.iter().any(|s| s == value) {

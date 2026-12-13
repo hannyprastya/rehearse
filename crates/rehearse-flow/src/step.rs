@@ -63,6 +63,41 @@ steps! {
     "system" => System,
 }
 
+impl StepKind {
+    /// The selectors this step holds itself (not those of the steps it holds,
+    /// except a `system:` step's one), so they can be read or rewritten.
+    pub fn selectors_mut(&mut self) -> Vec<&mut Selector> {
+        let mut out: Vec<&mut Selector> = Vec::new();
+        match self {
+            StepKind::Tap(a) => out.push(&mut a.selector),
+            StepKind::DoubleTap(a) => out.push(&mut a.selector),
+            StepKind::LongPress(a) => out.push(&mut a.selector),
+            StepKind::Swipe(a) => out.extend(a.from.as_mut()),
+            StepKind::Scroll(a) => {
+                out.push(&mut a.area);
+                out.extend(a.until.as_mut());
+            }
+            StepKind::SetText(a) => out.push(&mut a.selector),
+            StepKind::See(a) => out.push(&mut a.selector),
+            StepKind::NotSee(a) => out.push(&mut a.selector),
+            StepKind::Read(a) => out.push(&mut a.selector),
+            StepKind::System(System::Step(inner)) => out.extend(inner.kind.selectors_mut()),
+            StepKind::Type(_)
+            | StepKind::Erase(_)
+            | StepKind::Key(_)
+            | StepKind::Screenshot(_)
+            | StepKind::Wait(_)
+            | StepKind::Network(_)
+            | StepKind::Run(_)
+            | StepKind::Repeat(_)
+            | StepKind::Retry(_)
+            | StepKind::System(System::Pin(_)) => {}
+        }
+        out.retain(|s| !s.is_empty());
+        out
+    }
+}
+
 fn unknown_verb(verb: &str) -> String {
     let nearest = StepKind::VERBS
         .iter()

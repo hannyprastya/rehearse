@@ -1,0 +1,169 @@
+//! What every command that runs something builds the same way: the
+//! workspace, the flows, the devices, the engine, the results folder and its
+//! sinks, the run's options.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rehearse_core::{Engine, FlowSource, RunOptions};
+use rehearse_flow::Workspace;
+use rehearse_ports::{Device, Sink};
+
+/// The workspace and the folder paths are read from.
+pub fn load_workspace(given: Option<&Path>) -> Result<(Workspace, PathBuf), String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let file = match given {
+        Some(f) => Some(if f.is_absolute() { f.to_path_buf() } else { cwd.join(f) }),
+        None => cwd.ancestors().map(|d| d.join(Workspace::FILE)).find(|p| p.is_file()),
+    };
+    match file {
+        None => Ok((Workspace::default(), cwd)),
+        Some(f) => {
+            let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+            let ws = Workspace::from_yaml(&text).map_err(|e| format!("{}: {e}", f.display()))?;
+            let base = f.parent().map(Path::to_path_buf).unwrap_or(cwd);
+            Ok((ws, base))
+        }
+    }
+}
+
+/// Reads every flow; returns the flows, and every error with its file.
+pub fn read_flows(files: &[PathBuf], base: &Path) -> (Vec<FlowSource>, Vec<String>) {
+    let mut flows = Vec::new();
+    let mut errors = Vec::new();
+    for f in files {
+        let shown = f.strip_prefix(base).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        match std::fs::read_to_string(f) {
+            Err(e) => errors.push(format!("{shown}: {e}")),
+            Ok(text) => match rehearse_flow::Flow::from_yaml(&text) {
+                Ok(flow) => flows.push(FlowSource { file: shown, flow }),
+                Err(e) => errors.push(format!("{shown}: {e}")),
+            },
+        }
+    }
+    (flows, errors)
+}
+
+/// Flows from files or folders (the workspace's `flows` when none), read and
+/// checked, with the workspace's tags applied.
+pub fn flows(paths: &[PathBuf], ws: &Workspace, base: &Path) -> Result<Vec<FlowSource>, String> {
+    let files = crate::find::flow_files(paths, ws, base)?;
+    let (flows, errors) = read_flows(&files, base);
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    Ok(flows
+        .into_iter()
+        .filter(|f| ws.include_tags.is_empty() || f.flow.tags.iter().any(|t| ws.include_tags.contains(t)))
+        .filter(|f| !f.flow.tags.iter().any(|t| ws.exclude_tags.contains(t)))
+        .collect())
+}
+
+/// `--var name=value`, each checked.
+pub fn parse_vars(given: &[String]) -> Result<BTreeMap<String, String>, String> {
+    let mut vars = BTreeMap::new();
+    for v in given {
+        let Some((k, val)) = v.split_once('=') else { return Err(format!("--var {v}: write it as name=value")) };
+        rehearse_flow::steps::check_variable_name(k).map_err(|e| format!("--var {v}: {e}"))?;
+        vars.insert(k.to_string(), val.to_string());
+    }
+    Ok(vars)
+}
+
+/// `--platform`, else the workspace's; checked.
+pub fn platform(given: Option<&str>, ws: &Workspace) -> Result<Option<String>, String> {
+    let p = given.map(String::from).or_else(|| ws.platform.clone());
+    if let Some(p) = p.as_deref().filter(|p| !Workspace::PLATFORMS.contains(p)) {
+        return Err(format!("--platform {p}: one of {}", Workspace::PLATFORMS.join(", ")));
+    }
+    Ok(p)
+}
+
+/// This machine, and the Android devices attached when a flow has an Android
+/// build (asking starts adb's server, so only then).
+pub async fn devices_for(flows: &[FlowSource]) -> Vec<Arc<dyn Device>> {
+    let mut devices: Vec<Arc<dyn Device>> = vec![Arc::new(rehearse_platform_desktop::Desktop::this_machine())];
+    if flows.iter().any(|f| f.flow.all_apps().values().any(|a| a.android.is_some())) {
+        for d in rehearse_platform_android::AndroidDevice::connected().await {
+            devices.push(Arc::new(d));
+        }
+    }
+    devices
+}
+
+/// The flows that could run on more than one platform here, with none chosen: never a guess.
+pub fn unclear(devices: &[Arc<dyn Device>], flows: &[FlowSource], platform: Option<&str>) -> Vec<String> {
+    flows
+        .iter()
+        .filter_map(|f| match rehearse_core::choose_device(devices, &f.flow, platform) {
+            Err(e @ rehearse_core::Choice::Ambiguous(_)) => Some(format!("{}: {e}", f.file)),
+            _ => None,
+        })
+        .collect()
+}
+
+pub async fn engine(devices: Vec<Arc<dyn Device>>) -> Result<Engine, String> {
+    let hub = rehearse_remote::RemoteHub::bind().await.map_err(|e| e.to_string())?;
+    Ok(Engine::new(hub, devices))
+}
+
+fn run_id() -> String {
+    let now = time::OffsetDateTime::now_utc();
+    format!(
+        "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
+        now.year(),
+        u8::from(now.month()),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    )
+}
+
+/// A folder for a run's results, new.
+pub fn run_folder(root: &Path) -> Result<(String, PathBuf), String> {
+    let base = run_id();
+    for n in 0..100 {
+        let id = if n == 0 { base.clone() } else { format!("{base}-{n}") };
+        let dir = root.join(&id);
+        if !dir.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("can't make {}: {e}", dir.display()))?;
+            return Ok((id, dir));
+        }
+    }
+    Err("too many runs this second".into())
+}
+
+/// The sinks that write a run's results into its folder.
+pub fn result_sinks(dir: &Path) -> Result<Vec<Box<dyn Sink>>, String> {
+    let jsonl = rehearse_results::JsonlSink::create(&dir.join("events.jsonl"))
+        .map_err(|e| format!("can't write results in {}: {e}", dir.display()))?;
+    Ok(vec![
+        Box::new(jsonl),
+        Box::new(rehearse_results::ArtifactSink::new(dir)),
+        Box::new(rehearse_results::ReportSink::new(dir)),
+    ])
+}
+
+/// A run's options, with the environment variables the workspace allows.
+pub fn options(
+    ws: Workspace,
+    base: PathBuf,
+    platform: Option<String>,
+    vars: BTreeMap<String, String>,
+    run: String,
+) -> RunOptions {
+    let env: BTreeMap<String, Option<String>> = ws.env.iter().map(|n| (n.clone(), std::env::var(n).ok())).collect();
+    let mut options = RunOptions::new(ws, base);
+    options.platform = platform;
+    options.vars = vars;
+    options.env = env;
+    options.run_id = run;
+    options
+}
+
+/// Where a workspace's results go.
+pub fn output(given: Option<&Path>, ws: &Workspace, base: &Path) -> PathBuf {
+    given.map(Path::to_path_buf).unwrap_or_else(|| base.join(&ws.output))
+}

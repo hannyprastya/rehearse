@@ -475,13 +475,18 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "rehearse-cli"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
  "clap",
  "regex",
  "rehearse-core",
  "rehearse-flow",
+ "rehearse-host",
+ "rehearse-mcp",
  "rehearse-platform-android",
  "rehearse-platform-desktop",
  "rehearse-ports",
+ "rehearse-process",
+ "rehearse-protocol",
  "rehearse-remote",
  "rehearse-results",
  "serde_json",
@@ -530,6 +535,37 @@ dependencies = [
  "serde_yaml_ng",
  "strsim",
  "thiserror",
+]
+
+[[package]]
+name = "rehearse-host"
+version = "0.0.1"
+dependencies = [
+ "rehearse-core",
+ "rehearse-flow",
+ "rehearse-ports",
+ "rehearse-protocol",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "rehearse-mcp"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "rehearse-core",
+ "rehearse-flow",
+ "rehearse-ports",
+ "rehearse-protocol",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

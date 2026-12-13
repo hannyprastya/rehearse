@@ -71,6 +71,10 @@ pub(crate) struct FlowRun<'r> {
     pub device: Option<Arc<dyn Device>>,
     /// The device's PIN, as `devices:` declares it.
     pub pin: Option<String>,
+    /// In a session: the names the session gave elements (`e12`).
+    pub refs: crate::view::Refs,
+    /// The variables steps captured, by name, in order: a recorded step types `${name}` for their values.
+    pub captured: Vec<String>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -115,24 +119,7 @@ pub(crate) async fn run_flow(
     let flow = &source.flow;
     bus.emit(Event::FlowStarted { flow: index, name: flow.name.clone(), file: source.file.clone(), time: now() });
 
-    let mut run = FlowRun {
-        engine,
-        opts,
-        bus,
-        index,
-        flow,
-        slug: slug(index, &flow.name),
-        platform: String::new(),
-        opened: None,
-        device: None,
-        pin: None,
-        apps: BTreeMap::new(),
-        vars: Vars::new(opts.env.clone()),
-        started: Vec::new(),
-        pending: Vec::new(),
-        step_logs: Vec::new(),
-        app_error: None,
-    };
+    let mut run = FlowRun::new(engine, opts, bus, index, flow);
 
     let (status, failure) = match run.prepare(&source.file).await {
         Err(f) => (FlowStatus::Error, Some(f)),
@@ -164,9 +151,40 @@ pub(crate) async fn run_flow(
     status
 }
 
+impl<'r> FlowRun<'r> {
+    pub(crate) fn new(
+        engine: &'r Engine,
+        opts: &'r RunOptions,
+        bus: &'r mut Bus,
+        index: usize,
+        flow: &'r Flow,
+    ) -> Self {
+        FlowRun {
+            engine,
+            opts,
+            bus,
+            index,
+            flow,
+            slug: slug(index, &flow.name),
+            platform: String::new(),
+            opened: None,
+            device: None,
+            pin: None,
+            apps: BTreeMap::new(),
+            vars: Vars::new(opts.env.clone()),
+            started: Vec::new(),
+            pending: Vec::new(),
+            step_logs: Vec::new(),
+            app_error: None,
+            refs: crate::view::Refs::default(),
+            captured: Vec::new(),
+        }
+    }
+}
+
 impl FlowRun<'_> {
     /// Everything before the first step: variables, the device, setup, the apps.
-    async fn prepare(&mut self, file: &str) -> Result<(), Failure> {
+    pub(crate) async fn prepare(&mut self, file: &str) -> Result<(), Failure> {
         self.set_variables(file)?;
         let device = self.choose_device()?;
         self.platform = device.platform().to_string();
@@ -265,6 +283,9 @@ impl FlowRun<'_> {
 
     /// Sets a variable a step captured; a secret's value is masked from now on.
     pub fn capture(&mut self, name: &str, value: serde_json::Value) {
+        if !self.captured.iter().any(|c| c == name) {
+            self.captured.push(name.to_string());
+        }
         if self.opts.workspace.secrets.iter().any(|s| s == name) {
             self.bus.add_secret(&vars::to_text(&value));
         }
@@ -415,7 +436,7 @@ impl FlowRun<'_> {
     }
 
     /// The end, however the flow ended: apps stop, then what setup started.
-    async fn finish(&mut self) {
+    pub(crate) async fn finish(&mut self) {
         self.report_events(None);
         let apps = std::mem::take(&mut self.apps);
         for (name, app) in apps.into_iter().rev() {

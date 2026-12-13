@@ -113,6 +113,29 @@ impl Texts {
         None
     }
 
+    /// The key whose words, in this language, are what an element shows:
+    /// only when exactly one key gives them (with placeholders, any value in
+    /// their place). The way back from the screen to a `t:` selector.
+    pub fn key_for(&self, shown: &str, locale: Option<&str>) -> Option<String> {
+        let map = self.pick(locale)?;
+        let shown = shown.trim();
+        let exact: Vec<&String> = map.iter().filter(|(_, w)| w.trim() == shown).map(|(k, _)| k).collect();
+        match exact.as_slice() {
+            [one] => return Some((*one).clone()),
+            [] => {}
+            _ => return None,
+        }
+        let mut fits = map
+            .iter()
+            .filter(|(_, w)| w.contains('{'))
+            .filter(|(k, _)| self.matcher(k, locale).is_ok_and(|r| r.is_match(shown)))
+            .map(|(k, _)| k.clone());
+        match (fits.next(), fits.next()) {
+            (Some(k), None) => Some(k),
+            _ => None,
+        }
+    }
+
     /// A pattern matching what the key shows on screen.
     pub fn matcher(&self, key: &str, locale: Option<&str>) -> Result<Regex, String> {
         let Some(map) = self.pick(locale) else {

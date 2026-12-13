@@ -32,6 +32,9 @@ pub struct RunOptions {
     pub run_id: String,
     /// Becomes true to stop the run (Ctrl-C). What has started is still put back.
     pub cancel: Option<watch::Receiver<bool>>,
+    /// Whether `run` steps may start programs. Off in a session an agent opened
+    /// over MCP, where what the app shows could ask for one.
+    pub allow_commands: bool,
 }
 
 impl RunOptions {
@@ -44,6 +47,7 @@ impl RunOptions {
             env: BTreeMap::new(),
             run_id: "run".into(),
             cancel: None,
+            allow_commands: true,
         }
     }
 

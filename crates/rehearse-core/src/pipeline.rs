@@ -34,6 +34,15 @@ pub(crate) struct Done {
 
 pub(crate) type StepResult = Result<Done, Failure>;
 
+/// How a step went, once it is over.
+#[derive(Debug, Clone)]
+pub(crate) struct StepOutcome {
+    pub status: StepStatus,
+    /// The element it acted on, described.
+    pub element: Option<String>,
+    pub failure: Option<Failure>,
+}
+
 /// What a wait wants of a selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Want {
@@ -92,6 +101,15 @@ impl FlowRun<'_> {
     }
 
     async fn run_step(&mut self, step: &Step, path: StepPath) -> Result<(), Failure> {
+        let outcome = self.take_step(step, path).await;
+        match (outcome.status, outcome.failure) {
+            (StepStatus::Failed, Some(f)) => Err(f),
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes one step, with everything around it, and says how it went.
+    pub(crate) async fn take_step(&mut self, step: &Step, path: StepPath) -> StepOutcome {
         let started = Instant::now();
         let app = if needs_app(&step.kind) || step.on.is_some() { self.app_name(step).ok() } else { None };
         let system = matches!(step.kind, StepKind::System(_));
@@ -109,6 +127,13 @@ impl FlowRun<'_> {
         let result: StepResult = async {
             if self.opts.cancelled() {
                 return Err(fail(ErrorCode::Internal, "the run was stopped"));
+            }
+            if matches!(step.kind, StepKind::Run(_)) && !self.opts.allow_commands {
+                return Err(fail(
+                    ErrorCode::Unsupported,
+                    "this session may not start programs: put the `run` step in a flow file and run it with \
+                     `rehearse test`, or start `rehearse mcp` with --allow-commands",
+                ));
             }
             if system {
                 self.ensure_system().await?;
@@ -159,13 +184,10 @@ impl FlowRun<'_> {
             status,
             duration_ms: started.elapsed().as_millis() as u64,
             unsettled,
-            element,
+            element: element.clone(),
             failure: failure.clone(),
         });
-        match (status, failure) {
-            (StepStatus::Failed, Some(f)) => Err(f),
-            _ => Ok(()),
-        }
+        StepOutcome { status, element, failure }
     }
 
     /// Which app a step is for.
@@ -292,7 +314,7 @@ impl FlowRun<'_> {
         Ok(tree)
     }
 
-    fn match_cx(&self, app: &str) -> (Option<crate::texts::Texts>, Option<String>) {
+    pub(crate) fn match_cx(&self, app: &str) -> (Option<crate::texts::Texts>, Option<String>) {
         let a = self.apps.get(app);
         (a.and_then(|a| a.texts.clone()), a.and_then(|a| a.driver.hello().locale.clone()))
     }
@@ -314,6 +336,9 @@ impl FlowRun<'_> {
         timeout: Duration,
     ) -> Result<Option<Element>, Failure> {
         let deadline = Instant::now() + timeout;
+        if let Some(r) = &sel.reference {
+            return self.wait_for_ref(app, r, want, deadline).await;
+        }
         let sel = self.resolve_selector(sel)?;
         let (texts, locale) = self.match_cx(app);
         let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
@@ -370,6 +395,54 @@ impl FlowRun<'_> {
                 });
             }
             self.wait_change(app, deadline).await;
+        }
+    }
+
+    /// The same for a session's ref: the element it names is on screen now,
+    /// or it is `stale_ref` at once (a ref names what a tree showed, so there
+    /// is nothing to wait for); for `notSee`, until it has gone.
+    async fn wait_for_ref(
+        &mut self,
+        app: &str,
+        r: &str,
+        want: Want,
+        deadline: Instant,
+    ) -> Result<Option<Element>, Failure> {
+        loop {
+            let tree = self.tree(app).await?;
+            let found = match self.refs.find(app, r, &tree) {
+                Ok(e) => e.cloned(),
+                Err(crate::view::RefError::Unknown) => {
+                    return Err(fail(
+                        ErrorCode::StaleRef,
+                        format!("no element is called `{r}`: read the tree again for the names it has now"),
+                    ));
+                }
+                Err(crate::view::RefError::OtherApp(other)) => {
+                    return Err(fail(
+                        ErrorCode::BadFlow,
+                        format!("`{r}` is an element of app `{other}`, and this step is on `{app}`"),
+                    ));
+                }
+            };
+            match (want, found) {
+                (Want::None, None) => return Ok(None),
+                (Want::None, Some(e)) if Instant::now() >= deadline => {
+                    return Err(Failure {
+                        code: ErrorCode::CheckFailed,
+                        message: format!("`{r}` still shows, after the step's whole timeout"),
+                        nearest: vec![select::describe(&e)],
+                    });
+                }
+                (Want::None, Some(_)) => self.wait_change(app, deadline).await,
+                (_, Some(e)) => return Ok(Some(e)),
+                (_, None) => {
+                    return Err(fail(
+                        ErrorCode::StaleRef,
+                        format!("`{r}` is no longer on screen: read the tree again"),
+                    ));
+                }
+            }
         }
     }
 

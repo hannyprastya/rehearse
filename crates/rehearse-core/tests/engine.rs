@@ -731,3 +731,135 @@ async fn the_systems_screens_may_be_slow_without_counting_as_hung() {
     let msg = c.failure_message();
     assert!(msg.starts_with("internal:") && msg.contains("device's screens gave no answer in 30s"), "{msg}");
 }
+
+// Sessions: the same run, one step at a time.
+
+fn session_source(yaml: &str) -> FlowSource {
+    FlowSource { file: "flow.yaml".into(), flow: Flow::from_yaml(yaml).unwrap() }
+}
+
+fn step(yaml: &str) -> rehearse_flow::Step {
+    serde_yaml_ng::from_str(yaml).unwrap_or_else(|e| panic!("{e}: {yaml}"))
+}
+
+#[tokio::test]
+async fn a_session_takes_steps_one_at_a_time_and_names_elements_by_ref() {
+    let r = rig();
+    let c = Collect::default();
+    let bus = Bus::new(vec![Box::new(c.clone())]);
+    let s = r.engine.start_session(session_source(&flow("  - wait: 1ms\n")), options(), bus).await.unwrap();
+    assert_eq!(s.info().apps, ["app"]);
+
+    let lines = s.tree(None).await.unwrap();
+    let pin = lines.iter().find(|l| l.contains("id=pin")).unwrap();
+    let pin_ref = pin.split_whitespace().next().unwrap().to_string();
+    let sign_in =
+        lines.iter().find(|l| l.contains("id=signIn")).unwrap().split_whitespace().next().unwrap().to_string();
+
+    let typed = s.step(step(&format!("setText: {{ ref: {pin_ref}, to: \"1234\" }}"))).await.unwrap();
+    assert_eq!(typed.status, StepStatus::Passed, "{typed:?}");
+    let tapped = s.step(step(&format!("tap: {{ ref: {sign_in} }}"))).await.unwrap();
+    assert_eq!(tapped.status, StepStatus::Passed, "{tapped:?}");
+    assert!(tapped.changes.iter().any(|l| l.starts_with("+ ") && l.contains("Welcome back")), "{:?}", tapped.changes);
+    assert!(tapped.changes.iter().any(|l| l.starts_with("- ") && l.contains("id=signIn")), "{:?}", tapped.changes);
+
+    // The sign-in button is gone, so its ref no longer names anything on screen.
+    let stale = s.step(step(&format!("tap: {{ ref: {sign_in} }}"))).await.unwrap();
+    assert_eq!(stale.status, StepStatus::Failed);
+    assert_eq!(stale.failure.unwrap().code, ErrorCode::StaleRef);
+    // A failed step leaves the session running.
+    let seen = s.step(step("see: { text: Welcome back }")).await.unwrap();
+    assert_eq!(seen.status, StepStatus::Passed);
+
+    let flow_yaml = s.steps().await.unwrap();
+    let recorded = Flow::from_yaml(&flow_yaml).unwrap_or_else(|e| panic!("{e}\n{flow_yaml}"));
+    assert_eq!(recorded.steps.len(), 3, "the failed step is not recorded:\n{flow_yaml}");
+    assert!(
+        flow_yaml.contains("id: pin") && flow_yaml.contains("id: signIn"),
+        "refs written as selectors:\n{flow_yaml}"
+    );
+    assert!(!flow_yaml.contains("ref:"), "{flow_yaml}");
+
+    s.stop().await;
+    assert!(!s.is_alive());
+    assert_eq!(r.device.log(), ["clear app.exe", "launch app", "stop app"]);
+    assert!(matches!(c.events().last(), Some(Event::RunFinished { .. })), "the results are written at the end");
+}
+
+#[tokio::test]
+async fn a_recorded_session_types_what_it_read_as_the_variable() {
+    let r = rig();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    s.step(step("setText: { id: pin, to: \"1234\" }")).await.unwrap();
+    let read = s.step(step("read: { id: pin, as: code }")).await.unwrap();
+    assert_eq!(read.status, StepStatus::Passed, "{read:?}");
+    s.step(step("setText: { id: pin, to: \"\" }")).await.unwrap();
+    s.step(step("setText: { id: pin, to: \"1234\" }")).await.unwrap();
+    let yaml = s.steps().await.unwrap();
+    assert!(
+        yaml.contains("to: '${code}'") || yaml.contains("to: \"${code}\"") || yaml.contains("to: ${code}"),
+        "{yaml}"
+    );
+    assert_eq!(
+        yaml.matches("code").count(),
+        2,
+        "the first 1234 was typed before anything was read:
+{yaml}"
+    );
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_start_says_why_and_leaves_nothing_running() {
+    let r = rig_with(|_| None);
+    let mut o = options();
+    o.workspace.timeouts.launch = rehearse_flow::Dur(Duration::from_millis(300));
+    let e =
+        r.engine.start_session(session_source(&flow("  - wait: 1ms\n")), o, Bus::new(Vec::new())).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotConnected);
+    assert_eq!(r.device.log(), ["clear app.exe", "launch app", "stop app"]);
+}
+
+#[tokio::test]
+async fn dropping_a_session_ends_it_as_stop_would() {
+    let r = rig();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    drop(s);
+    for _ in 0..50 {
+        if r.device.log().contains(&"stop app".to_string()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(r.device.log(), ["clear app.exe", "launch app", "stop app"]);
+}
+
+#[tokio::test]
+async fn a_session_shows_the_systems_screens_and_the_device_picture() {
+    let (r, _system) = rig_with_system();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let lines = s.tree(Some("system".into())).await.unwrap();
+    assert!(lines.iter().any(|l| l.contains("id=signIn")), "{lines:?}");
+    let r1 = lines.iter().find(|l| l.contains("id=signIn")).unwrap().split_whitespace().next().unwrap().to_string();
+    let wrong_app = s.step(step(&format!("tap: {{ ref: {r1} }}"))).await.unwrap();
+    assert_eq!(wrong_app.failure.unwrap().code, ErrorCode::BadFlow, "a system ref used on the app");
+    let ok = s.step(step(&format!("system: {{ tap: {{ ref: {r1} }} }}"))).await.unwrap();
+    assert_eq!(ok.status, StepStatus::Passed, "{ok:?}");
+    let png = s.screenshot(None, true).await.unwrap();
+    assert!(!png.is_empty());
+    let yaml = s.steps().await.unwrap();
+    assert!(yaml.contains("system:") && yaml.contains("id: signIn"), "{yaml}");
+    s.stop().await;
+}

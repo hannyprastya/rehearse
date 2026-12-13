@@ -7,12 +7,16 @@
 //! - Stopping a program ends everything it started: on Windows by
 //!   `taskkill /T`, elsewhere by signalling the process group it leads.
 
+mod detached;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use tokio::process::{Child, Command};
+
+pub use detached::spawn_detached;
 
 /// Why a program could not be found or started.
 #[derive(Debug, Clone, PartialEq, Eq)]

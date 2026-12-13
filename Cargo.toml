@@ -20,6 +20,8 @@ rehearse-platform-desktop = { path = "crates/rehearse-platform-desktop" }
 rehearse-platform-android = { path = "crates/rehearse-platform-android" }
 rehearse-results = { path = "crates/rehearse-results" }
 rehearse-process = { path = "crates/rehearse-process" }
+rehearse-host = { path = "crates/rehearse-host" }
+rehearse-mcp = { path = "crates/rehearse-mcp" }
 
 # Others, each version named once.
 anyhow = "1"
@@ -36,11 +38,11 @@ subtle = "2"
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "net", "io-util", "fs", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "net", "io-util", "io-std", "fs", "signal"] }
 tokio-tungstenite = "0.30"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]

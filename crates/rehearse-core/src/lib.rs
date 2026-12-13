@@ -10,11 +10,14 @@ mod bus;
 mod pipeline;
 mod run;
 pub mod select;
+mod session;
 mod setup;
 mod steps;
 pub mod texts;
 pub mod vars;
+pub mod view;
 
 pub use api::{Engine, FlowSource, RunOptions, RunSummary};
 pub use bus::Bus;
 pub use run::{Choice, choose_device};
+pub use session::{Session, SessionInfo, StepReport};

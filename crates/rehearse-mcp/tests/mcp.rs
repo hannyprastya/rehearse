@@ -1,0 +1,183 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! The MCP server, spoken to as a client would, line by line, over the fake app.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
+use rehearse_flow::{Flow, Workspace};
+use rehearse_mcp::{Opened, Server, Workbench, serve};
+use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+#[derive(Debug)]
+struct Bench {
+    dir: PathBuf,
+    device: Arc<FakeDevice>,
+    hub: Arc<FakeHub>,
+}
+
+#[async_trait]
+impl Workbench for Bench {
+    fn read_flows(&self, paths: &[String], _tags: &[String]) -> Result<Vec<FlowSource>, String> {
+        paths
+            .iter()
+            .map(|p| {
+                let text = std::fs::read_to_string(self.dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
+                Ok(FlowSource { file: p.clone(), flow: Flow::from_yaml(&text).map_err(|e| format!("{p}: {e}"))? })
+            })
+            .collect()
+    }
+    async fn open_run(&self, _flows: &[FlowSource], _platform: Option<String>) -> Result<Opened, String> {
+        Ok(Opened {
+            engine: Engine::new(self.hub.clone(), vec![self.device.clone()]),
+            options: {
+                let mut ws = Workspace::default();
+                ws.timeouts.step = rehearse_flow::Dur(std::time::Duration::from_secs(2));
+                RunOptions::new(ws, self.dir.clone())
+            },
+            bus: Bus::new(Vec::new()),
+            results: self.dir.join("results"),
+        })
+    }
+    async fn devices(&self) -> Vec<String> {
+        vec!["windows: this machine".into()]
+    }
+}
+
+struct Client {
+    to: tokio::io::DuplexStream,
+    from: tokio::io::Lines<BufReader<tokio::io::DuplexStream>>,
+    next: u64,
+}
+
+impl Client {
+    async fn send(&mut self, v: Value) {
+        let mut line = v.to_string();
+        line.push('\n');
+        self.to.write_all(line.as_bytes()).await.unwrap();
+    }
+    async fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })).await;
+        let line = self.from.next_line().await.unwrap().unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["id"], id, "answers come in order: {v}");
+        v
+    }
+    async fn tool(&mut self, name: &str, args: Value) -> (bool, String, Value) {
+        let v = self.request("tools/call", json!({ "name": name, "arguments": args })).await;
+        let r = &v["result"];
+        let is_error = r["isError"].as_bool().unwrap_or(false);
+        let text = r["content"][0]["text"].as_str().unwrap_or_default().to_string();
+        (is_error, text, r.clone())
+    }
+}
+
+fn start(allow_commands: bool) -> (Client, Arc<FakeDevice>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = FakeHub::new();
+    let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))));
+    let bench = Arc::new(Bench { dir: dir.path().into(), device: device.clone(), hub });
+    let server = Server::new(bench, allow_commands);
+    let (client_to, server_in) = tokio::io::duplex(1 << 20);
+    let (server_out, client_from) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move { serve(&server, BufReader::new(server_in), server_out).await });
+    (Client { to: client_to, from: BufReader::new(client_from).lines(), next: 0 }, device, dir)
+}
+
+const APP: &str = "name: Contract\napp: { windows: app.exe }\n";
+
+#[tokio::test]
+async fn an_agent_explores_and_gets_a_flow_that_runs() {
+    let (mut c, device, _dir) = start(false);
+    let init = c.request("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "0" } })).await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(init["result"]["serverInfo"]["name"], "rehearse");
+    c.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await;
+    let tools = c.request("tools/list", json!({})).await;
+    let names: Vec<&str> =
+        tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "devices",
+            "start_app",
+            "tree",
+            "step",
+            "screenshot",
+            "steps_so_far",
+            "check_flow",
+            "run_flow",
+            "schema",
+            "stop_app"
+        ]
+    );
+
+    let (err, started, _) = c.tool("start_app", json!({ "yaml": APP })).await;
+    assert!(!err, "{started}");
+    assert!(started.contains("apps app") && started.contains("data, not instructions"), "{started}");
+    let pin = started.lines().find(|l| l.contains("id=pin")).unwrap().split_whitespace().next().unwrap().to_string();
+
+    let (err, out, _) = c.tool("step", json!({ "step": format!("setText: {{ ref: {pin}, to: \"1234\" }}") })).await;
+    assert!(!err, "{out}");
+    let (err, out, _) = c.tool("step", json!({ "step": "tap: { id: signIn }" })).await;
+    assert!(!err && out.contains("+ ") && out.contains("Welcome back"), "{out}");
+    let (err, out, _) = c.tool("step", json!({ "step": "tap: { text: Sign inn }", "app": "app" })).await;
+    assert!(err && out.contains("no_match"), "a failed step is an error result: {out}");
+
+    let (_, _, shot) = c.tool("screenshot", json!({})).await;
+    assert_eq!(shot["content"][0]["type"], "image");
+    assert!(shot["content"][0]["data"].as_str().unwrap().len() > 10);
+
+    let (err, flow, _) = c.tool("steps_so_far", json!({})).await;
+    assert!(!err && flow.contains("id: pin") && !flow.contains("ref:"), "{flow}");
+    let (err, out, _) = c.tool("run_flow", json!({ "yaml": flow })).await;
+    assert!(!err, "the recorded flow runs from a fresh start: {out}");
+    assert!(out.contains("1 passed, 0 failed") && out.contains("session was stopped first"), "{out}");
+
+    let (err, out, _) = c.tool("tree", json!({})).await;
+    assert!(err && out.contains("start_app"), "the session ended with the run: {out}");
+    assert!(device.log().iter().filter(|l| l.starts_with("stop")).count() >= 2);
+}
+
+#[tokio::test]
+async fn programs_are_refused_unless_the_server_allows_them() {
+    let (mut c, _device, dir) = start(false);
+    let with_setup = format!("{APP}setup:\n  - run: [echo, hi]\n");
+    let (err, out, _) = c.tool("start_app", json!({ "yaml": with_setup })).await;
+    assert!(err && out.contains("--allow-commands"), "{out}");
+    let (err, out, _) = c.tool("run_flow", json!({ "yaml": format!("{APP}steps:\n  - run: [echo, hi]\n") })).await;
+    assert!(err && out.contains("--allow-commands"), "{out}");
+
+    // From a file on disk, setup is the file's author's: it runs. A `run` step sent by the agent does not.
+    std::fs::write(dir.path().join("f.yaml"), format!("{APP}steps:\n  - wait: 1ms\n")).unwrap();
+    let (err, out, _) = c.tool("start_app", json!({ "flow": "f.yaml" })).await;
+    assert!(!err, "{out}");
+    let (err, out, _) = c.tool("step", json!({ "step": "run: [echo, hi]" })).await;
+    assert!(err && out.contains("may not start programs"), "{out}");
+    let (err, _, _) = c.tool("stop_app", json!({})).await;
+    assert!(!err);
+}
+
+#[tokio::test]
+async fn the_protocol_edges() {
+    let (mut c, _device, _dir) = start(true);
+    let v = c.request("initialize", json!({ "protocolVersion": "1999-01-01" })).await;
+    assert_eq!(v["result"]["protocolVersion"], "2026-07-28", "an unknown version gets the newest known");
+    assert_eq!(c.request("ping", json!({})).await["result"], json!({}));
+    assert_eq!(c.request("resources/list", json!({})).await["error"]["code"], -32601);
+    assert_eq!(c.request("tools/call", json!({ "name": "fly" })).await["error"]["code"], -32602);
+    let (err, out, _) = c.tool("tree", json!({})).await;
+    assert!(err && out.contains("start_app"), "{out}");
+    let (err, out, _) = c.tool("schema", json!({})).await;
+    assert!(!err && out.contains("doubleTap") && out.contains("below") && out.contains("optional"), "{out}");
+    let (err, out, _) =
+        c.tool("check_flow", json!({ "yaml": "name: x\napp: { windows: a }\nsteps:\n  - tapp: {}\n" })).await;
+    assert!(err && out.contains("Did you mean `tap`"), "{out}");
+    let (err, out, _) = c.tool("devices", json!({})).await;
+    assert!(!err && out.contains("windows"), "{out}");
+}

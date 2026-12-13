@@ -1,0 +1,25 @@
+[package]
+name = "rehearse-mcp"
+description = "Rehearse as an MCP server over stdio: an agent starts the app, reads its tree, takes steps, and gets the flow it took."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rehearse-core.workspace = true
+rehearse-flow.workspace = true
+rehearse-ports.workspace = true
+rehearse-protocol.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
