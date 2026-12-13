@@ -167,6 +167,9 @@ final class Surface {
   /// every driver uses.
   static String? _role(SemanticsData data, bool scrolls, bool labelled) {
     final f = data.flagsCollection;
+    // A native view inside the app (a web view, a map): what is in it, the
+    // device's outside driver reads, and the runner joins to this tree.
+    if (data.platformViewId != null) return 'platformView';
     if (f.isTextField) return 'textField';
     if (f.isSlider) return 'slider';
     if (f.isChecked != ui.CheckedState.none) return f.isInMutuallyExclusiveGroup ? 'radio' : 'checkbox';

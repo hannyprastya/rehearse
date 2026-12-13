@@ -8,6 +8,7 @@
 mod api;
 mod bus;
 mod guide;
+mod joined;
 pub mod picture;
 mod pipeline;
 mod run;

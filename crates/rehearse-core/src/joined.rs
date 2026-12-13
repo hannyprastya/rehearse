@@ -1,0 +1,229 @@
+//! An app's tree joined with what its platform views show (a web view, a
+//! map): what Flutter can't see inside them, the device's outside driver
+//! does. The elements inside a platform view's rectangle join the app's
+//! tree under it, so the same selectors find them; acting on one goes to the
+//! outside driver. The outside driver is started only once the app shows a
+//! platform view.
+//!
+//! Both trees are in the screen's pixels: on Android, a Flutter view fills
+//! the screen from its corner, as the outside driver measures it.
+
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use rehearse_ports::{Device, Driver, DriverError};
+use rehearse_protocol::{Ability, Action, DriverEvent, Hello, NodeId, Rect, Tree};
+use tokio::sync::broadcast;
+
+/// Where the outside driver's nodes start, so they never meet the app's.
+pub(crate) const OUTSIDE: u64 = 1 << 40;
+
+/// The role the Flutter driver gives a platform view.
+const PLATFORM_VIEW: &str = "platformView";
+
+pub(crate) struct Joined {
+    app: Arc<dyn Driver>,
+    device: Arc<dyn Device>,
+    outside: tokio::sync::Mutex<Option<Arc<dyn Driver>>>,
+    /// The last element acted on was inside a platform view: typing and keys go there too.
+    inside: AtomicBool,
+}
+
+impl std::fmt::Debug for Joined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Joined").field("app", &self.app).finish()
+    }
+}
+
+fn contains(r: &Rect, x: f64, y: f64) -> bool {
+    x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+}
+
+impl Joined {
+    pub(crate) fn new(app: Arc<dyn Driver>, device: Arc<dyn Device>) -> Self {
+        Self { app, device, outside: tokio::sync::Mutex::new(None), inside: AtomicBool::new(false) }
+    }
+
+    async fn outside(&self) -> Option<Arc<dyn Driver>> {
+        let mut o = self.outside.lock().await;
+        if o.is_none() {
+            *o = self.device.system_driver().await.ok();
+        }
+        o.clone()
+    }
+
+    /// The driver for a node, and the node as that driver numbers it.
+    async fn route(&self, node: NodeId) -> Result<(Arc<dyn Driver>, NodeId), DriverError> {
+        if node.0 < OUTSIDE {
+            self.inside.store(false, Ordering::SeqCst);
+            return Ok((self.app.clone(), node));
+        }
+        let o = self.outside().await.ok_or_else(|| {
+            DriverError::new(rehearse_protocol::ErrorCode::StaleRef, "the platform view's contents are gone")
+        })?;
+        self.inside.store(true, Ordering::SeqCst);
+        Ok((o, NodeId(node.0 - OUTSIDE)))
+    }
+
+    /// The driver that takes what has no element: where the last element acted on was.
+    async fn focused(&self) -> Arc<dyn Driver> {
+        if self.inside.load(Ordering::SeqCst) {
+            if let Some(o) = self.outside().await {
+                return o;
+            }
+        }
+        self.app.clone()
+    }
+}
+
+/// The app's tree with the elements inside its platform views joined under them.
+pub(crate) fn join(mut app: Tree, outside: Tree) -> Tree {
+    let views: Vec<(NodeId, Rect)> = app
+        .elements
+        .iter()
+        .filter(|e| e.role.as_deref() == Some(PLATFORM_VIEW) && !e.hidden)
+        .map(|e| (e.node, e.rect))
+        .collect();
+    let mut joined: HashSet<u64> = HashSet::new();
+    for e in outside.elements {
+        let (cx, cy) = (e.rect.x + e.rect.width / 2.0, e.rect.y + e.rect.height / 2.0);
+        let Some((view, r)) = views.iter().find(|(_, r)| contains(r, cx, cy)) else { continue };
+        // The view itself, and what holds it, are already the app's element.
+        if e.rect.width * e.rect.height >= r.width * r.height * 0.95 {
+            continue;
+        }
+        let parent = match e.parent {
+            Some(p) if joined.contains(&p.0) => NodeId(p.0 + OUTSIDE),
+            _ => *view,
+        };
+        joined.insert(e.node.0);
+        let mut e = e;
+        e.node = NodeId(e.node.0 + OUTSIDE);
+        e.parent = Some(parent);
+        app.elements.push(e);
+    }
+    app
+}
+
+#[async_trait]
+impl Driver for Joined {
+    fn hello(&self) -> &Hello {
+        self.app.hello()
+    }
+
+    async fn tree(&self) -> Result<Tree, DriverError> {
+        let tree = self.app.tree().await?;
+        if !tree.elements.iter().any(|e| e.role.as_deref() == Some(PLATFORM_VIEW) && !e.hidden) {
+            return Ok(tree);
+        }
+        let Some(o) = self.outside().await else { return Ok(tree) };
+        match o.tree().await {
+            Ok(inside) => Ok(join(tree, inside)),
+            Err(_) => Ok(tree),
+        }
+    }
+
+    async fn act(&self, action: Action) -> Result<(), DriverError> {
+        match action {
+            Action::Tap { node: Some(n), point } => {
+                let (d, n) = self.route(n).await?;
+                d.act(Action::Tap { node: Some(n), point }).await
+            }
+            Action::DoubleTap { node: Some(n), point } => {
+                let (d, n) = self.route(n).await?;
+                d.act(Action::DoubleTap { node: Some(n), point }).await
+            }
+            Action::LongPress { node: Some(n), point, duration_ms } => {
+                let (d, n) = self.route(n).await?;
+                d.act(Action::LongPress { node: Some(n), point, duration_ms }).await
+            }
+            Action::SetText { node, text } => {
+                let (d, n) = self.route(node).await?;
+                d.act(Action::SetText { node: n, text }).await
+            }
+            Action::Scroll { node: Some(n), direction } => {
+                let (d, n) = self.route(n).await?;
+                d.act(Action::Scroll { node: Some(n), direction }).await
+            }
+            a @ (Action::Type { .. } | Action::Erase { .. } | Action::Key { .. }) => self.focused().await.act(a).await,
+            other => self.app.act(other).await,
+        }
+    }
+
+    async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
+        self.app.settle(budget).await
+    }
+
+    async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
+        self.app.screenshot().await
+    }
+
+    async fn set_network(&self, online: bool) -> Result<(), DriverError> {
+        self.app.set_network(online).await
+    }
+
+    async fn ping(&self) -> Result<(), DriverError> {
+        self.app.ping().await
+    }
+
+    async fn clipboard(&self) -> Result<Option<String>, DriverError> {
+        self.app.clipboard().await
+    }
+
+    fn events(&self) -> broadcast::Receiver<DriverEvent> {
+        self.app.events()
+    }
+
+    fn is_connected(&self) -> bool {
+        self.app.is_connected()
+    }
+
+    fn abilities(&self) -> BTreeSet<Ability> {
+        self.app.abilities()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use rehearse_protocol::Element;
+
+    fn el(node: u64, parent: Option<u64>, role: &str, rect: (f64, f64, f64, f64)) -> Element {
+        Element {
+            node: NodeId(node),
+            parent: parent.map(NodeId),
+            role: Some(role.into()),
+            rect: Rect { x: rect.0, y: rect.1, width: rect.2, height: rect.3 },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn whats_inside_a_platform_view_joins_the_tree_under_it() {
+        let app = Tree {
+            elements: vec![
+                el(1, None, "group", (0.0, 0.0, 1000.0, 2000.0)),
+                el(5, Some(1), PLATFORM_VIEW, (0.0, 500.0, 1000.0, 1000.0)),
+            ],
+            settled: true,
+        };
+        let outside = Tree {
+            elements: vec![
+                el(1, None, "group", (0.0, 0.0, 1000.0, 2000.0)), // the screen: outside the view
+                el(2, Some(1), "group", (0.0, 500.0, 1000.0, 1000.0)), // the web view itself
+                el(3, Some(2), "button", (100.0, 600.0, 200.0, 80.0)), // inside it
+                el(4, Some(3), "text", (110.0, 610.0, 100.0, 40.0)), // inside that
+                el(5, Some(1), "button", (100.0, 1800.0, 200.0, 80.0)), // below the view: the app's own
+            ],
+            settled: false,
+        };
+        let t = join(app, outside);
+        let added: Vec<(u64, Option<u64>)> =
+            t.elements[2..].iter().map(|e| (e.node.0 - OUTSIDE, e.parent.map(|p| p.0))).collect();
+        assert_eq!(added, [(3, Some(5)), (4, Some(3 + OUTSIDE))], "under the view, and under each other");
+    }
+}

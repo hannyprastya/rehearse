@@ -5,6 +5,10 @@ plugins {
 }
 
 android {
+    // Lint fails inside plugins compiled from the pub cache on another drive (Windows); the example tests behaviour, not lint.
+    lint {
+        checkReleaseBuilds = false
+    }
     namespace = "dev.rehearse.rehearse_example"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion

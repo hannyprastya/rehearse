@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import 'backend.dart';
 
@@ -267,6 +268,14 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: OutlinedButton(onPressed: () => ask('confirm', 'request'), child: const Text('Approve')),
                       ),
                       if (deviceState != null) Semantics(identifier: 'deviceState', child: Text(deviceState!)),
+                      Semantics(
+                        identifier: 'openWeb',
+                        child: OutlinedButton(
+                          onPressed: () =>
+                              Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WebScreen())),
+                          child: const Text('Web view'),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -302,6 +311,46 @@ class ThemeShown extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Center(
         child: Semantics(identifier: 'theme', child: Text(dark ? 'Dark' : 'Light')),
+      ),
+    );
+  }
+}
+
+/// A web view (Android): a page whose button the app's driver can't see, and
+/// the device's outside driver can. Its click comes back to the app.
+class WebScreen extends StatefulWidget {
+  const WebScreen({super.key});
+
+  @override
+  State<WebScreen> createState() => _WebScreenState();
+}
+
+class _WebScreenState extends State<WebScreen> {
+  static const page = '''
+<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="font: 20px sans-serif; padding: 24px">
+  <p>Inside the web view</p>
+  <button id="inside" style="font-size: 20px; padding: 12px" onclick="Example.postMessage('clicked')">Press inside</button>
+</body></html>''';
+
+  late final WebViewController web = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..addJavaScriptChannel('Example', onMessageReceived: (m) => setState(() => said = 'Web view said: ${m.message}'))
+    ..loadHtmlString(page);
+  String said = 'Nothing from the web view yet';
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Web view')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Semantics(identifier: 'webSaid', child: Text(said)),
+          ),
+          Expanded(child: WebViewWidget(controller: web)),
+        ],
       ),
     );
   }

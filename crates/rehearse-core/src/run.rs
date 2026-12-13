@@ -538,6 +538,7 @@ impl FlowRun<'_> {
             .await
             .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}")))?;
         let given = running.driver();
+        let outside = given.is_some();
         let driver = match given {
             Some(d) => Ok(d),
             None => self.wait_for_driver(name, running.as_ref(), self.opts.workspace.timeouts.launch.0).await,
@@ -548,6 +549,12 @@ impl FlowRun<'_> {
                 let _ = running.stop().await;
                 return Err(f);
             }
+        };
+        // An app with its own driver, on a phone: what its platform views show joins its tree.
+        let driver: Arc<dyn Driver> = if !outside && device.platform() == "android" {
+            Arc::new(crate::joined::Joined::new(driver, device.clone()))
+        } else {
+            driver
         };
         let hello = driver.hello().clone();
         self.bus.emit(Event::AppConnected {

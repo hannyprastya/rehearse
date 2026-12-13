@@ -1,0 +1,12 @@
+# Inside a web view: what the app's own driver can't see, the device's
+# outside driver reads, joined to the app's tree under the web view, so the
+# same selectors find it; the press reaches the page, which tells the app.
+name: a button inside a web view, pressed
+app:
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: openWeb }
+  - see: { text: Inside the web view }
+  - tap: { text: Press inside, role: button }
+  - see: { id: webSaid, text: "Web view said: clicked" }
