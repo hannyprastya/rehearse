@@ -11,7 +11,7 @@ pub mod fake;
 mod sink;
 pub mod suite;
 
-pub use device::{Device, DeviceError, DeviceStep, Launch, Recording, Running};
+pub use device::{Device, DeviceError, DeviceStep, Launch, Recording, Running, WithDriver};
 pub use driver::{Driver, DriverError, Endpoint, Hub};
 pub use events::Event;
 pub use sink::Sink;

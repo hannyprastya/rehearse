@@ -221,3 +221,29 @@ pub trait Recording: Send + Sync + fmt::Debug {
     /// Stops it, and gives its videos (MP4), in order: a long one comes in parts.
     async fn finish(self: Box<Self>) -> Result<Vec<Vec<u8>>, DeviceError>;
 }
+
+/// An app that was started, and the outside driver that drives it (`driver: outside`).
+#[derive(Debug)]
+pub struct WithDriver {
+    pub running: Box<dyn Running>,
+    pub driver: Arc<dyn Driver>,
+}
+
+#[async_trait]
+impl Running for WithDriver {
+    fn pid(&self) -> Option<u32> {
+        self.running.pid()
+    }
+    async fn exited(&self) -> Option<String> {
+        self.running.exited().await
+    }
+    async fn stop(&self) -> Result<(), DeviceError> {
+        self.running.stop().await
+    }
+    fn take_output(&self) -> Vec<String> {
+        self.running.take_output()
+    }
+    fn driver(&self) -> Option<Arc<dyn Driver>> {
+        Some(self.driver.clone())
+    }
+}

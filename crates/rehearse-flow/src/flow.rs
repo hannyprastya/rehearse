@@ -193,7 +193,7 @@ pub struct AppSpec {
     pub permissions: BTreeMap<String, Permission>,
     /// Who drives the app: its own `rehearse_driver` (the default), or an
     /// outside driver that reads and touches it as a person would, for an app
-    /// without one (a web page in any framework, so far).
+    /// without one: any web page, a native Windows or Android app.
     #[serde(default, skip_serializing_if = "AppDriver::is_inside")]
     pub driver: AppDriver,
 }
@@ -205,7 +205,7 @@ pub enum AppDriver {
     /// `rehearse_driver`, compiled into the app.
     #[default]
     Rehearse,
-    /// The platform's outside driver: for the web, the browser's own.
+    /// The platform's outside driver: the browser's, UI Automation on Windows, UIAutomator on Android.
     Outside,
 }
 

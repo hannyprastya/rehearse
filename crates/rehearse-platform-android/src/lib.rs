@@ -551,7 +551,7 @@ impl Device for AndroidDevice {
 
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();
         let logcat = self.follow_log(pid, &output);
-        Ok(Box::new(AndroidRunning {
+        let running = Box::new(AndroidRunning {
             device: AndroidDevice::new(self.adb.clone(), self.serial.clone()),
             package,
             pid,
@@ -561,7 +561,19 @@ impl Device for AndroidDevice {
             logcat: Mutex::new(logcat),
             output,
             stopped: Mutex::new(false),
-        }))
+        });
+        if app.driver != rehearse_flow::AppDriver::Outside {
+            return Ok(running);
+        }
+        // No driver inside: UIAutomator reads the screen the app is on, in front.
+        let device = AndroidDevice::new(self.adb.clone(), self.serial.clone());
+        match system::SystemDriver::new(device, self.undo.clone()).await {
+            Ok(d) => Ok(Box::new(rehearse_ports::WithDriver { running, driver: Arc::new(d) })),
+            Err(e) => {
+                let _ = running.stop().await;
+                Err(DeviceError(format!("the outside driver: {}", e.message)))
+            }
+        }
     }
 
     async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {

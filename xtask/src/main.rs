@@ -26,6 +26,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("rehearse-results", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-fake-app", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-video", &[]),
+    // An example app with no Rehearse inside: it may depend on none of it.
+    ("plain-windows", &[]),
     ("rehearse-host", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-protocol"]),
     ("rehearse-mcp", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-protocol"]),
     (
@@ -190,9 +192,16 @@ fn examples() -> Result<()> {
     rehearse_in("examples/shop", &["test", "--platform", desktop()])?;
     // A page built without Flutter, through the browser's outside driver: it needs only Chrome or Edge.
     rehearse_in("examples/web", &["test", "--platform", "web"])?;
+    // Apps with nothing of Rehearse inside, through the platform's outside driver.
+    if cfg!(windows) {
+        run("the plain Win32 app, built", &["build", "-p", "plain-windows", "--quiet"])?;
+        rehearse_in("examples/plain", &["test", "--platform", "windows"])?;
+    }
 
     if !android_device() {
-        println!("note: no Android device or emulator is attached, so the team's flows were not run");
+        println!(
+            "note: no Android device or emulator is attached, so the team's and the plain Android app's flows were not run"
+        );
         return Ok(());
     }
     const TEAM: &str = "examples/team/app";
@@ -207,7 +216,47 @@ fn examples() -> Result<()> {
         flutter(&format!("the {who} app, built with the driver"), "flutter", TEAM, &build)?;
         std::fs::copy(apks.join("app-release.apk"), apks.join(format!("app-{who}.apk")))?;
     }
+    plain_android()?;
+    rehearse_in("examples/plain", &["test", "--platform", "android"])?;
     rehearse_in("examples/team", &["test", "--platform", "android"])
+}
+
+/// The plain Android app's APK, built with its own Gradle wrapper and the JDK
+/// and SDK Flutter uses, when the environment names none.
+fn plain_android() -> Result<()> {
+    println!("==> the plain Android app, built");
+    let dir = root().join("examples/plain/android");
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg(dir.join("gradlew.bat")).args(["assembleDebug", "-q"]);
+        c
+    } else {
+        let mut c = Command::new("./gradlew");
+        c.args(["assembleDebug", "-q"]);
+        c
+    };
+    cmd.current_dir(&dir);
+    if std::env::var_os("JAVA_HOME").is_none() {
+        let tool = if cfg!(windows) { "flutter.bat" } else { "flutter" };
+        if let Ok(out) = Command::new(tool).args(["config", "--list"]).output() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(jdk) = text.lines().find_map(|l| l.trim().strip_prefix("jdk-dir:")) {
+                cmd.env("JAVA_HOME", jdk.trim());
+            }
+        }
+    }
+    if std::env::var_os("ANDROID_HOME").is_none() {
+        if let Some(sdk) =
+            std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join("Android").join("Sdk"))
+        {
+            cmd.env("ANDROID_HOME", sdk);
+        }
+    }
+    let status = cmd.status().context("running Gradle for the plain Android app")?;
+    if !status.success() {
+        bail!("the plain Android app did not build");
+    }
+    Ok(())
 }
 
 /// The built `rehearse`, run in a folder of the repo.

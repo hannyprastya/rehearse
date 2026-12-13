@@ -370,7 +370,31 @@ impl Device for Desktop {
         if let Some(pid) = child.id() {
             lock(&self.started).push(pid);
         }
-        Ok(Box::new(DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output }))
+        let pid = child.id();
+        let running = Box::new(DesktopRunning { pid, child: Mutex::new(Some(child)), output });
+        if app.driver != rehearse_flow::AppDriver::Outside {
+            return Ok(running);
+        }
+        // No driver inside: the outside one, reading this app's own windows (its dialogs among them).
+        #[cfg(windows)]
+        {
+            let pids = Arc::new(Mutex::new(pid.into_iter().collect::<Vec<u32>>()));
+            match system::WindowsSystem::new(pids) {
+                Ok(d) => Ok(Box::new(rehearse_ports::WithDriver { running, driver: Arc::new(d) })),
+                Err(e) => {
+                    let _ = running.stop().await;
+                    Err(DeviceError(format!("the outside driver: {}", e.message)))
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = running.stop().await;
+            Err(DeviceError(format!(
+                "`driver: outside` on {} comes later; today on Windows, Android and the web",
+                self.platform
+            )))
+        }
     }
 }
 

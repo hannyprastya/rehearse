@@ -1,0 +1,7 @@
+# Apps with nothing of Rehearse inside, driven from outside them by the
+# platform's own accessibility (`driver: outside`): a Windows app in plain
+# Win32, and an Android app in plain Java. The same flow runs on both.
+#   cargo build -p plain-windows && rehearse test --platform windows
+#   rehearse test --platform android   (the APK: see android/README.md)
+name: plain
+flows: [flows/*.yaml]

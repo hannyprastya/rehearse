@@ -328,7 +328,7 @@ fn defs() -> Value {
             "device": text("A device under `devices:`"),
             "keepState": { "type": "boolean" },
             "permissions": { "type": "object", "additionalProperties": permission() },
-            "driver": { "enum": ["rehearse", "outside"], "description": "Its own rehearse_driver (the default), or the outside driver: for a web page built with anything" }
+            "driver": { "enum": ["rehearse", "outside"], "description": "Its own rehearse_driver (the default), or the platform's outside driver, for an app without it: any web page, a Windows or Android app" }
         },
         "additionalProperties": false
     });

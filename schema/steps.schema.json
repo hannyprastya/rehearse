@@ -87,7 +87,7 @@
           "type": "string"
         },
         "driver": {
-          "description": "Its own rehearse_driver (the default), or the outside driver: for a web page built with anything",
+          "description": "Its own rehearse_driver (the default), or the platform's outside driver, for an app without it: any web page, a Windows or Android app",
           "enum": [
             "rehearse",
             "outside"
