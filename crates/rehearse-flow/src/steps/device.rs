@@ -226,3 +226,16 @@ impl StepArgs for HideKeyboard {
         Ok(empty())
     }
 }
+
+/// What the clipboard holds, typed into the field that has the focus, as a person pasting would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Paste;
+
+impl StepArgs for Paste {
+    fn parse(v: Value) -> Result<Self, String> {
+        nothing(v, "paste").map(|()| Paste)
+    }
+    fn to_value(&self) -> Result<Value, String> {
+        Ok(empty())
+    }
+}

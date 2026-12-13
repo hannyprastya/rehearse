@@ -83,6 +83,7 @@ steps! {
     "addMedia" => AddMedia,
     "clipboard" => Clipboard,
     "hideKeyboard" => HideKeyboard,
+    "paste" => Paste,
     "system" => System,
 }
 
@@ -135,6 +136,7 @@ impl StepKind {
             | StepKind::AddMedia(_)
             | StepKind::Clipboard(_)
             | StepKind::HideKeyboard(_)
+            | StepKind::Paste(_)
             | StepKind::System(System::Pin(_) | System::Dismiss(_)) => {}
         }
         out.retain(|s| !s.is_empty());

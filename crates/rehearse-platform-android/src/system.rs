@@ -175,7 +175,7 @@ impl Driver for SystemDriver {
                     many => self.input(&format!("keycombination {}", many.join(" "))).await,
                 }
             }
-            Action::HideKeyboard | Action::SetClipboard { .. } => Err(DriverError::new(
+            Action::HideKeyboard | Action::SetClipboard { .. } | Action::Paste => Err(DriverError::new(
                 ErrorCode::Unsupported,
                 format!("`{}` is the app's: give the step its app with `on:`, not `system:`", action.name()),
             )),

@@ -4173,6 +4173,78 @@
             "optional": {
               "type": "boolean"
             },
+            "paste": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maxProperties": 0,
+                  "type": "object"
+                }
+              ]
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "paste"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
             "say": {
               "oneOf": [
                 {

@@ -192,6 +192,7 @@ pub(crate) fn made_words(step: &Step, shown: &str, typed: &str) -> Option<String
         StepKind::Scroll(s) => format!("Scroll {}.", way(s.direction)),
         StepKind::Swipe(s) => format!("Swipe {}.", s.direction.map(way).unwrap_or_else(|| "across".into())),
         StepKind::Back(_) => "Go back.".into(),
+        StepKind::Paste(_) => format!("Paste into {}.", it(shown)),
         StepKind::System(System::Pin(_)) => "Enter the device's PIN.".into(),
         StepKind::System(System::Step(inner)) => return made_words(inner, shown, typed),
         _ => return None,

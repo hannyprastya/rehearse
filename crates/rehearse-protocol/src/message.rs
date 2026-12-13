@@ -96,6 +96,8 @@ pub enum Action {
     HideKeyboard,
     /// Puts text on the clipboard, as a person copying it would.
     SetClipboard { text: String },
+    /// Types what the clipboard holds into the field that has the focus, as a person pasting would.
+    Paste,
 }
 
 impl Action {
@@ -113,6 +115,7 @@ impl Action {
             Action::Key { .. } => "key",
             Action::HideKeyboard => "hideKeyboard",
             Action::SetClipboard { .. } => "setClipboard",
+            Action::Paste => "paste",
         }
     }
 }

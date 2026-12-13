@@ -1,4 +1,4 @@
-# The clipboard and the keyboard, through the app, on every desktop; the
+# The clipboard (set, pasted and read) and the keyboard, through the app, on every desktop; the
 # window resized where the desktop allows (Windows, so far); on a phone, the
 # screen.
 name: the clipboard, the keyboard, and the window
@@ -9,7 +9,10 @@ app:
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
   web: build/web
 steps:
-  - setText: { id: pin, to: "1234" }
+  - setText: { id: pin, to: "12" }
+  - clipboard: "34"
+  - paste:
+  - see: { id: pin, value: "1234" }
   - hideKeyboard:
   - clipboard: SAVE-10
   - clipboard: { as: copied }

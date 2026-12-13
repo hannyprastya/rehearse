@@ -306,6 +306,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `addMedia` | Pictures or videos put in the gallery for the app to pick: a file or a list (Android) |
 | `clipboard` | `clipboard: SAVE-10` puts text on it; `clipboard: { as: name }` reads it into a variable (through the app's driver, every platform) |
 | `hideKeyboard` | Puts the on-screen keyboard away, and the focus with it (through the app's driver) |
+| `paste` | Types what the clipboard holds into the field that has the focus, as a person pasting would (through the app's driver) |
 | `repeat` | Steps `times:` over, or `while:` a condition holds |
 | `retry` | Steps (`steps:`), or a steps file's (`file:`), tried again when they fail, up to `times:` |
 | `flow` | A steps file's steps (`flow: flows/shared/sign-in.yaml`), or steps written in place (`steps:`), with `vars:` set first |
@@ -514,7 +515,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | `launch`, `stop`, `kill`, `clearState`, `openLink`, `permissions` | The core, on the device | The device, or `adb` |
 | `back` | The device's outside driver | `act` with the back key |
 | `location`, `travel`, `orientation`, `darkMode`, `window`, `addMedia` | The core, on the device | `adb` (an emulator's console for a location), or the OS's window calls. What the device can't do fails `unsupported`, by name, before anything is tried. Each change is put back at the end with the device's others |
-| `clipboard`, `hideKeyboard` | The app's driver | `act` (`setClipboard`, `hideKeyboard`), and `clipboard` to read it |
+| `clipboard`, `hideKeyboard`, `paste` | The app's driver | `act` (`setClipboard`, `hideKeyboard`, `paste`), and `clipboard` to read it |
 | `repeat`, `retry`, `flow`, and `when` | The core | They hold other steps |
 
 ## Guides

@@ -278,6 +278,18 @@ final class Surface {
         await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
       case p.SetClipboard(:final text):
         await Clipboard.setData(ClipboardData(text: text));
+      case p.Paste():
+        final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+        if (text == null || text.isEmpty) {
+          throw const DriverException(p.ErrorCodes.noMatch, 'the clipboard holds no text to paste');
+        }
+        _edit((v) {
+          final sel = _selection(v);
+          return TextEditingValue(
+            text: v.text.replaceRange(sel.start, sel.end, text),
+            selection: TextSelection.collapsed(offset: sel.start + text.length),
+          );
+        }, 'paste into');
     }
     await _afterAction();
   }

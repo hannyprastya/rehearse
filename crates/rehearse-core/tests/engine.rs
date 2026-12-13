@@ -1664,3 +1664,16 @@ async fn with_all_steps_a_step_without_words_gets_some_made() {
     let pic = rehearse_core::picture::Picture::from_png(&png).unwrap();
     assert!(pic.width < 400 || pic.height < 600, "cut to the area around the field");
 }
+
+#[tokio::test]
+async fn a_paste_types_what_the_clipboard_holds() {
+    let r = rig();
+    let c = run(
+        &r,
+        &flow("  - setText: { id: pin, to: \"12\" }\n  - clipboard: \"34\"\n  - paste:\n  - see: { id: pin, value: \"1234\" }\n  - tap: { id: signIn }\n  - see: { text: Welcome back }\n"),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(r.drivers.lock().unwrap()["app"].actions().contains(&Action::Paste));
+}

@@ -146,6 +146,13 @@ pub(super) async fn hide_keyboard(run: &mut FlowRun<'_>, step: &Step) -> StepRes
     Ok(Done::default())
 }
 
+pub(super) async fn paste(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
+    let app = run.app_name(step)?;
+    let d = run.driver(&app)?;
+    run.call(&app, CALL_LIMIT, d.act(Action::Paste)).await?;
+    Ok(Done::default())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::float_cmp)]
 mod tests {

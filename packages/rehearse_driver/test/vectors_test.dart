@@ -75,6 +75,6 @@ void main() {
   });
 
   test('every action the protocol names can be read', () {
-    expect(p.Action.names, hasLength(11));
+    expect(p.Action.names, hasLength(12));
   });
 }

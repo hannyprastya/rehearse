@@ -138,6 +138,7 @@ steps:
   - { on: a, clipboard: SAVE-10 }
   - { on: a, clipboard: { as: copied } }
   - { on: a, hideKeyboard: }
+  - { on: a, paste: }
   - { on: a, see: { id: x }, when: { platform: android }, label: L, optional: true, timeout: 3s, settle: 1s }
 "#;
     let e = errors(&schema::flow(), &yaml(flow));

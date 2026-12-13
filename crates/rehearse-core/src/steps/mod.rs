@@ -58,6 +58,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::AddMedia(a) => device::add_media(run, step, a).await,
         StepKind::Clipboard(a) => device::clipboard(run, step, a).await,
         StepKind::HideKeyboard(_) => device::hide_keyboard(run, step).await,
+        StepKind::Paste(_) => device::paste(run, step).await,
         StepKind::System(a) => system::system(run, step, a, path).await,
     }
 }

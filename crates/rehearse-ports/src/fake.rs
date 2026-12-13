@@ -305,7 +305,8 @@ impl FakeApp for ContractApp {
                 Ok(())
             }
             // The driver keeps the clipboard: it is the device's, not the app's.
-            Action::SetClipboard { .. } => Ok(()),
+            // A paste reaches the app as the text typed (see FakeDriver::act).
+            Action::SetClipboard { .. } | Action::Paste => Ok(()),
             Action::Swipe { from, to, .. } => {
                 if self.screen == Screen::Home {
                     let max = Self::ITEMS - Self::VISIBLE;
@@ -359,6 +360,7 @@ pub fn fake_hello(platform: &str) -> Hello {
             "key",
             "hideKeyboard",
             "setClipboard",
+            "paste",
         ]
         .map(String::from)
         .to_vec(),
@@ -467,6 +469,11 @@ impl Driver for FakeDriver {
         if let Action::SetClipboard { text } = &action {
             *lock(&self.clipboard) = Some(text.clone());
         }
+        // A paste is the clipboard typed into the focused field.
+        let action = match action {
+            Action::Paste => Action::Type { text: lock(&self.clipboard).clone().unwrap_or_default() },
+            other => other,
+        };
         let logs = {
             let mut app = lock(&self.app);
             app.act(&action)?;

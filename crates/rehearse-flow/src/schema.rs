@@ -244,7 +244,7 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
             { "type": "number" },
             { "type": "object", "properties": { "as": text("The variable the clipboard's text goes into") }, "required": ["as"], "additionalProperties": false }
         ] }),
-        "hideKeyboard" => nothing(),
+        "hideKeyboard" | "paste" => nothing(),
         "system" => json!({ "oneOf": [
             { "const": "pin" },
             { "type": "object", "properties": { "dismiss": { "enum": crate::steps::Dialog::NAMES } }, "required": ["dismiss"], "additionalProperties": false },

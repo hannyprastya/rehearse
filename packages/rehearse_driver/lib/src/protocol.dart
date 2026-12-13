@@ -361,6 +361,7 @@ sealed class Action {
     'key',
     'hideKeyboard',
     'setClipboard',
+    'paste',
   ];
 
   factory Action.fromJson(Object? json) {
@@ -383,6 +384,7 @@ sealed class Action {
       'key' => Key(_req<String>(j, 'key')),
       'hideKeyboard' => const HideKeyboard(),
       'setClipboard' => SetClipboard(_req<String>(j, 'text')),
+      'paste' => const Paste(),
       _ => throw FormatException('unknown action `$name`'),
     };
   }
@@ -634,4 +636,15 @@ final class RpcMessage {
     'result': ?result,
     'error': ?error?.toJson(),
   };
+}
+
+/// Types what the clipboard holds into the field that has the focus, as a person pasting would.
+final class Paste extends Action {
+  const Paste();
+
+  @override
+  String get name => 'paste';
+
+  @override
+  Json toJson() => {'action': name};
 }
