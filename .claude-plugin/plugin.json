@@ -1,0 +1,11 @@
+{
+  "name": "rehearse",
+  "version": "0.0.1",
+  "description": "Teaches Claude to explore a Flutter app with Rehearse, save what worked as a YAML flow, run it from a fresh start, and fix it from a failure's bundle.",
+  "author": {
+    "name": "beemata"
+  },
+  "repository": "https://github.com/beemata/rehearse",
+  "license": "AGPL-3.0-only",
+  "keywords": ["flutter", "testing", "ui-tests", "e2e", "android", "desktop"]
+}

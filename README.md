@@ -1,43 +1,232 @@
-# Rehearse
+<!-- A logo goes here, centered, with a dark-mode version. -->
 
-Run your app through flows written in YAML, and check what it shows. Its driver lives inside a Flutter app's test build, so one flow runs on a desktop and on Android; on Android it also answers the system's own screens, such as a permission dialog or the PIN prompt. Flows are written to be read and written by agents as well as people.
+<h1 align="center">Rehearse</h1>
 
-[docs/DESIGN.md](docs/DESIGN.md) says what it does, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) how its code is shaped. What is planned, each feature with its own issue, is in [the roadmap](https://github.com/beemata/rehearse/issues/1).
+<p align="center">
+  UI tests for Flutter apps, in YAML, on desktops and phones, that an AI agent can write by using the app.
+</p>
 
-## What It Does
+<p align="center">
+  <a href="docs/DESIGN.md">Design</a> ·
+  <a href="#try-it">Try it</a> ·
+  <a href="skills/rehearse/SKILL.md">The skill for agents</a> ·
+  <a href="https://github.com/beemata/rehearse/issues/1">Roadmap</a>
+</p>
 
-A run of a real Flutter app, end to end, tested on Windows and on an Android emulator: `rehearse test` reads a workspace and its flows, runs their setup commands, starts the app's test build (on this machine, or on an Android device through `adb`) with the run's address and token, waits for the Dart driver inside it to dial in over a WebSocket, takes the steps, and writes `run.json`, `events.jsonl`, `junit.xml`, `report.html`, screenshots and a bundle for each failure. `rehearse check` validates flows. [`packages/rehearse_driver`](packages/rehearse_driver) says how to put the driver in an app.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/runner-AGPL--3.0-blue" alt="Runner: AGPL-3.0"></a>
+  <a href="packages/rehearse_driver/LICENSE"><img src="https://img.shields.io/badge/driver-MPL--2.0-blue" alt="Driver: MPL-2.0"></a>
+  <img src="https://img.shields.io/badge/flutter-3.50%2B-02569B" alt="Flutter 3.50+">
+  <img src="https://img.shields.io/badge/status-pre--1.0-orange" alt="Pre-1.0">
+</p>
 
-- Steps: `tap`, `doubleTap`, `longPress`, `swipe`, `scroll` (and `scroll: { until: … }`), `setText`, `type`, `erase`, `key`, `see`, `notSee`, `read`, `screenshot`, `wait`, `network`, `run`, `repeat`, `retry`, `system`, with `on`, `when`, `timeout`, `settle`, `label` and `optional` beside any of them.
-- Selectors: by id, translation key (`t`, from the app's ARB or JSON translation files), text, role, value, state, place and size.
-- Variables: `vars`, `--var`, `${env.NAME}` for names the workspace allows, captures from `read` and `run`; secrets masked in every result.
-- Android: the app installed, cleared and given its permissions (`allow`, `deny`, `ask`); `system:` steps on the system's own screens; the device's PIN set, typed and taken off; the whole device taken offline.
-- Crashes, hangs, apps that never connect and drivers of another version are each reported as such.
-- Sessions: an app kept running to explore one step at a time (`rehearse session start`, `rehearse tree`, `rehearse do`, `rehearse tap e12`), and the steps that worked written back as a flow (`rehearse steps`).
-- Agents: `rehearse mcp` serves the same over MCP, and [`skills/rehearse/SKILL.md`](skills/rehearse/SKILL.md) teaches an agent the loop.
+---
 
-It has been run on Windows and on an Android emulator; macOS and Linux are built for, and not yet run.
+A flow is the steps a person takes, written down. Rehearse starts the app, takes them, and checks what it shows:
 
-## With Claude Code
+```yaml
+# flows/sign-in.yaml
+name: sign in
+app:
+  windows: build/windows/x64/runner/Release/my_app.exe
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: com.example.my_app }
+steps:
+  - setText: { id: pin, to: "1234" }    # the field the app named `pin`
+  - tap: { id: signIn }
+  - see: { t: home.welcome }            # by translation key: rewording breaks nothing
+  - notSee: { id: pin }
+```
 
-Build `rehearse` (below) and put it on the PATH, then, from your app's folder (where `rehearse.yaml` and `flows/` are):
+```text
+$ rehearse test
+sign in  (flows/sign-in.yaml)
+  ok        1 setText  563ms
+  ok        2 tap  275ms
+  ok        3 see  175ms
+  ok        4 notSee  173ms
+  => passed
+
+1 passed, 0 failed, in 3.1s
+Results: rehearse-results/2026-12-13_03-20-20/report.html
+```
+
+Every step waits for the screen to settle and for its element, so a flow needs no sleeps. A failed step leaves a bundle (the error with the nearest matches, the screen's tree, a screenshot, the app's log) that a person or an agent can read to fix the flow or report the bug.
+
+<!-- ## See it: a short recording of Claude Code exploring an app over MCP and saving the flow goes here. -->
+
+## Install
+
+Rehearse has two parts: the `rehearse` command, and a Dart package your app's test build includes.
+
+**The command.** Until there are releases, build it from a clone, with Rust installed:
+
+```sh
+cargo install --path crates/rehearse-cli
+```
+
+**The driver, in your app.** Add the package, then give the test build an entry of its own, beside `main.dart`:
+
+```yaml
+# pubspec.yaml
+dependencies:
+  rehearse_driver:
+    path: ../rehearse/packages/rehearse_driver   # until it is on pub.dev
+```
+
+```dart
+// lib/main_rehearse.dart
+import 'package:rehearse_driver/rehearse_driver.dart';
+import 'main.dart' as app;
+
+void main(List<String> args) => RehearseDriver.run(app.main, args: args);
+```
+
+```sh
+flutter build windows -t lib/main_rehearse.dart       # or linux, macos
+flutter build apk --release -t lib/main_rehearse.dart
+```
+
+Release builds come from `lib/main.dart` as before and never carry the driver; `rehearse check --release <build>` fails a build that does, as a line for the pipeline that ships. Give the elements flows need an identifier: `Semantics(identifier: 'signIn', child: …)`. [The driver's README](packages/rehearse_driver/README.md) has the details, Android's included.
+
+## Try it
+
+The repo's example app has flows for each part of the driver. With Flutter and Rust installed:
+
+```sh
+git clone https://github.com/beemata/rehearse
+cd rehearse
+cargo xtask driver
+```
+
+It checks and tests the driver, builds the example for this desktop with the driver in it, and runs its flows end to end; with an Android emulator or device attached, the Android flows too. To run them yourself, `cd packages/rehearse_driver/example` and `rehearse test`.
+
+## With an AI agent
+
+An agent explores the running app the way a person would, then keeps what worked as a flow that replays with no agent in the loop.
+
+**Claude Code, through MCP.** From your app's folder (where `rehearse.yaml` and `flows/` are):
 
 ```sh
 claude mcp add rehearse -- rehearse mcp
 ```
 
-Claude Code can then start your app, read its screen, take steps, and save what worked as a flow. For agents that work through a shell instead, copy [`skills/rehearse`](skills/rehearse) into your project's `.claude/skills/`. Over MCP, an agent's steps can't start programs (`run`, a `setup:` it writes itself) unless the server is started with `rehearse mcp --allow-commands`; flows saved as files start what they name.
+It can then start the app, read its screen (each element named by a ref, such as `e12`), take any step, see what changed, and save the steps that passed as a flow, each ref written as the plainest selector that finds that element alone. `run_flow` replays it from a fresh start.
 
-## Building
+**Claude Code, through a shell.** Install the skill, which teaches the loop command by command:
 
-With Rust (stable) installed:
+```text
+/plugin marketplace add beemata/rehearse
+/plugin install rehearse@rehearse
+```
 
 ```sh
-cargo xtask check      # formatting, the dependency rule, lints, build, every test: what a change must pass
-cargo xtask driver     # the Dart driver's tests, then a real Flutter app driven end to end (needs Flutter;
-                       #   also runs on Android when a device or emulator is attached)
-cargo run -p rehearse-cli -- test path/to/flows
+rehearse session start flows/sign-in.yaml   # the app, kept running
+rehearse tree                               # e1 textField "PIN" id=pin, e2 button "Sign in" id=signIn …
+rehearse setText e1 1234
+rehearse tap e2                             # answers with what changed: + new, - gone, ~ changed
+rehearse steps --out flows/new.yaml         # what passed, as a flow
+rehearse test flows/new.yaml                # from a fresh start
 ```
+
+**Any agent.** The skill is plain Markdown: [skills/rehearse/SKILL.md](skills/rehearse/SKILL.md). To have every assistant on a project use it, add a line to the project's `CLAUDE.md` or `AGENTS.md`:
+
+```md
+UI tests are Rehearse flows in flows/. Before writing or running one, read https://github.com/beemata/rehearse/blob/main/skills/rehearse/SKILL.md.
+```
+
+An agent that has only Rehearse's MCP tools can't start programs (a `run` step, a `setup:` it writes itself) or send requests beyond this machine and the hosts your files name, unless the server is started with `--allow-commands`: an app's screen can hold text written to steer it.
+
+## Next to Flutter's `integration_test`
+
+The same check in each: sign in, and see the welcome.
+
+<table>
+<tr>
+<td>
+
+**Rehearse**: a file, the app built once
+
+```yaml
+steps:
+  - setText: { id: pin, to: "1234" }
+  - tap: { id: signIn }
+  - see: { t: home.welcome }
+```
+
+</td>
+<td>
+
+**`integration_test`**: Dart, compiled into the app
+
+```dart
+testWidgets('sign in', (tester) async {
+  app.main();
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byKey(const Key('pin')), '1234');
+  await tester.tap(find.byKey(const Key('signIn')));
+  await tester.pumpAndSettle();
+  expect(find.text('Welcome back'), findsOneWidget);
+});
+```
+
+</td>
+</tr>
+</table>
+
+| | Rehearse | `integration_test` |
+| --- | :---: | :---: |
+| Desktop apps (Windows, macOS, Linux) | ✅ | ✅ |
+| A changed test runs without rebuilding the app | ✅ | ❌ |
+| An agent explores the running app, then saves what worked | ✅ | ❌ |
+| Android's own screens: a permission dialog, the PIN prompt | ✅ | ❌ |
+| Two apps in one flow, for a journey that takes two people | ✅ | ❌ |
+| The backend started, and what it recorded checked, in the same file | ✅ | ⚠️ in Dart, by hand |
+| A results folder: JUnit, an HTML report, a bundle per failure | ✅ | ⚠️ the test's output |
+
+What it costs: the app is built with the driver in it, so Rehearse tests a test build. A tool that drives apps from outside tests any installed app, a release build included, and apps not built with Flutter, which Rehearse doesn't yet.
+
+## Features
+
+- [Selectors](docs/DESIGN.md#selectors) by the app's identifiers, translation keys (from its ARB or JSON files), words, role, state, place and size; a selector that matches nothing names the nearest matches.
+- [Steps](docs/DESIGN.md#steps): taps, gestures, text, keys, scrolling until something shows, `see` and `notSee`, `read` into a variable, screenshots, `repeat`, `retry`, `when`, and steps several flows share (`flow: flows/shared/sign-in.yaml`).
+- [The app itself](docs/DESIGN.md#steps): `launch` again (cleared or not), `stop`, `kill` as Android does under pressure, deep links, `back`, permissions mid-flow.
+- [Offline](docs/DESIGN.md#the-flutter-driver): the app's own connections cut, or the whole device's.
+- [The backend](docs/DESIGN.md#steps): `setup:` starts it and waits until it is ready; `http` checks what it recorded, signed in as a test account, asked again until it holds.
+- [Android's own screens](docs/DESIGN.md#the-systems-own-screens): permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys.
+- [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.
+- [Sessions and MCP](docs/DESIGN.md#sessions) for agents and people exploring by hand; `rehearse inspect` prints the tree as you use the app.
+- [Results](docs/DESIGN.md#results): `run.json`, `events.jsonl`, `junit.xml`, `report.html`, screenshots, and a bundle per failure; secrets masked in all of them.
+- [Hangs and crashes](docs/DESIGN.md#how-a-run-works) told as such, within seconds, even while a step waits; whatever a flow started is stopped, and the device put back, however it ends.
+
+## Platforms
+
+| | Windows | Linux | Android | macOS | iOS |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Flows on the app | ✅ | ✅ | ✅ | ⚠️ built for, not yet run | planned |
+| The system's own screens | – | – | ✅ | – | planned |
+
+`cargo xtask driver` runs the example's flows end to end on Windows and Linux, and on an Android emulator (API 35); CI is set up to do the same for every change, macOS included.
+
+## What's missing
+
+- Flutter apps only, and only their test builds. Apps not built with Flutter come later, through the same outside driver that answers Android's own screens.
+- No iOS yet, and macOS has never been run.
+- Two people on one app need two devices; one device with two Android users comes later.
+- `${…}` holds a variable or a path into one, not yet a JavaScript expression.
+- Rehearse is pre-1.0: the flow format can still change, and each release will list what did.
+
+The [roadmap](https://github.com/beemata/rehearse/issues/1) lists the rest, each with its own issue.
+
+## Learn more
+
+- [DESIGN.md](docs/DESIGN.md): what Rehearse does, and why, as built.
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md): how its code is shaped, and how to add a step, a platform or a driver.
+- [The driver's README](packages/rehearse_driver/README.md): putting it in an app.
+- [The example app](packages/rehearse_driver/example) and its flows: one for each part of the driver, Android's own screens included.
+
+## Contributing
+
+Issues and pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. `cargo xtask check` is what a change must pass, and `cargo xtask driver` runs the Dart driver and the example's flows.
 
 ## Licence
 
