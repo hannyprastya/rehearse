@@ -219,7 +219,7 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 
 ## Contributing
 
-Issues and pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. `cargo xtask check` is what a change must pass, and `cargo xtask driver` runs the Dart driver and the example's flows.
+Issues and pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. `cargo xtask check` is what a change must pass, and `cargo xtask driver` runs the Dart driver and the example's flows. Report a security fault in private, as [SECURITY.md](SECURITY.md) says.
 
 ## Licence
 
