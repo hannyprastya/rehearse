@@ -319,6 +319,15 @@ fn defs() -> Value {
         "required": ["apk", "package"],
         "additionalProperties": false
     });
+    let ios = json!({
+        "type": "object",
+        "properties": {
+            "app": text("The .app folder, built for the simulator from lib/main_rehearse.dart"),
+            "bundle": text("Its bundle identifier")
+        },
+        "required": ["app", "bundle"],
+        "additionalProperties": false
+    });
     let app = json!({
         "type": "object",
         "properties": {
@@ -326,6 +335,7 @@ fn defs() -> Value {
             "macos": text("The executable"),
             "linux": text("The executable"),
             "android": android,
+            "ios": ios,
             "web": text("A web build: the folder `flutter build web` made (or any site's, with `driver: outside`), or the address it is served at"),
             "args": strings(),
             "texts": text("The app's translation files, as a pattern: lib/l10n/*.arb"),

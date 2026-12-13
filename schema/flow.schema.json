@@ -93,6 +93,24 @@
             "outside"
           ]
         },
+        "ios": {
+          "additionalProperties": false,
+          "properties": {
+            "app": {
+              "description": "The .app folder, built for the simulator from lib/main_rehearse.dart",
+              "type": "string"
+            },
+            "bundle": {
+              "description": "Its bundle identifier",
+              "type": "string"
+            }
+          },
+          "required": [
+            "app",
+            "bundle"
+          ],
+          "type": "object"
+        },
         "keepState": {
           "type": "boolean"
         },
@@ -158,6 +176,7 @@
                 "macos",
                 "linux",
                 "android",
+                "ios",
                 "web"
               ]
             },
@@ -5449,6 +5468,7 @@
               "macos",
               "linux",
               "android",
+              "ios",
               "web"
             ]
           }

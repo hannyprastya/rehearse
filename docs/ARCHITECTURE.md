@@ -38,7 +38,7 @@ The core knows how to run a flow, and knows nothing about Flutter, `adb`, WebSoc
    ┌──────────────┬─────────────┼───────────────┬──────────────┐
  rehearse-     rehearse-     rehearse-       rehearse-
  remote        platform-     platform-       results
- (drivers in   desktop       android         (run.json,
+ (drivers in   desktop       android, -ios   (run.json,
  the app)                    (adb,           junit, html)
                              UIAutomator)
 ```
@@ -59,6 +59,7 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | `rehearse-remote` | Adapter. The socket that drivers in apps dial, the JSON-RPC over it, and a `Driver` that stands for each connected app | ports, protocol |
 | `rehearse-platform-desktop` | Adapter. This machine as a `Device`: starting an app with its environment, its data folders, its processes | ports, flow, protocol, process |
 | `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, permissions, starting with the run's settings, opening ports, its log, its animations off and back, its screen lock), what it changes written to disk first so a killed run can be put back (`undo.rs`); and, in `system.rs`, UIAutomator as its outside `Driver` | ports, flow, protocol, process |
+| `rehearse-platform-ios` | Adapter. A booted iOS simulator as a `Device`, through `xcrun simctl` (installing, clearing, permissions, starting with the run's settings in its environment, its output, dark mode, its place, video), with what it changes written to disk first (`changes.rs`) | ports, flow, protocol, process |
 | `rehearse-results` | Adapter. `Sink`s that turn the core's events into `run.json`, `events.jsonl`, `junit.xml`, `report.html` and failure bundles | ports, protocol |
 | `rehearse-host` | Client. The session host: a session served on a local socket only its user can open, the client that reaches it, and the `session.json` files that let commands find it | core, flow, ports, protocol |
 | `rehearse-mcp` | Client. The MCP server over stdio: its tools, each a call into a session or a run; the binary hands it a `Workbench` (flows, devices, sinks) | core, flow, ports, protocol |

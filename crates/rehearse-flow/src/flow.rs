@@ -156,6 +156,16 @@ pub struct AndroidBuild {
     pub package: String,
 }
 
+/// An iOS simulator app's build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IosBuild {
+    /// The `.app` folder, built for the simulator.
+    pub app: String,
+    /// Its bundle identifier.
+    pub bundle: String,
+}
+
 /// An app: its build per platform, and how to start it.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -168,6 +178,8 @@ pub struct AppSpec {
     pub linux: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub android: Option<AndroidBuild>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ios: Option<IosBuild>,
     /// A web build: the folder `flutter build web` made (with its `index.html`), or an address it is served at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<String>,
@@ -242,6 +254,9 @@ impl AppSpec {
         if self.android.is_some() {
             p.push("android");
         }
+        if self.ios.is_some() {
+            p.push("ios");
+        }
         if self.web.is_some() {
             p.push("web");
         }
@@ -266,7 +281,7 @@ pub struct DeviceSpec {
     /// The screen lock the runner sets, and puts back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
-    /// Where the device is: `windows`, `macos`, `linux` or `android`, so apps on
+    /// Where the device is: `windows`, `macos`, `linux`, `android` or `ios`, so apps on
     /// different devices can share a flow (a desktop and a phone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
@@ -405,7 +420,9 @@ impl Flow {
         }
         for (name, app) in &apps {
             if app.platforms().is_empty() {
-                return Err(format!("app `{name}` has no build: give `windows`, `macos`, `linux`, `android` or `web`"));
+                return Err(format!(
+                    "app `{name}` has no build: give `windows`, `macos`, `linux`, `android`, `ios` or `web`"
+                ));
             }
             if let Some(d) = &app.device {
                 if !self.devices.contains_key(d) {

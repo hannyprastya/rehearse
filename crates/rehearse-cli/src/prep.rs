@@ -133,13 +133,18 @@ pub fn platform(given: Option<&str>, ws: &Workspace) -> Result<Option<String>, S
     Ok(p)
 }
 
-/// This machine, and the Android devices attached when a flow has an Android
-/// build (asking starts adb's server, so only then).
+/// This machine, and the Android devices attached and the iOS simulators
+/// booted when a flow has a build for them (asking starts adb's server, so only then).
 pub async fn devices_for(flows: &[FlowSource]) -> Vec<Arc<dyn Device>> {
     let mut devices: Vec<Arc<dyn Device>> = vec![Arc::new(rehearse_platform_desktop::Desktop::this_machine())];
     if flows.iter().any(|f| f.flow.all_apps().values().any(|a| a.android.is_some())) {
         for d in rehearse_platform_android::AndroidDevice::connected().await {
             devices.push(Arc::new(d));
+        }
+    }
+    if flows.iter().any(|f| f.flow.all_apps().values().any(|a| a.ios.is_some())) {
+        for s in rehearse_platform_ios::Simulator::booted().await {
+            devices.push(Arc::new(s));
         }
     }
     if flows.iter().any(|f| f.flow.all_apps().values().any(|a| a.web.is_some())) {
@@ -234,7 +239,7 @@ pub fn output(given: Option<&Path>, ws: &Workspace, base: &Path) -> PathBuf {
 /// The devices kept, and which serial each name in `devices:` is.
 pub type Picked = (Vec<Arc<dyn Device>>, BTreeMap<String, String>);
 
-/// `--device name=serial`: of the Android devices attached, only those named
+/// `--device name=serial`: of the Android devices and simulators attached, only those named
 /// (this machine is always kept). Each name must be one a flow's `devices:`
 /// gives, and each serial one that is attached.
 pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[FlowSource]) -> Result<Picked, String> {

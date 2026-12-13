@@ -1446,6 +1446,7 @@ dependencies = [
  "rehearse-mcp",
  "rehearse-platform-android",
  "rehearse-platform-desktop",
+ "rehearse-platform-ios",
  "rehearse-ports",
  "rehearse-process",
  "rehearse-protocol",
@@ -1572,6 +1573,20 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uiautomation",
+]
+
+[[package]]
+name = "rehearse-platform-ios"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "rehearse-flow",
+ "rehearse-ports",
+ "rehearse-process",
+ "rehearse-protocol",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

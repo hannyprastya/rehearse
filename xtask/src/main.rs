@@ -23,6 +23,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &["rehearse-protocol", "rehearse-flow", "rehearse-ports", "rehearse-process", "rehearse-video"],
     ),
     ("rehearse-platform-android", &["rehearse-protocol", "rehearse-flow", "rehearse-ports", "rehearse-process"]),
+    ("rehearse-platform-ios", &["rehearse-protocol", "rehearse-flow", "rehearse-ports", "rehearse-process"]),
     ("rehearse-results", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-fake-app", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-video", &[]),
@@ -41,6 +42,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "rehearse-remote",
             "rehearse-platform-desktop",
             "rehearse-platform-android",
+            "rehearse-platform-ios",
             "rehearse-results",
             "rehearse-host",
             "rehearse-mcp",
@@ -169,9 +171,19 @@ fn driver() -> Result<()> {
     } else {
         tests.extend(["--skip", "android"]);
     }
+    let simulator = simulator_booted();
+    if simulator {
+        let app = ["build", "ios", "--simulator", "--debug", "-t", "lib/main_rehearse.dart"];
+        flutter("the example, built for the iOS simulator with the driver", "flutter", EXAMPLE, &app)?;
+    } else {
+        tests.extend(["--skip", "ios"]);
+    }
     run("the example's flows, end to end", &tests)?;
     if !android {
         println!("note: no Android device or emulator is attached, so the Android flows were not run");
+    }
+    if cfg!(target_os = "macos") && !simulator {
+        println!("note: no iOS simulator is booted, so the iOS flows were not run");
     }
     Ok(())
 }
@@ -287,6 +299,19 @@ fn rehearse_in(dir: &str, args: &[&str]) -> Result<()> {
         bail!("the flows in {dir} failed");
     }
     Ok(())
+}
+
+/// Whether an iOS simulator is booted: only a Mac has them.
+fn simulator_booted() -> bool {
+    cfg!(target_os = "macos")
+        && Command::new("xcrun").args(["simctl", "list", "devices", "booted", "--json"]).output().is_ok_and(|o| {
+            let list: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+            list["devices"].as_object().is_some_and(|runtimes| {
+                runtimes
+                    .iter()
+                    .any(|(name, devices)| name.contains("iOS") && devices.as_array().is_some_and(|d| !d.is_empty()))
+            })
+        })
 }
 
 /// Whether `adb` (from the Android SDK, or on the PATH) has a device ready.

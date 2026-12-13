@@ -18,6 +18,7 @@ rehearse-core = { path = "crates/rehearse-core" }
 rehearse-remote = { path = "crates/rehearse-remote" }
 rehearse-platform-desktop = { path = "crates/rehearse-platform-desktop" }
 rehearse-platform-android = { path = "crates/rehearse-platform-android" }
+rehearse-platform-ios = { path = "crates/rehearse-platform-ios" }
 rehearse-results = { path = "crates/rehearse-results" }
 rehearse-process = { path = "crates/rehearse-process" }
 rehearse-host = { path = "crates/rehearse-host" }

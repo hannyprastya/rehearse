@@ -121,7 +121,7 @@ pub struct Workspace {
     #[serde(default)]
     pub exclude_tags: Vec<String>,
     /// The platform to run on when more than one could: `windows`, `macos`,
-    /// `linux` or `android`. `--platform` wins over it.
+    /// `linux`, `android`, `ios` or `web`. `--platform` wins over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     /// Apps flows name rather than describe: `app: till`.
@@ -212,7 +212,9 @@ impl Workspace {
         }
         for (name, app) in &self.apps {
             if app.platforms().is_empty() {
-                return Err(format!("app `{name}` has no build: give `windows`, `macos`, `linux` or `android`"));
+                return Err(format!(
+                    "app `{name}` has no build: give `windows`, `macos`, `linux`, `android`, `ios` or `web`"
+                ));
             }
         }
         for (i, s) in self.setup.iter().enumerate() {
@@ -227,7 +229,7 @@ impl Workspace {
     }
 
     /// The platforms an app can have a build for.
-    pub const PLATFORMS: &'static [&'static str] = &["windows", "macos", "linux", "android", "web"];
+    pub const PLATFORMS: &'static [&'static str] = &["windows", "macos", "linux", "android", "ios", "web"];
 }
 
 #[cfg(test)]
