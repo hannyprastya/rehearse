@@ -83,6 +83,9 @@ fn yes() -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Workspace {
+    /// The suite's name, in `junit.xml`; `rehearse` when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// What `rehearse test` runs when given no paths.
     #[serde(default = "Workspace::default_flows")]
     pub flows: Vec<String>,
@@ -135,6 +138,7 @@ pub struct Workspace {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
+            name: None,
             flows: Self::default_flows(),
             vars: BTreeMap::new(),
             env: Vec::new(),

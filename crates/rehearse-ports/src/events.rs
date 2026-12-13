@@ -91,12 +91,18 @@ pub enum Event {
         /// The seed of the run's random data: `--seed` repeats it.
         #[serde(default)]
         seed: u64,
+        /// The suite's name, from the workspace's `name:`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        suite: Option<String>,
     },
     FlowStarted {
         flow: usize,
         name: String,
         file: String,
         time: String,
+        /// The flow's `properties:`.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        properties: std::collections::BTreeMap<String, String>,
     },
     SetupStarted {
         flow: usize,

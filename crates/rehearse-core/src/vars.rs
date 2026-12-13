@@ -19,6 +19,8 @@ pub struct Vars {
     pub limit: std::time::Duration,
     /// The hosts a script's `http` may reach, when not any.
     pub hosts: crate::script::Hosts,
+    /// The folder a script may read files from, for a multipart body.
+    pub root: Option<std::sync::Arc<std::path::PathBuf>>,
     /// The environment variables flows may read, with their values (`None`: listed but not set).
     env: BTreeMap<String, Option<String>>,
     /// `rehearse.platform`, `rehearse.app`…
@@ -37,6 +39,7 @@ impl Vars {
             js: crate::script::Js::new().ok(),
             limit: std::time::Duration::from_secs(10),
             hosts: None,
+            root: None,
             env,
             given: BTreeMap::new(),
             seed: 0,
@@ -130,7 +133,8 @@ impl Vars {
         // Each evaluation its own stream of the flow's seed: the same seed, the same draws, in order.
         let draw = self.draws.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         globals.insert("__seed".into(), Value::from(mix(self.seed, draw) & 0xffff_ffff));
-        js.run(code, &globals, self.limit, program, self.hosts.clone())
+        let reach = crate::script::Reach { hosts: self.hosts.clone(), root: self.root.clone() };
+        js.run_with(code, &globals, self.limit, program, reach)
     }
 
     /// The same, keeping `output` as the script left it, for the steps after.

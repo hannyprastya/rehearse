@@ -3974,6 +3974,13 @@
       "description": "What the flow does",
       "type": "string"
     },
+    "properties": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Facts about the flow, written into junit.xml",
+      "type": "object"
+    },
     "reverse": {
       "items": {
         "type": "integer"

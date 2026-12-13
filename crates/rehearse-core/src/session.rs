@@ -174,8 +174,15 @@ async fn run_session(
         time: now(),
         platform: options.platform.clone().unwrap_or_else(|| std::env::consts::OS.into()),
         seed: options.seed,
+        suite: options.workspace.name.clone(),
     });
-    bus.emit(Event::FlowStarted { flow: 1, name: flow.name.clone(), file: source.file.clone(), time: now() });
+    bus.emit(Event::FlowStarted {
+        flow: 1,
+        name: flow.name.clone(),
+        file: source.file.clone(),
+        time: now(),
+        properties: flow.properties.clone(),
+    });
     let mut stopped: Option<oneshot::Sender<()>> = None;
     let (status, failure) = {
         let mut run = FlowRun::new(&engine, &options, &mut bus, 1, flow);

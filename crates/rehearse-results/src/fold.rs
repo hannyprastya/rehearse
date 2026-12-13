@@ -39,6 +39,9 @@ pub struct FlowDoc {
     pub name: String,
     pub file: String,
     pub time: String,
+    /// The flow's `properties:`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub properties: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<FlowStatus>,
     pub duration_ms: u64,
@@ -65,6 +68,9 @@ pub struct RunDoc {
     /// The seed of the run's random data: `rehearse test --seed` repeats it.
     #[serde(default)]
     pub seed: u64,
+    /// The suite's name, from the workspace's `name:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<String>,
     pub flows: Vec<FlowDoc>,
     pub passed: usize,
     pub failed: usize,
@@ -97,7 +103,7 @@ impl Report {
 
     pub fn add(&mut self, e: &Event) {
         match e {
-            Event::RunStarted { version, rehearse, run, time, platform, seed } => {
+            Event::RunStarted { version, rehearse, run, time, platform, seed, suite } => {
                 self.doc = RunDoc {
                     version: version.clone(),
                     rehearse: rehearse.clone(),
@@ -105,14 +111,16 @@ impl Report {
                     time: time.clone(),
                     platform: platform.clone(),
                     seed: *seed,
+                    suite: suite.clone(),
                     ..RunDoc::default()
                 };
             }
-            Event::FlowStarted { flow, name, file, time } => self.doc.flows.push(FlowDoc {
+            Event::FlowStarted { flow, name, file, time, properties } => self.doc.flows.push(FlowDoc {
                 index: *flow,
                 name: name.clone(),
                 file: file.clone(),
                 time: time.clone(),
+                properties: properties.clone(),
                 ..FlowDoc::default()
             }),
             Event::AppConnected { flow, app, driver, driver_version, platform, locale } => {

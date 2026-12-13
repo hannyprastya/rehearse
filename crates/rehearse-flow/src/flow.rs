@@ -251,6 +251,9 @@ pub struct Flow {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Facts about the flow for the results: `{ team: payments, ticket: PAY-12 }`, in `junit.xml`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, String>,
     /// The one app, when the flow has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<AppSpec>,

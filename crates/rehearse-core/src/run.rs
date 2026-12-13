@@ -131,7 +131,13 @@ pub(crate) async fn run_flow(
 ) -> FlowStatus {
     let started = Instant::now();
     let flow = &source.flow;
-    bus.emit(Event::FlowStarted { flow: index, name: flow.name.clone(), file: source.file.clone(), time: now() });
+    bus.emit(Event::FlowStarted {
+        flow: index,
+        name: flow.name.clone(),
+        file: source.file.clone(),
+        time: now(),
+        properties: flow.properties.clone(),
+    });
 
     let mut run = FlowRun::new(engine, opts, bus, index, flow);
 
@@ -175,6 +181,7 @@ impl<'r> FlowRun<'r> {
     ) -> Self {
         let mut vars = Vars::new(opts.env.clone());
         vars.limit = opts.workspace.timeouts.script.0;
+        vars.root = Some(std::sync::Arc::new(opts.base.clone()));
         if !opts.allow_commands {
             // Over MCP a script's requests reach only the hosts the files name.
             vars.hosts = Some(std::sync::Arc::new(named_hosts(opts, flow)));

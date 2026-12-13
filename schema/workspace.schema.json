@@ -3976,6 +3976,10 @@
       },
       "type": "array"
     },
+    "name": {
+      "description": "The suite's name, in junit.xml",
+      "type": "string"
+    },
     "order": {
       "items": {
         "type": "string"

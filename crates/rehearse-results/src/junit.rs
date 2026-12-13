@@ -29,7 +29,8 @@ pub(crate) fn render(doc: &RunDoc) -> String {
     let errors = doc.flows.iter().filter(|f| matches!(f.status, Some(FlowStatus::Error) | None)).count();
     let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     s.push_str(&format!(
-        "<testsuites>\n  <testsuite name=\"rehearse\" tests=\"{}\" failures=\"{failures}\" errors=\"{errors}\" time=\"{:.3}\" timestamp=\"{}\">\n",
+        "<testsuites>\n  <testsuite name=\"{}\" tests=\"{}\" failures=\"{failures}\" errors=\"{errors}\" time=\"{:.3}\" timestamp=\"{}\">\n",
+        xml(doc.suite.as_deref().unwrap_or("rehearse")),
         doc.flows.len(),
         doc.duration_ms as f64 / 1000.0,
         xml(&doc.time)
@@ -41,6 +42,13 @@ pub(crate) fn render(doc: &RunDoc) -> String {
             xml(&f.file),
             f.duration_ms as f64 / 1000.0
         ));
+        if !f.properties.is_empty() {
+            s.push_str("      <properties>\n");
+            for (k, v) in &f.properties {
+                s.push_str(&format!("        <property name=\"{}\" value=\"{}\"/>\n", xml(k), xml(v)));
+            }
+            s.push_str("      </properties>\n");
+        }
         if let Some(fl) = &f.failure {
             let tag = if f.status == Some(FlowStatus::Error) { "error" } else { "failure" };
             let mut body = fl.message.clone();

@@ -26,9 +26,10 @@ function json(text) { return JSON.parse(text); }
 var http = {
   request: function (url, o) {
     o = o || {};
-    var text = typeof o.body === 'string';
-    var body = o.body === undefined ? null : (text ? o.body : JSON.stringify(o.body));
-    var a = JSON.parse(__http(String(o.method || 'GET'), String(url), JSON.stringify(o.headers || {}), body, text));
+    var mode = o.multipart ? 'multipart' : (typeof o.body === 'string' ? 'text' : 'json');
+    var body = o.multipart ? JSON.stringify(o.multipart)
+      : (o.body === undefined || o.body === null ? null : (mode === 'text' ? o.body : JSON.stringify(o.body)));
+    var a = JSON.parse(__http(String(o.method || 'GET'), String(url), JSON.stringify(o.headers || {}), body, mode));
     if (a.error) throw new Error(a.error);
     return a;
   },
@@ -42,6 +43,63 @@ var http = {
 
 /// Which hosts a script's `http` may reach: any, or only these (and this machine).
 pub type Hosts = Option<Arc<Vec<String>>>;
+
+/// What a script's `http` may reach (`hosts`) and read files from (`root`,
+/// for multipart bodies; none, no files).
+#[derive(Debug, Clone, Default)]
+pub struct Reach {
+    pub hosts: Hosts,
+    pub root: Option<Arc<std::path::PathBuf>>,
+}
+
+/// One part of a multipart body.
+enum Part {
+    Field(String, String),
+    File { field: String, name: String, bytes: Vec<u8>, mime: String },
+}
+
+/// The parts `{ field: "text", photo: { file: "photos/a.jpg", type: "image/jpeg" } }`
+/// stands for. A file is read from under `root`, and only from there.
+fn multipart_parts(json: &str, root: Option<&std::path::Path>) -> Result<Vec<Part>, String> {
+    let map: Map<String, Value> =
+        serde_json::from_str(json).map_err(|_| "`multipart` is an object of fields".to_string())?;
+    let mut parts = Vec::new();
+    for (field, v) in map {
+        match v {
+            Value::Object(o) if o.contains_key("file") => {
+                let rel = o.get("file").and_then(Value::as_str).unwrap_or_default();
+                let root = root.ok_or("this script may read no files")?;
+                let path = inside(root, rel).ok_or_else(|| {
+                    format!("`{rel}`: a file is named from the workspace's folder, and stays inside it")
+                })?;
+                let bytes = std::fs::read(&path).map_err(|e| format!("`{rel}`: {e}"))?;
+                let name = o
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .unwrap_or_default();
+                let mime = o.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string();
+                parts.push(Part::File { field, name, bytes, mime });
+            }
+            other => parts.push(Part::Field(field, crate::vars::to_text(&other))),
+        }
+    }
+    Ok(parts)
+}
+
+/// `relative` under `root`, if it names a path there: not absolute, no `..`,
+/// no drive or backslash.
+fn inside(root: &std::path::Path, relative: &str) -> Option<std::path::PathBuf> {
+    if relative.is_empty() || relative.contains([':', '\\']) || relative.starts_with('/') {
+        return None;
+    }
+    let p = std::path::Path::new(relative);
+    if p.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    Some(root.join(p))
+}
 
 /// A flow's script engine. Clones share it.
 #[derive(Clone)]
@@ -136,6 +194,18 @@ impl Js {
         program: bool,
         hosts: Hosts,
     ) -> Result<Outcome, String> {
+        self.run_with(code, globals, limit, program, Reach { hosts, root: None })
+    }
+
+    /// The same, with what a script's `http` may reach and read.
+    pub fn run_with(
+        &self,
+        code: &str,
+        globals: &Map<String, Value>,
+        limit: Duration,
+        program: bool,
+        reach: Reach,
+    ) -> Result<Outcome, String> {
         let ctx = Context::full(&self.rt).map_err(|e| format!("no script context: {e}"))?;
         let deadline = Instant::now() + limit;
         self.rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
@@ -152,8 +222,8 @@ impl Js {
             g.set("__log", log).map_err(|e| e.to_string())?;
             let http = Function::new(
                 ctx.clone(),
-                move |method: String, url: String, headers: String, body: Option<String>, text: bool| {
-                    request(&method, &url, &headers, body, text, hosts.as_deref().map(Vec::as_slice))
+                move |method: String, url: String, headers: String, body: Option<String>, mode: String| {
+                    request(&method, &url, &headers, body, &mode, &reach)
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -215,16 +285,17 @@ use rquickjs::FromJs;
 /// A script's request, made on a thread of its own so the script waits for it
 /// whatever runtime it is called from. Answers `{ ok, status, body, headers }`,
 /// or `{ error }`, as JSON.
-fn request(
-    method: &str,
-    url: &str,
-    headers: &str,
-    body: Option<String>,
-    text: bool,
-    hosts: Option<&[String]>,
-) -> String {
+fn request(method: &str, url: &str, headers: &str, body: Option<String>, mode: &str, reach: &Reach) -> String {
     let refuse = |e: String| serde_json::json!({ "error": e }).to_string();
-    if let Some(named) = hosts {
+    let form = match (mode, &body) {
+        ("multipart", Some(b)) => match multipart_parts(b, reach.root.as_deref().map(|p| p.as_path())) {
+            Ok(parts) => Some(parts),
+            Err(e) => return refuse(e),
+        },
+        _ => None,
+    };
+    let text = mode == "text";
+    if let Some(named) = reach.hosts.as_deref() {
         if let Err(e) = host_named(url, named) {
             return refuse(e);
         }
@@ -240,7 +311,19 @@ fn request(
             for (k, v) in &headers {
                 req = req.header(k.as_str(), crate::vars::to_text(v));
             }
-            if let Some(b) = body {
+            if let Some(parts) = form {
+                let mut f = reqwest::multipart::Form::new();
+                for p in parts {
+                    f = match p {
+                        Part::Field(name, value) => f.text(name, value),
+                        Part::File { field, name, bytes, mime } => {
+                            let part = reqwest::multipart::Part::bytes(bytes).file_name(name);
+                            f.part(field, part.mime_str(&mime).map_err(|e| e.to_string())?)
+                        }
+                    };
+                }
+                req = req.multipart(f);
+            } else if let Some(b) = body {
                 if !text {
                     req = req.header("content-type", "application/json");
                 }

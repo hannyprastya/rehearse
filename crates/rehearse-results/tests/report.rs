@@ -15,12 +15,14 @@ fn events() -> Vec<Event> {
             time: "2026-12-12T10:00:00Z".into(),
             platform: "windows".into(),
             seed: 42,
+            suite: Some("Shop & team".into()),
         },
         Event::FlowStarted {
             flow: 1,
             name: "Sale <script>alert(1)</script>".into(),
             file: "flows/sale.yaml".into(),
             time: "t".into(),
+            properties: [("ticket".to_string(), "PAY-12 <x>".to_string())].into(),
         },
         Event::AppConnected {
             flow: 1,
@@ -103,7 +105,13 @@ fn events() -> Vec<Event> {
                 nearest: vec!["\"Pay\" & more".into()],
             }),
         },
-        Event::FlowStarted { flow: 2, name: "Sign in".into(), file: "flows/sign-in.yaml".into(), time: "t".into() },
+        Event::FlowStarted {
+            flow: 2,
+            name: "Sign in".into(),
+            file: "flows/sign-in.yaml".into(),
+            time: "t".into(),
+            properties: Default::default(),
+        },
         Event::FlowFinished {
             flow: 2,
             status: FlowStatus::Error,
@@ -176,6 +184,10 @@ fn junit_counts_and_escapes() {
     assert!(x.contains("Sale &lt;script&gt;"));
     assert!(!x.contains("<script>"));
     assert!(x.contains("nearest: &quot;Pay&quot; &amp; more"));
+    // The suite's name, and a flow's properties, escaped.
+    assert!(x.contains("<testsuite name=\"Shop &amp; team\""), "{x}");
+    assert!(x.contains("<property name=\"ticket\" value=\"PAY-12 &lt;x&gt;\"/>"), "{x}");
+    assert_eq!(x.matches("<properties>").count(), 1, "only the flow that has them: {x}");
 }
 
 #[test]

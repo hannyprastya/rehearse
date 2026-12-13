@@ -1070,6 +1070,14 @@ async fn backend() -> u16 {
                     } else {
                         ("401 Unauthorized", "", "{}".to_string())
                     }
+                } else if first.starts_with("POST /upload") {
+                    // What arrived, echoed: the content type and the body.
+                    let kind = req
+                        .lines()
+                        .find_map(|l| l.to_lowercase().strip_prefix("content-type:").map(|v| v.trim().to_string()))
+                        .unwrap_or_default();
+                    let body = req.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
+                    ("200 OK", "", serde_json::json!({ "type": kind, "body": body }).to_string())
                 } else if first.starts_with("GET /later") {
                     let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                     ("200 OK", "", format!(r#"{{"done":{}}}"#, n >= 3))
@@ -1501,4 +1509,29 @@ async fn random_data_comes_again_from_the_runs_seed() {
         first.events().iter().any(|e| matches!(e, Event::RunStarted { seed: 42, .. })),
         "the seed is in the results"
     );
+}
+
+#[tokio::test]
+async fn a_script_posts_a_multipart_body_with_a_file_from_the_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("photos")).unwrap();
+    std::fs::write(dir.path().join("photos/receipt.txt"), "RECEIPT-BYTES").unwrap();
+    std::fs::write(
+        dir.path().join("upload.js"),
+        "var a = http.post(server + '/upload', null, { multipart: { note: 'for the manager', photo: { file: 'photos/receipt.txt', type: 'text/plain' } } });\n\
+         output.type = a.body.type;\n\
+         output.body = a.body.body;\n\
+         output.typed = /content-type: text\\/plain/i.test(a.body.body);\n\
+         var refused = '';\n\
+         try { http.post(server + '/upload', null, { multipart: { f: { file: '../outside.txt' } } }); } catch (e) { refused = String(e); }\n\
+         output.refused = refused;\n",
+    )
+    .unwrap();
+    let port = backend().await;
+    let r = rig();
+    let yaml = format!(
+        "{HEAD}vars:\n  server: http://127.0.0.1:{port}\nsteps:\n  - script: upload.js\n  - check: ${{output.type.startsWith('multipart/form-data; boundary=')}}\n  - check: ${{output.body.includes('name=\"note\"') && output.body.includes('for the manager')}}\n  - check: ${{output.body.includes('filename=\"receipt.txt\"') && output.body.includes('RECEIPT-BYTES')}}\n  - check: ${{output.typed}}\n  - check: ${{output.refused.includes('stays inside it')}}\n"
+    );
+    let c = run(&r, &yaml, &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
 }

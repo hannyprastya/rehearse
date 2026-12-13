@@ -353,6 +353,7 @@ pub fn flow() -> Value {
         "properties": {
             "name": text("What the flow does"),
             "tags": strings(),
+            "properties": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Facts about the flow, written into junit.xml" },
             "app": { "$ref": "#/$defs/appOrName" },
             "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/appOrName" } },
             "devices": { "type": "object", "additionalProperties": {
@@ -404,6 +405,7 @@ pub fn workspace() -> Value {
         "title": "Rehearse workspace (rehearse.yaml)",
         "type": "object",
         "properties": {
+            "name": text("The suite's name, in junit.xml"),
             "flows": strings(),
             "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/app" } },
             "setup": { "type": "array", "items": { "$ref": "#/$defs/setup" } },
