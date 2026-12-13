@@ -23,6 +23,7 @@ use rehearse_protocol::launch;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 
+pub mod emulator;
 mod system;
 mod undo;
 

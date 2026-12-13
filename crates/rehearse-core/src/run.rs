@@ -380,6 +380,9 @@ impl FlowRun<'_> {
         let bad = |e: String| fail(ErrorCode::ScriptError, e);
         self.vars.set_given("flow", file);
         self.vars.seed = vars::flow_seed(self.opts.seed, file);
+        if let Some(n) = self.opts.shard {
+            self.vars.set_given("shard", &n.to_string());
+        }
         let ws = &self.opts.workspace;
         for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()) {
             let value = match v {

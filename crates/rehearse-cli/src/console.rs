@@ -7,11 +7,18 @@ use rehearse_ports::{Event, Sink};
 #[derive(Debug)]
 pub struct Console {
     json: bool,
+    /// Before each line: a shard's name, when several run at once.
+    prefix: String,
 }
 
 impl Console {
     pub fn new(json: bool) -> Self {
-        Self { json }
+        Self { json, prefix: String::new() }
+    }
+
+    /// Lines marked as one shard's: `[2] `.
+    pub fn for_shard(json: bool, shard: usize) -> Self {
+        Self { json, prefix: format!("[{shard}] ") }
     }
 }
 
@@ -31,16 +38,16 @@ impl Sink for Console {
             return Ok(());
         }
         match e {
-            Event::FlowStarted { name, file, .. } => println!("\n{name}  ({file})"),
-            Event::SetupFinished { failure: Some(f), .. } => println!("  setup failed: {}", f.message),
+            Event::FlowStarted { name, file, .. } => println!("\n{}{name}  ({file})", self.prefix),
+            Event::SetupFinished { failure: Some(f), .. } => println!("{}  setup failed: {}", self.prefix, f.message),
             Event::StepFinished { step, verb, status, duration_ms, unsettled, failure, .. } => {
                 let num: Vec<String> = step.iter().map(ToString::to_string).collect();
                 let moving = if *unsettled { "  (screen still moving)" } else { "" };
-                println!("  {} {:>6} {verb}  {}ms{moving}", mark(*status), num.join("."), duration_ms);
+                println!("{}  {} {:>6} {verb}  {}ms{moving}", self.prefix, mark(*status), num.join("."), duration_ms);
                 if let Some(f) = failure {
-                    println!("         {}: {}", f.code, f.message);
+                    println!("{}         {}: {}", self.prefix, f.code, f.message);
                     for n in &f.nearest {
-                        println!("         nearest: {n}");
+                        println!("{}         nearest: {n}", self.prefix);
                     }
                 }
             }
@@ -52,13 +59,13 @@ impl Sink for Console {
                     FlowStatus::Hung => "hung",
                     FlowStatus::Error => "could not start",
                 };
-                println!("  => {word}");
+                println!("{}  => {word}", self.prefix);
                 if let (FlowStatus::Error, Some(f)) = (status, failure) {
-                    println!("     {}: {}", f.code, f.message);
+                    println!("{}     {}: {}", self.prefix, f.code, f.message);
                 }
             }
             Event::RunFinished { passed, failed, duration_ms } => {
-                println!("\n{passed} passed, {failed} failed, in {:.1}s", *duration_ms as f64 / 1000.0);
+                println!("\n{}{passed} passed, {failed} failed, in {:.1}s", self.prefix, *duration_ms as f64 / 1000.0);
             }
             _ => {}
         }

@@ -34,6 +34,8 @@ pub struct RunOptions {
     pub run_id: String,
     /// Becomes true to stop the run (Ctrl-C). What has started is still put back.
     pub cancel: Option<watch::Receiver<bool>>,
+    /// Which shard this run is, from 1, when `--shards` split a suite: `${rehearse.shard}`.
+    pub shard: Option<usize>,
     /// A video of every flow (`--video`), as a flow's `video: true` asks for one.
     pub video: bool,
     /// The seed of the run's random data (`random.*` in scripts): a fresh one
@@ -58,6 +60,7 @@ impl RunOptions {
             allow_commands: true,
             seed: fresh_seed(),
             video: false,
+            shard: None,
         }
     }
 

@@ -6,6 +6,8 @@ mod console;
 mod find;
 mod prep;
 mod sessions;
+mod shards;
+mod watching;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -110,6 +112,12 @@ struct TestArgs {
     /// A video of each flow, in the results (an Android device records; a desktop can't yet).
     #[arg(long)]
     video: bool,
+    /// Run again each time a flow, a steps file, a script or a translation file is saved.
+    #[arg(long)]
+    watch: bool,
+    /// Split the flows across this many attached Android devices, side by side; `all` runs every flow on each.
+    #[arg(long, value_name = "N|all")]
+    shards: Option<String>,
     /// The seed for `random.*` in scripts: the one a past run's results give makes its data again.
     #[arg(long)]
     seed: Option<u64>,
@@ -118,7 +126,16 @@ struct TestArgs {
 #[derive(Debug, Args)]
 struct DevicesArgs {
     /// `restore`: put back what runs that were killed left on attached devices.
+    /// `start [name]`: boot an Android emulator (the one named, else the first) and wait until it is ready.
     action: Option<String>,
+    /// For `start`: the emulator (AVD) to boot.
+    name: Option<String>,
+    /// For `start`: make an emulator from the newest system image installed when there is none.
+    #[arg(long)]
+    create: bool,
+    /// For `start`: no window, as on a server.
+    #[arg(long)]
+    headless: bool,
 }
 
 #[derive(Debug, Args)]
@@ -204,6 +221,38 @@ fn check(a: CheckArgs) -> ExitCode {
 }
 
 async fn test(a: TestArgs) -> ExitCode {
+    // Ctrl-C finishes the step running and puts everything back; again, quits at once.
+    let (stop, cancel) = watch::channel(false);
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            eprintln!(
+                "stopping: finishing the current step and putting everything back (Ctrl-C again to quit at once)"
+            );
+            let _ = stop.send(true);
+            if tokio::signal::ctrl_c().await.is_ok() {
+                std::process::exit(130);
+            }
+        }
+    });
+    if !a.watch {
+        return run_tests(&a, cancel).await;
+    }
+    loop {
+        let code = run_tests(&a, cancel.clone()).await;
+        if *cancel.borrow() {
+            return code;
+        }
+        println!("\nwatching the flows for changes (Ctrl-C to stop)");
+        if !watching::changed(&a.paths, a.common.workspace.as_deref(), cancel.clone()).await {
+            return code;
+        }
+        println!("\na flow changed: running again");
+    }
+}
+
+/// One run of `rehearse test`: the flows on this machine's devices, or split
+/// across Android devices with `--shards`.
+async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>) -> ExitCode {
     let (mut ws, base) = match prep::load_workspace(a.common.workspace.as_deref()) {
         Ok(w) => w,
         Err(e) => return bad(e),
@@ -235,19 +284,6 @@ async fn test(a: TestArgs) -> ExitCode {
             other => return bad(format!("--screenshots {other}: all, failures or none")),
         };
     }
-    let mut devices = prep::devices_for(&flows).await;
-    let mut named = std::collections::BTreeMap::new();
-    if !a.devices.is_empty() {
-        match prep::pick_devices(devices, &a.devices, &flows) {
-            Ok((d, n)) => (devices, named) = (d, n),
-            Err(e) => return bad(e),
-        }
-    }
-    let unclear = prep::unclear(&devices, &flows, platform.as_deref(), &named);
-    if !unclear.is_empty() {
-        return bad(unclear.join("\n"));
-    }
-
     let output = prep::output(a.output.as_deref(), &ws, &base);
     // A flow starts fresh: a session holding the same apps would be in its way.
     for s in rehearse_host::find(&output).await {
@@ -258,6 +294,30 @@ async fn test(a: TestArgs) -> ExitCode {
         Ok(r) => r,
         Err(e) => return bad(e),
     };
+    let mut options = prep::options(ws, base, platform, vars, run);
+    if let Some(seed) = a.seed {
+        options.seed = seed;
+    }
+    options.video = a.video;
+    options.cancel = Some(cancel);
+
+    if let Some(s) = &a.shards {
+        return sharded(a, s, flows, options, &dir).await;
+    }
+
+    let mut devices = prep::devices_for(&flows).await;
+    let mut named = std::collections::BTreeMap::new();
+    if !a.devices.is_empty() {
+        match prep::pick_devices(devices, &a.devices, &flows) {
+            Ok((d, n)) => (devices, named) = (d, n),
+            Err(e) => return bad(e),
+        }
+    }
+    let unclear = prep::unclear(&devices, &flows, options.platform.as_deref(), &named);
+    if !unclear.is_empty() {
+        return bad(unclear.join("\n"));
+    }
+    options.devices = named;
     let engine = match prep::engine(devices).await {
         Ok(e) => e,
         Err(e) => {
@@ -271,27 +331,6 @@ async fn test(a: TestArgs) -> ExitCode {
     };
     sinks.push(Box::new(console::Console::new(a.common.json)));
     let mut bus = Bus::new(sinks);
-
-    let (stop, cancel) = watch::channel(false);
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            eprintln!(
-                "stopping: finishing the current step and putting everything back (Ctrl-C again to quit at once)"
-            );
-            let _ = stop.send(true);
-            if tokio::signal::ctrl_c().await.is_ok() {
-                std::process::exit(130);
-            }
-        }
-    });
-
-    let mut options = prep::options(ws, base, platform, vars, run);
-    options.devices = named;
-    if let Some(seed) = a.seed {
-        options.seed = seed;
-    }
-    options.video = a.video;
-    options.cancel = Some(cancel);
     let summary = engine.run_flows(&flows, &options, &mut bus).await;
     for e in bus.finish() {
         eprintln!("writing results: {e}");
@@ -300,6 +339,68 @@ async fn test(a: TestArgs) -> ExitCode {
         println!("Results: {}", dir.join("report.html").display());
     }
     ExitCode::from(summary.exit_code() as u8)
+}
+
+/// `--shards N`: the flows dealt across N attached Android devices, a share
+/// each, side by side; `--shards all`: every flow on each device. Each
+/// shard's results go to `shard-<n>/` in the run's folder, and its lines are
+/// marked `[n]`. The exit code is the worst shard's.
+async fn sharded(
+    a: &TestArgs,
+    how: &str,
+    flows: Vec<rehearse_core::FlowSource>,
+    options: rehearse_core::RunOptions,
+    dir: &std::path::Path,
+) -> ExitCode {
+    let phones: Vec<Arc<dyn rehearse_ports::Device>> = rehearse_platform_android::AndroidDevice::connected()
+        .await
+        .into_iter()
+        .map(|d| Arc::new(d) as Arc<dyn rehearse_ports::Device>)
+        .collect();
+    let plan = match shards::plan(how, flows, phones.len()) {
+        Ok(p) => p,
+        Err(e) => return bad(e),
+    };
+    let mut running = tokio::task::JoinSet::new();
+    for (i, (share, phone)) in plan.into_iter().zip(phones).enumerate() {
+        let n = i + 1;
+        let shard_dir = dir.join(format!("shard-{n}"));
+        let mut opts = options.clone();
+        opts.shard = Some(n);
+        opts.platform = Some("android".into());
+        let json = a.common.json;
+        running.spawn(async move {
+            let engine = match prep::engine(vec![phone]).await {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("[{n}] {e}");
+                    return exit::MACHINE as i32;
+                }
+            };
+            let mut sinks = match prep::result_sinks(&shard_dir) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[{n}] {e}");
+                    return exit::BAD_INPUT as i32;
+                }
+            };
+            sinks.push(Box::new(console::Console::for_shard(json, n)));
+            let mut bus = Bus::new(sinks);
+            let summary = engine.run_flows(&share, &opts, &mut bus).await;
+            for e in bus.finish() {
+                eprintln!("[{n}] writing results: {e}");
+            }
+            summary.exit_code()
+        });
+    }
+    let mut worst = 0;
+    while let Some(done) = running.join_next().await {
+        worst = worst.max(done.unwrap_or(exit::MACHINE as i32));
+    }
+    if !a.common.json {
+        println!("Results: {}", dir.display());
+    }
+    ExitCode::from(worst as u8)
 }
 
 async fn mcp(a: McpArgs) -> ExitCode {
@@ -332,7 +433,21 @@ async fn devices(a: DevicesArgs) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Some(other) => bad(format!("`rehearse devices {other}`: the only action is `restore`")),
+        Some("start") => {
+            let log = std::env::temp_dir().join("rehearse-emulator.log");
+            eprintln!("starting the emulator: this takes a minute or two");
+            match rehearse_platform_android::emulator::start(a.name.as_deref(), a.create, a.headless, &log).await {
+                Ok(serial) => {
+                    println!("{serial}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::from(exit::MACHINE)
+                }
+            }
+        }
+        Some(other) => bad(format!("`rehearse devices {other}`: `start` or `restore`")),
         None => {
             println!("{}  this machine", std::env::consts::OS);
             for d in rehearse_platform_android::AndroidDevice::connected().await {

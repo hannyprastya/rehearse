@@ -425,11 +425,12 @@ platform: android                   # when more than one could run a flow here; 
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--video` |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
 | `rehearse devices restore` | Puts back what runs that were killed left on attached devices: a lock, animations, airplane mode |
+| `rehearse devices start [name]` | Boots an Android emulator (the one named, else the first the SDK has) and waits until Android has started, then prints its serial. `--create` makes one, named `rehearse`, from the newest system image installed when there is none; `--headless` gives it no window |
 | `rehearse inspect <flow>` | Starts the app, prints its tree, then what changes while you use it, until Ctrl-C: for writing a flow by hand |
 | `rehearse session start <flow>` | Starts a session from a flow's apps, devices and setup (not its steps), and leaves it running. Takes `--platform`, `--var`, `--workspace`, `--output` |
 | `rehearse session stop`, `rehearse session list` | Ends a session; lists those running for the workspace |
