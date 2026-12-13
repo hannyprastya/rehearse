@@ -1119,6 +1119,7 @@ dependencies = [
  "rehearse-ports",
  "rehearse-process",
  "rehearse-protocol",
+ "tempfile",
  "tokio",
 ]
 
