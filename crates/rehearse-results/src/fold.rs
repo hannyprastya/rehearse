@@ -42,6 +42,9 @@ pub struct FlowDoc {
     /// The flow's `properties:`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub properties: std::collections::BTreeMap<String, String>,
+    /// Its videos, when it was recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub videos: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<FlowStatus>,
     pub duration_ms: u64,
@@ -172,6 +175,11 @@ impl Report {
                     } else {
                         d.files.push(artifact.path.clone());
                     }
+                }
+            }
+            Event::Artifact { flow, step: None, artifact } if artifact.kind == ArtifactKind::Video => {
+                if let Some(f) = self.flow(*flow) {
+                    f.videos.push(artifact.path.clone());
                 }
             }
             Event::Artifact { .. } => {}

@@ -103,6 +103,11 @@ pub trait Device: Send + Sync + fmt::Debug {
     /// the screen lock, the network. Best effort, and harmless when nothing changed.
     async fn restore(&self) {}
 
+    /// Starts recording the screen, for a flow's video.
+    async fn record(&self) -> Result<Box<dyn Recording>, DeviceError> {
+        Err(DeviceError("this device can't record its screen".into()))
+    }
+
     /// Which of the device steps it can do. The core refuses the rest,
     /// `unsupported`, by name, before calling them.
     fn device_steps(&self) -> &[DeviceStep] {
@@ -200,4 +205,11 @@ impl DeviceStep {
             DeviceStep::AddMedia => "addMedia",
         }
     }
+}
+
+/// A recording of a device's screen, running until it is finished.
+#[async_trait]
+pub trait Recording: Send + Sync + fmt::Debug {
+    /// Stops it, and gives its videos (MP4), in order: a long one comes in parts.
+    async fn finish(self: Box<Self>) -> Result<Vec<Vec<u8>>, DeviceError>;
 }

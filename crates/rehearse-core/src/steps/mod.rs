@@ -32,6 +32,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::NotSee(a) => look::not_see(run, step, a).await,
         StepKind::Read(a) => look::read(run, step, a).await,
         StepKind::Screenshot(a) => look::screenshot(run, step, a, path).await,
+        StepKind::MatchScreenshot(a) => look::match_screenshot(run, step, a, path).await,
         StepKind::Wait(a) => other::wait(run, a).await,
         StepKind::Network(a) => other::network(run, step, a).await,
         StepKind::Run(a) => other::run_command(run, step, a).await,

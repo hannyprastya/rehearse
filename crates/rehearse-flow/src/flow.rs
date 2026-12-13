@@ -254,6 +254,9 @@ pub struct Flow {
     /// Facts about the flow for the results: `{ team: payments, ticket: PAY-12 }`, in `junit.xml`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, String>,
+    /// A video of the screen for the whole flow, in the results.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
     /// The one app, when the flow has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<AppSpec>,

@@ -33,6 +33,7 @@ regex = "1"
 rquickjs = { version = "0.15", features = ["parallel"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "multipart"] }
 serde_json_path = "0.7"
+png = "0.18"
 jsonschema = { version = "0.66", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

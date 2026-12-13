@@ -107,6 +107,9 @@ struct TestArgs {
     /// Which real device a flow's named one is: `phone=emulator-5554`. Repeatable.
     #[arg(long = "device", value_name = "NAME=SERIAL")]
     devices: Vec<String>,
+    /// A video of each flow, in the results (an Android device records; a desktop can't yet).
+    #[arg(long)]
+    video: bool,
     /// The seed for `random.*` in scripts: the one a past run's results give makes its data again.
     #[arg(long)]
     seed: Option<u64>,
@@ -287,6 +290,7 @@ async fn test(a: TestArgs) -> ExitCode {
     if let Some(seed) = a.seed {
         options.seed = seed;
     }
+    options.video = a.video;
     options.cancel = Some(cancel);
     let summary = engine.run_flows(&flows, &options, &mut bus).await;
     for e in bus.finish() {

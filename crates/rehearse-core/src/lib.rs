@@ -7,6 +7,7 @@
 
 mod api;
 mod bus;
+pub mod picture;
 mod pipeline;
 mod run;
 pub mod script;

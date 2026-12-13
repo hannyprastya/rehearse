@@ -2,12 +2,14 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 
 use super::shared::{StepArgs, plain, variable_name, write};
-use crate::{Command, Condition, Dur, Step};
+use crate::{Command, Condition, Dur, Selector, Step};
 
 /// A picture, kept in the results under the name given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Screenshot {
     pub name: String,
+    /// One element only: the picture cut to it.
+    pub of: Option<Selector>,
 }
 
 impl Screenshot {
@@ -36,16 +38,83 @@ impl Screenshot {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ShotMap {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<Selector>,
+}
+
 impl StepArgs for Screenshot {
     fn parse(v: Value) -> Result<Self, String> {
-        let Value::String(name) = v else {
-            return Err("`screenshot` takes the picture's name, such as `screenshot: receipt`".into());
+        let (name, of) = match v {
+            Value::String(name) => (name, None),
+            other => {
+                let m: ShotMap = plain(other).map_err(|_| {
+                    "`screenshot` takes the picture's name, `screenshot: receipt`, or `{ name: total, of: { id: total } }` for one element".to_string()
+                })?;
+                (m.name, m.of)
+            }
         };
         Screenshot::check_name(&name)?;
-        Ok(Screenshot { name })
+        Ok(Screenshot { name, of })
     }
     fn to_value(&self) -> Result<Value, String> {
-        Ok(Value::String(self.name.clone()))
+        match &self.of {
+            None => Ok(Value::String(self.name.clone())),
+            Some(of) => write(&ShotMap { name: self.name.clone(), of: Some(of.clone()) }),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct MatchMap {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<Selector>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tolerance: Option<f64>,
+}
+
+/// The screen, or one element of it, compared with the picture kept beside
+/// the flow (`screenshots/<name>.png`): `matchScreenshot: home`, or
+/// `{ name: total, of: { id: total }, tolerance: 1 }`. The first run keeps the
+/// picture; after that, more than `tolerance` percent of its pixels differing fails.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchScreenshot {
+    pub name: String,
+    pub of: Option<Selector>,
+    /// The share of pixels that may differ, in percent.
+    pub tolerance: f64,
+}
+
+impl MatchScreenshot {
+    pub const TOLERANCE: f64 = 0.5;
+}
+
+impl StepArgs for MatchScreenshot {
+    fn parse(v: Value) -> Result<Self, String> {
+        let m = match v {
+            Value::String(name) => MatchMap { name, of: None, tolerance: None },
+            other => plain::<MatchMap>(other).map_err(|_| {
+                "`matchScreenshot` takes a name, `matchScreenshot: home`, or `{ name, of: <selector>, tolerance: 1 }`"
+                    .to_string()
+            })?,
+        };
+        Screenshot::check_name(&m.name)?;
+        let tolerance = m.tolerance.unwrap_or(Self::TOLERANCE);
+        if !(0.0..=100.0).contains(&tolerance) {
+            return Err("`matchScreenshot`: `tolerance` is a percentage, 0 to 100".into());
+        }
+        Ok(MatchScreenshot { name: m.name, of: m.of, tolerance })
+    }
+    fn to_value(&self) -> Result<Value, String> {
+        if self.of.is_none() && self.tolerance == Self::TOLERANCE {
+            return Ok(Value::String(self.name.clone()));
+        }
+        write(&MatchMap { name: self.name.clone(), of: self.of.clone(), tolerance: Some(self.tolerance) })
     }
 }
 

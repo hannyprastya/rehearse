@@ -109,7 +109,7 @@ fn android_the_systems_own_screens_are_answered() {
         &["test", "--platform", "android", "flows/android", "--output", out.path().to_str().unwrap()],
     );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("7 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("8 passed, 0 failed"), "{}", text(&o));
 
     let run_dir = only_run(out.path());
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
@@ -127,6 +127,11 @@ fn android_the_systems_own_screens_are_answered() {
         let body = std::fs::read_to_string(run_dir.join(f)).unwrap();
         assert!(!body.contains("2580"), "the device's PIN is in {f}");
     }
+    // Evidence: the flow's video, and a picture cut to one element.
+    let evidence = run_dir.join("08-a-video-a-picture-of-one-element-and-a-p");
+    let video = std::fs::read(evidence.join("video.mp4")).unwrap();
+    assert_eq!(&video[4..8], b"ftyp", "an MP4");
+    assert!(evidence.join("screenshots/pin-field.png").is_file());
     // The picture of a system step is the device's whole screen.
     let png =
         std::fs::read(run_dir.join("01-the-app-asks-for-the-camera-and-the-pers/screenshots/dialog.png")).unwrap();

@@ -1535,3 +1535,80 @@ async fn a_script_posts_a_multipart_body_with_a_file_from_the_workspace() {
     let c = run(&r, &yaml, &options_in(dir.path())).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
 }
+
+/// A 400x600 screen whose pixels say where they are, and a shade to tell two apart.
+fn screen_png(shade: u8) -> Vec<u8> {
+    use rehearse_core::picture::Picture;
+    let (w, h) = (400u32, 600u32);
+    let rgba = (0..h).flat_map(|y| (0..w).flat_map(move |x| [(x % 256) as u8, (y % 256) as u8, shade, 255])).collect();
+    Picture { width: w, height: h, rgba }.to_png().unwrap()
+}
+
+/// A rig whose apps show `screen_png(shade)`, the shade read at each launch.
+fn rig_showing(shade: Arc<Mutex<u8>>) -> Rig {
+    rig_with(move |_| {
+        let d = FakeDriver::new(ContractApp::new());
+        d.set_screen(screen_png(*shade.lock().unwrap()));
+        Some(d)
+    })
+}
+
+#[tokio::test]
+async fn a_screenshot_of_one_element_is_cut_to_it() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    let c = run(&r, &flow("  - screenshot: { name: button, of: { id: signIn } }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let (_, _, png) = c.artifacts().into_iter().find(|(p, _, _)| p.ends_with("screenshots/button.png")).unwrap();
+    let p = rehearse_core::picture::Picture::from_png(&png).unwrap();
+    assert_eq!((p.width, p.height), (360, 48), "the sign-in button's size");
+    assert_eq!(&p.rgba[..4], &[20, 180, 0, 255], "from its top-left corner");
+}
+
+#[tokio::test]
+async fn a_screen_is_matched_with_the_picture_kept_beside_the_flow() {
+    let dir = tempfile::tempdir().unwrap();
+    let shade = Arc::new(Mutex::new(0u8));
+    let r = rig_showing(shade.clone());
+    let opts = options_in(dir.path());
+    let yaml = flow("  - see: { id: pin }\n  - matchScreenshot: home\n");
+    // The first run keeps the picture.
+    let c = run(&r, &yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(dir.path().join("screenshots/home.png").is_file(), "kept beside the flow");
+    // The same screen matches.
+    let c = run(&r, &yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    // Another fails, saying by how much, with the differences in red.
+    *shade.lock().unwrap() = 200;
+    let c = run(&r, &yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let m = c.failure_message();
+    assert!(m.starts_with("check_failed: `home` differs from screenshots/home.png in 100.00% of its pixels"), "{m}");
+    assert!(c.artifacts().iter().any(|(p, _, _)| p.ends_with("screenshots/home.diff.png")));
+}
+
+#[tokio::test]
+async fn a_flows_video_is_in_its_results_or_its_log_says_why_not() {
+    let hub = FakeHub::new();
+    let device =
+        Arc::new(FakeDevice::new("android", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))).recording());
+    let engine = Engine::new(hub, vec![device.clone()]);
+    let yaml =
+        format!("name: Filmed\nvideo: true\napp: {{ android: {{ apk: a.apk, package: dev.x }} }}\nsteps:\n{SIGN_IN}");
+    let c = run_on(&engine, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let video = c.artifacts().into_iter().find(|(p, k, _)| *k == ArtifactKind::Video && p.ends_with("/video.mp4"));
+    assert_eq!(video.map(|(_, _, b)| b), Some(b"fake-mp4".to_vec()));
+
+    // A device that can't record: the flow goes on, and its log says so.
+    let r = rig();
+    let mut opts = options();
+    opts.video = true;
+    let c = run(&r, &flow(SIGN_IN), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let said = c
+        .events()
+        .into_iter()
+        .any(|e| matches!(e, Event::Log { message, .. } if message.starts_with("no video from windows")));
+    assert!(said, "the log says why there is no video");
+}

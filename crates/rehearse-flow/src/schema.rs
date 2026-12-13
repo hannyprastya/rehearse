@@ -134,7 +134,24 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
         "key" => text("A key or a chord: enter, tab, escape, ctrl+s; in a system step also back, home, lock…"),
         "see" | "notSee" => selector_and(json!({}), &[]),
         "read" => selector_and(json!({ "as": text("The variable it goes into") }), &["as"]),
-        "screenshot" => text("The picture's name, in the results"),
+        "screenshot" => json!({ "oneOf": [text("The picture's name, in the results"), {
+            "type": "object",
+            "properties": { "name": text("The picture's name"), "of": { "$ref": "#/$defs/selector" } },
+            "required": ["name"],
+            "additionalProperties": false
+        }] }),
+        "matchScreenshot" => {
+            json!({ "oneOf": [text("The kept picture's name: screenshots/<name>.png beside the flow"), {
+            "type": "object",
+            "properties": {
+                "name": text("The kept picture's name"),
+                "of": { "$ref": "#/$defs/selector" },
+                "tolerance": { "type": "number", "minimum": 0, "maximum": 100, "description": "The percentage of pixels that may differ" }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+        }] })
+        }
         "wait" => dur(),
         "network" => json!({ "enum": ["offline", "online"] }),
         "run" => json!({ "oneOf": [command(), {
@@ -354,6 +371,7 @@ pub fn flow() -> Value {
             "name": text("What the flow does"),
             "tags": strings(),
             "properties": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Facts about the flow, written into junit.xml" },
+            "video": { "type": "boolean", "description": "A video of the screen for the whole flow, in the results" },
             "app": { "$ref": "#/$defs/appOrName" },
             "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/appOrName" } },
             "devices": { "type": "object", "additionalProperties": {

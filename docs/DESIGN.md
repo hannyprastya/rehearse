@@ -273,7 +273,8 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `key` | A key or a shortcut inside the app: `enter`, `tab`, `escape`, `ctrl+s` |
 | `see`, `notSee` | Passes when a selector matches, or stops matching, within the timeout |
 | `read` | What an element shows, into a variable: `{ id: inviteCode, as: code }` |
-| `screenshot` | A picture, kept in the results under the name given |
+| `screenshot` | A picture, kept in the results under the name given; `{ name: total, of: { id: total } }` cuts it to one element |
+| `matchScreenshot` | The screen, or one element (`of:`), compared with the picture kept beside the flow, `screenshots/<name>.png`: the first run keeps it; after that, more than `tolerance` percent of its pixels differing (default 0.5) fails `check_failed`, the new picture and one with the differences in red in the results. Delete the kept picture to keep a new one |
 | `wait` | A plain pause (`wait: 500ms`), for the rare thing no selector can wait for |
 | `network` | `offline` or `online`, for the app's own HTTP |
 | `system` | A step for the device's outside driver (see The System's Own Screens) |
@@ -424,7 +425,7 @@ platform: android                   # when more than one could run a flow here; 
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n` |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--video` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
@@ -510,6 +511,7 @@ Every run writes `rehearse-results/<run>/`:
 
 - `run.json`: the run, versioned (`rehearse-results/1`): the flows, each step with its status, timing, its screenshot and its log lines, and the device and versions it ran on;
 - `events.jsonl`: the same as it happened, one event per line, which `--json` prints too;
+- **A video** of a flow, when it says `video: true` or the run is `rehearse test --video`: `video.mp4` in the flow's folder, and in the report. An Android device records it with `screenrecord`, in parts of three minutes (its limit), which slows a phone a little while it runs; a desktop can't yet, and the flow's log says so rather than failing it.
 - `junit.xml`, for any CI: a `<testsuite>` named by the workspace's `name:` (`rehearse` when none), a `<testcase>` per flow with its `properties:` (`properties: { team: payments, ticket: PAY-12 }` in a flow); and `report.html`, for people;
 - per failed step, its bundle: `step.json`, `tree.json`, `screen.png`, `log.txt`.
 

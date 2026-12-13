@@ -389,6 +389,8 @@ pub struct FakeDriver {
     connected: AtomicBool,
     /// The device's clipboard, as `setClipboard` left it.
     clipboard: Mutex<Option<String>>,
+    /// The picture `screenshot` gives, when a test sets one; else a 1x1 PNG.
+    screen: Mutex<Option<Vec<u8>>>,
 }
 
 impl FakeDriver {
@@ -406,7 +408,13 @@ impl FakeDriver {
             faults: Mutex::new(Faults::default()),
             connected: AtomicBool::new(true),
             clipboard: Mutex::new(None),
+            screen: Mutex::new(None),
         })
+    }
+
+    /// The picture `screenshot` gives from now on.
+    pub fn set_screen(&self, png: Vec<u8>) {
+        *lock(&self.screen) = Some(png);
     }
 
     /// The actions done so far.
@@ -482,7 +490,7 @@ impl Driver for FakeDriver {
 
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
         self.check().await?;
-        Ok(PNG_1X1.to_vec())
+        Ok(lock(&self.screen).clone().unwrap_or_else(|| PNG_1X1.to_vec()))
     }
 
     async fn set_network(&self, online: bool) -> Result<(), DriverError> {
@@ -567,6 +575,8 @@ pub struct FakeDevice {
     system: Option<Arc<FakeDriver>>,
     /// The device steps it does, when a test gives them.
     steps: Vec<DeviceStep>,
+    /// Whether it records its screen, when a test says so.
+    records: bool,
     /// What it says the system shows in front of the apps, when a test sets it.
     pub dialog: Arc<Mutex<Option<String>>>,
     /// Its serial, when a test gives it one.
@@ -599,8 +609,15 @@ impl FakeDevice {
             serial: None,
             dialog: Default::default(),
             steps: Vec::new(),
+            records: false,
             locked: AtomicBool::new(false),
         }
+    }
+
+    /// Makes it record its screen: a recording gives one video, `fake-mp4`.
+    pub fn recording(mut self) -> Self {
+        self.records = true;
+        self
     }
 
     /// Gives it device steps to do, each logged: `location 52.37,4.89`,
@@ -716,6 +733,14 @@ impl Device for FakeDevice {
         }
     }
 
+    async fn record(&self) -> Result<Box<dyn crate::Recording>, DeviceError> {
+        if !self.records {
+            return Err(DeviceError("this fake device can't record its screen".into()));
+        }
+        lock(&self.log).push("record".into());
+        Ok(Box::new(FakeRecording))
+    }
+
     fn device_steps(&self) -> &[DeviceStep] {
         &self.steps
     }
@@ -796,5 +821,16 @@ impl FakeDriver {
     /// An uncaught error in the app.
     pub fn error(&self, message: &str) {
         let _ = self.events.send(DriverEvent::Error { message: message.into(), stack: None });
+    }
+}
+
+/// A fake device's recording: one video, `fake-mp4`.
+#[derive(Debug)]
+struct FakeRecording;
+
+#[async_trait]
+impl crate::Recording for FakeRecording {
+    async fn finish(self: Box<Self>) -> Result<Vec<Vec<u8>>, DeviceError> {
+        Ok(vec![b"fake-mp4".to_vec()])
     }
 }

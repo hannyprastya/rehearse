@@ -16,6 +16,7 @@ rehearse-protocol.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rquickjs.workspace = true
+png.workspace = true
 serde_json_path.workspace = true
 serde.workspace = true
 serde_json.workspace = true

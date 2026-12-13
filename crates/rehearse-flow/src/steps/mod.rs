@@ -20,7 +20,7 @@ pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};
 pub use http::{Account, Expect, Http, METHODS};
 pub use input::{Erase, Key, SetText, Type};
 pub use look::{NotSee, Read, See};
-pub use other::{Network, Repeat, Retry, Run, Screenshot, Wait};
+pub use other::{MatchScreenshot, Network, Repeat, Retry, Run, Screenshot, Wait};
 pub use reuse::{FlowStep, StepsFile, files_called};
 pub use script::{Check, Eval, Script};
 pub use shared::{Coord, Direction, PointSpec, StepArgs};

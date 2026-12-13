@@ -1599,8 +1599,28 @@
               "type": "boolean"
             },
             "screenshot": {
-              "description": "The picture's name, in the results",
-              "type": "string"
+              "oneOf": [
+                {
+                  "description": "The picture's name, in the results",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "The picture's name",
+                      "type": "string"
+                    },
+                    "of": {
+                      "$ref": "#/$defs/selector"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              ]
             },
             "settle": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1618,6 +1638,69 @@
           },
           "required": [
             "screenshot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "matchScreenshot": {
+              "oneOf": [
+                {
+                  "description": "The kept picture's name: screenshots/<name>.png beside the flow",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "The kept picture's name",
+                      "type": "string"
+                    },
+                    "of": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "tolerance": {
+                      "description": "The percentage of pixels that may differ",
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "matchScreenshot"
           ],
           "type": "object"
         },
@@ -3903,8 +3986,28 @@
           "additionalProperties": false,
           "properties": {
             "screenshot": {
-              "description": "The picture's name, in the results",
-              "type": "string"
+              "oneOf": [
+                {
+                  "description": "The picture's name, in the results",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "The picture's name",
+                      "type": "string"
+                    },
+                    "of": {
+                      "$ref": "#/$defs/selector"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              ]
             }
           },
           "required": [

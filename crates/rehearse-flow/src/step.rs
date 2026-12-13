@@ -55,6 +55,7 @@ steps! {
     "notSee" => NotSee,
     "read" => Read,
     "screenshot" => Screenshot,
+    "matchScreenshot" => MatchScreenshot,
     "wait" => Wait,
     "network" => Network,
     "run" => Run,
@@ -101,11 +102,12 @@ impl StepKind {
             StepKind::See(a) => out.push(&mut a.selector),
             StepKind::NotSee(a) => out.push(&mut a.selector),
             StepKind::Read(a) => out.push(&mut a.selector),
+            StepKind::Screenshot(a) => out.extend(a.of.as_mut()),
+            StepKind::MatchScreenshot(a) => out.extend(a.of.as_mut()),
             StepKind::System(System::Step(inner)) => out.extend(inner.kind.selectors_mut()),
             StepKind::Type(_)
             | StepKind::Erase(_)
             | StepKind::Key(_)
-            | StepKind::Screenshot(_)
             | StepKind::Wait(_)
             | StepKind::Network(_)
             | StepKind::Run(_)

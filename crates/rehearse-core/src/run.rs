@@ -73,6 +73,10 @@ pub(crate) struct FlowRun<'r> {
     pub device: Option<Arc<dyn Device>>,
     /// Where each app runs, once chosen.
     pub placement: Option<Placement>,
+    /// The flow's file, from the workspace's folder: pictures it keeps sit beside it.
+    pub file: String,
+    /// The screen recordings running, for the flow's video.
+    pub recordings: Vec<Box<dyn rehearse_ports::Recording>>,
     /// Each device's PIN, by its name in `devices:`.
     pub pins: BTreeMap<String, String>,
     /// In a session: the names the session gave elements (`e12`).
@@ -197,6 +201,8 @@ impl<'r> FlowRun<'r> {
             opened: Vec::new(),
             device: None,
             placement: None,
+            file: String::new(),
+            recordings: Vec::new(),
             pins: BTreeMap::new(),
             apps: BTreeMap::new(),
             vars,
@@ -218,6 +224,7 @@ impl<'r> FlowRun<'r> {
 impl FlowRun<'_> {
     /// Everything before the first step: variables, the devices, setup, the apps.
     pub(crate) async fn prepare(&mut self, file: &str) -> Result<(), Failure> {
+        self.file = file.to_string();
         self.set_variables(file)?;
         let placement = self.place()?;
         // The flow's own device: its first app's, which `${rehearse.platform}` names.
@@ -237,7 +244,11 @@ impl FlowRun<'_> {
         self.prepare_devices().await?;
         self.run_setup().await?;
         self.open_ports().await?;
-        self.launch_apps().await
+        self.launch_apps().await?;
+        if self.flow.video || self.opts.video {
+            self.start_video().await;
+        }
+        Ok(())
     }
 
     /// Readies each device as the flow's `devices:` says: its screen lock.
@@ -564,6 +575,7 @@ impl FlowRun<'_> {
     /// The end, however the flow ended: apps stop, then what setup started.
     pub(crate) async fn finish(&mut self) {
         self.report_events(None);
+        self.finish_video().await;
         let apps = std::mem::take(&mut self.apps);
         for (name, app) in apps.into_iter().rev() {
             let _ = app.running.stop().await;
@@ -809,4 +821,63 @@ pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
 /// Whether an app name is a device's own screens: `system`, or `system:<device>`.
 pub(crate) fn is_system(app: &str) -> bool {
     app == SYSTEM || app.strip_prefix(SYSTEM).is_some_and(|r| r.starts_with(':'))
+}
+
+impl FlowRun<'_> {
+    /// Starts each device recording its screen. A device that can't says
+    /// so in the flow's log; the flow goes on without its video.
+    async fn start_video(&mut self) {
+        let devices = match &self.placement {
+            Some(p) => p.distinct(),
+            None => self.device.iter().cloned().collect(),
+        };
+        for device in devices {
+            match device.record().await {
+                Ok(r) => self.recordings.push(r),
+                Err(e) => self.flow_note(format!("no video from {}: {e}", device.platform())),
+            }
+        }
+    }
+
+    /// Stops the recordings; their videos go into the results.
+    async fn finish_video(&mut self) {
+        let recordings = std::mem::take(&mut self.recordings);
+        let several = recordings.len() > 1;
+        for (d, r) in recordings.into_iter().enumerate() {
+            match r.finish().await {
+                Ok(videos) => {
+                    let parts = videos.len();
+                    for (i, bytes) in videos.into_iter().enumerate() {
+                        let name = match (several, parts > 1) {
+                            (false, false) => "video.mp4".to_string(),
+                            (false, true) => format!("video-{}.mp4", i + 1),
+                            (true, false) => format!("video-device{}.mp4", d + 1),
+                            (true, true) => format!("video-device{}-{}.mp4", d + 1, i + 1),
+                        };
+                        self.bus.emit(Event::Artifact {
+                            flow: self.index,
+                            step: None,
+                            artifact: rehearse_ports::events::Artifact {
+                                path: format!("{}/{name}", self.slug),
+                                kind: rehearse_ports::events::ArtifactKind::Video,
+                                bytes: Arc::new(bytes),
+                            },
+                        });
+                    }
+                }
+                Err(e) => self.flow_note(format!("the video was lost: {e}")),
+            }
+        }
+    }
+
+    /// A line in the flow's log, from Rehearse itself.
+    fn flow_note(&mut self, message: String) {
+        self.bus.emit(Event::Log {
+            flow: self.index,
+            step: None,
+            app: None,
+            level: rehearse_protocol::LogLevel::Info,
+            message,
+        });
+    }
 }

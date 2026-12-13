@@ -1,0 +1,13 @@
+# Evidence for the results: a video of the whole flow, a picture of one
+# element, and the sign-in button matched with the picture kept beside this
+# flow (screenshots/sign-in-button.png, kept by the first run).
+name: a video, a picture of one element, and a picture matched
+video: true
+app:
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - see: { id: signIn }
+  - screenshot: { name: pin-field, of: { id: pin } }
+  - matchScreenshot: { name: sign-in-button, of: { id: signIn }, tolerance: 2 }
+  - flow: flows/shared/sign-in.yaml
+  - see: { text: Welcome back }

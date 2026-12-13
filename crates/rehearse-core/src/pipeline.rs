@@ -287,7 +287,7 @@ impl FlowRun<'_> {
         };
         let needs: &[Ability] = match kind {
             StepKind::Network(_) => &[Ability::Network],
-            StepKind::Screenshot(_) => &[Ability::Screenshot],
+            StepKind::Screenshot(_) | StepKind::MatchScreenshot(_) => &[Ability::Screenshot],
             _ => &[Ability::Tree],
         };
         for a in needs {
@@ -568,6 +568,17 @@ impl FlowRun<'_> {
             flow: self.index,
             step: Some(path.to_vec()),
             artifact: Artifact { path: file, kind, bytes: Arc::new(bytes) },
+        });
+    }
+
+    /// A line in the step's log, from Rehearse itself.
+    pub(crate) fn note(&mut self, path: &[usize], message: String) {
+        self.bus.emit(Event::Log {
+            flow: self.index,
+            step: Some(path.to_vec()),
+            app: None,
+            level: rehearse_protocol::LogLevel::Info,
+            message,
         });
     }
 

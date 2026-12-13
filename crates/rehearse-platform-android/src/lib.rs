@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use rehearse_flow::steps::{Orientation, Place};
 use rehearse_flow::{AppSpec, DeviceSpec, Permission};
-use rehearse_ports::{Device, DeviceError, DeviceStep, Driver, Launch, Running};
+use rehearse_ports::{Device, DeviceError, DeviceStep, Driver, Launch, Recording, Running};
 use rehearse_protocol::launch;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
@@ -672,6 +672,56 @@ impl Device for AndroidDevice {
         Ok(())
     }
 
+    /// `screenrecord`, in parts of three minutes (its limit) one after another.
+    async fn record(&self) -> Result<Box<dyn Recording>, DeviceError> {
+        let gone = format!("rm -f {VIDEO_PREFIX}*.mp4");
+        self.undo.remove(&gone);
+        self.undo.push(gone.clone());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (adb, serial, stopping) = (self.adb.clone(), self.serial.clone(), stop.clone());
+        let task = tokio::spawn(async move {
+            let mut parts = Vec::new();
+            for i in 0.. {
+                let file = format!("{VIDEO_PREFIX}{i}.mp4");
+                let args: Vec<String> =
+                    ["-s", &serial, "shell", "screenrecord", "--bit-rate", "4000000", "--time-limit", "180", &file]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect();
+                let Ok(mut child) = rehearse_process::command(&adb.program, &args, &std::env::temp_dir()).spawn()
+                else {
+                    break;
+                };
+                let _ = child.wait().await;
+                parts.push(file);
+                if stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+            }
+            parts
+        });
+        // Running before the flow goes on: a short flow would stop it before it started.
+        let mut started = false;
+        for _ in 0..50 {
+            if !self.shell("pidof screenrecord || true").await?.trim().is_empty() {
+                started = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if !started {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Err(DeviceError("screenrecord did not start within 5s".into()));
+        }
+        Ok(Box::new(AndroidRecording {
+            device: AndroidDevice::new(self.adb.clone(), self.serial.clone()),
+            undo: self.undo.clone(),
+            gone,
+            stop,
+            task,
+        }))
+    }
+
     async fn blocking_dialog(&self) -> Option<String> {
         let window = self.shell("dumpsys window | grep mCurrentFocus || true").await.ok()?;
         anr_showing(&window).map(|p| {
@@ -737,6 +787,42 @@ impl Device for AndroidDevice {
 
     async fn set_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
         self.give_permissions(app, answers).await
+    }
+}
+
+/// Where a flow's video is recorded on the device, part by part.
+const VIDEO_PREFIX: &str = "/sdcard/rehearse-video-";
+
+#[derive(Debug)]
+struct AndroidRecording {
+    device: AndroidDevice,
+    undo: Undo,
+    /// The line that removes the parts, which `finish` does itself.
+    gone: String,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    task: tokio::task::JoinHandle<Vec<String>>,
+}
+
+#[async_trait]
+impl Recording for AndroidRecording {
+    async fn finish(self: Box<Self>) -> Result<Vec<Vec<u8>>, DeviceError> {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        // An interrupt, not a kill: screenrecord then writes out the end of the file.
+        let _ = self.device.shell("pkill -INT screenrecord").await;
+        let parts = tokio::time::timeout(Duration::from_secs(15), self.task)
+            .await
+            .map_err(|_| DeviceError("the recording did not stop".into()))?
+            .map_err(|e| DeviceError(e.to_string()))?;
+        let mut videos = Vec::new();
+        for part in &parts {
+            let bytes = self.device.adb_bytes(&["exec-out", "cat", part]).await?;
+            if !bytes.is_empty() {
+                videos.push(bytes);
+            }
+        }
+        let _ = self.device.shell(&self.gone).await;
+        self.undo.remove(&self.gone);
+        Ok(videos)
     }
 }
 

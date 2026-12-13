@@ -74,6 +74,8 @@ impl std::fmt::Debug for Artifact {
 #[serde(rename_all = "camelCase")]
 pub enum ArtifactKind {
     Screenshot,
+    /// A recording of the screen, for a whole flow.
+    Video,
     Tree,
     Step,
     Log,

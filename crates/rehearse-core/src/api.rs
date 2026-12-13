@@ -34,6 +34,8 @@ pub struct RunOptions {
     pub run_id: String,
     /// Becomes true to stop the run (Ctrl-C). What has started is still put back.
     pub cancel: Option<watch::Receiver<bool>>,
+    /// A video of every flow (`--video`), as a flow's `video: true` asks for one.
+    pub video: bool,
     /// The seed of the run's random data (`random.*` in scripts): a fresh one
     /// each run unless `--seed` repeats one, and in the results either way.
     pub seed: u64,
@@ -55,6 +57,7 @@ impl RunOptions {
             cancel: None,
             allow_commands: true,
             seed: fresh_seed(),
+            video: false,
         }
     }
 
