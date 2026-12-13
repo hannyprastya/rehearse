@@ -221,18 +221,36 @@ fn examples() -> Result<()> {
     rehearse_in("examples/team", &["test", "--platform", "android"])
 }
 
-/// The plain Android app's APK, built with its own Gradle wrapper and the JDK
-/// and SDK Flutter uses, when the environment names none.
+/// The plain Android app's APK.
 fn plain_android() -> Result<()> {
-    println!("==> the plain Android app, built");
-    let dir = root().join("examples/plain/android");
+    gradle("the plain Android app, built", "examples/plain/android", "assembleDebug")
+}
+
+/// The helper Rehearse carries for Android devices, built again from its
+/// source (`crates/rehearse-platform-android/helper`) into the `helper.apk`
+/// beside it, which is committed: building Rehearse needs no Java.
+fn helper() -> Result<()> {
+    const DIR: &str = "crates/rehearse-platform-android/helper";
+    gradle("the Android helper, built", DIR, "assembleRelease")?;
+    let built = root().join(DIR).join("build/outputs/apk/release/helper-release.apk");
+    let kept = root().join("crates/rehearse-platform-android/helper.apk");
+    std::fs::copy(&built, &kept).with_context(|| format!("copying {}", built.display()))?;
+    println!("{} ({} bytes): commit it", kept.display(), std::fs::metadata(&kept)?.len());
+    Ok(())
+}
+
+/// A Gradle task in a project with its own wrapper, with the JDK and SDK
+/// Flutter uses when the environment names none.
+fn gradle(what: &str, dir: &str, task: &str) -> Result<()> {
+    println!("==> {what}");
+    let dir = root().join(dir);
     let mut cmd = if cfg!(windows) {
         let mut c = Command::new("cmd");
-        c.arg("/C").arg(dir.join("gradlew.bat")).args(["assembleDebug", "-q"]);
+        c.arg("/C").arg(dir.join("gradlew.bat")).args([task, "-q"]);
         c
     } else {
         let mut c = Command::new("./gradlew");
-        c.args(["assembleDebug", "-q"]);
+        c.args([task, "-q"]);
         c
     };
     cmd.current_dir(&dir);
@@ -252,9 +270,9 @@ fn plain_android() -> Result<()> {
             cmd.env("ANDROID_HOME", sdk);
         }
     }
-    let status = cmd.status().context("running Gradle for the plain Android app")?;
+    let status = cmd.status().with_context(|| format!("running Gradle in {}", dir.display()))?;
     if !status.success() {
-        bail!("the plain Android app did not build");
+        bail!("{what} failed");
     }
     Ok(())
 }
@@ -344,9 +362,10 @@ fn main() -> ExitCode {
         "driver" => driver(),
         "schema" => schemas(true),
         "examples" => examples(),
+        "helper" => helper(),
         _ => {
             eprintln!(
-                "usage: cargo xtask <check | deps | driver | examples | schema>\n  check   formatting, the dependency rule, lints, build, tests, and that schema/ is up to date\n  deps    the dependency rule alone\n  driver    the Dart driver, and the example app's flows end to end (needs Flutter)\n  examples  the shop and team examples built, and their flows run (needs Flutter)\n  schema    writes schema/*.json from the code"
+                "usage: cargo xtask <check | deps | driver | examples | helper | schema>\n  check   formatting, the dependency rule, lints, build, tests, and that schema/ is up to date\n  deps    the dependency rule alone\n  driver    the Dart driver, and the example app's flows end to end (needs Flutter)\n  examples  the examples built, and their flows run (needs Flutter)\n  helper    the Android helper built again into helper.apk (needs a JDK and the Android SDK)\n  schema    writes schema/*.json from the code"
             );
             return ExitCode::from(2);
         }

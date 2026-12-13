@@ -24,6 +24,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 
 pub mod emulator;
+mod helper;
 mod system;
 mod undo;
 

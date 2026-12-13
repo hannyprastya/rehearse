@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Rehearse helper" android:hasCode="true" />
+    <instrumentation
+        android:name=".Helper"
+        android:label="Rehearse helper"
+        android:targetPackage="dev.rehearse.helper" />
+</manifest>

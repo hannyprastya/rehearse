@@ -32,6 +32,32 @@ pub(crate) struct SystemDriver {
     events: broadcast::Sender<DriverEvent>,
     /// Shell lines that put back what this driver changed, shared with the device.
     undo: crate::undo::Undo,
+    /// The helper on the device, when it runs there: fast trees, real touches, any language.
+    /// Without it, UIAutomator's dump and `input`.
+    helper: Option<std::sync::Arc<crate::helper::Helper>>,
+}
+
+fn helper_failed(e: String) -> DriverError {
+    DriverError::new(ErrorCode::Internal, e)
+}
+
+/// The helper's tree: each node with UIAutomator's attributes, as a dump has them.
+fn elements_of(v: &serde_json::Value) -> Vec<Element> {
+    let items = v.get("elements").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|e| {
+            let node = NodeId(e.get("node")?.as_u64()?);
+            let parent = e.get("parent").and_then(serde_json::Value::as_u64).map(NodeId);
+            let attrs: Vec<(String, String)> = e
+                .get("attrs")?
+                .as_object()?
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
+                .collect();
+            Some(element(node, parent, &attrs))
+        })
+        .collect()
 }
 
 fn err(e: crate::DeviceError) -> DriverError {
@@ -46,7 +72,8 @@ impl SystemDriver {
             .ok_or_else(|| DriverError::new(ErrorCode::Internal, format!("`wm size` said: {}", size.trim())))?;
         let scale = parse_density(&density).map_or(1.0, |d| d / 160.0);
         let locale = device.shell("getprop persist.sys.locale").await.ok().map(|l| l.trim().to_string());
-        let hello = Hello {
+        let helper = crate::helper::Helper::get(&device, &undo).await.ok();
+        let mut hello = Hello {
             driver: "uiautomator".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             protocols: vec![PROTOCOL.into()],
@@ -58,8 +85,23 @@ impl SystemDriver {
                 .map(String::from)
                 .to_vec(),
         };
+        if helper.is_some() {
+            hello.abilities.push(Ability::Settle);
+            hello.actions.push("doubleTap".into());
+        }
         let (events, _) = broadcast::channel(16);
-        Ok(Self { device, hello, last: Mutex::new(Vec::new()), events, undo })
+        Ok(Self { device, hello, last: Mutex::new(Vec::new()), events, undo, helper })
+    }
+
+    /// A touch where `p` is: the helper's, else `input`'s.
+    async fn touch(&self, op: &str, p: Point, extra: serde_json::Value) -> Result<bool, DriverError> {
+        let Some(h) = &self.helper else { return Ok(false) };
+        let mut args = serde_json::json!({ "x": p.x, "y": p.y });
+        if let (Some(a), Some(e)) = (args.as_object_mut(), extra.as_object()) {
+            a.extend(e.clone());
+        }
+        h.call(op, args).await.map_err(helper_failed)?;
+        Ok(true)
     }
 
     async fn input(&self, line: &str) -> Result<(), DriverError> {
@@ -90,6 +132,11 @@ impl Driver for SystemDriver {
     }
 
     async fn tree(&self) -> Result<Tree, DriverError> {
+        if let Some(h) = &self.helper {
+            let elements = elements_of(&h.call("tree", serde_json::json!({})).await.map_err(helper_failed)?);
+            *lock(&self.last) = elements.iter().map(|e| e.rect).collect();
+            return Ok(Tree { elements, settled: false });
+        }
         // UIAutomator refuses while the screen is busy ("could not get idle
         // state"); one more try usually lands in a quiet moment.
         let mut last_error = String::new();
@@ -116,12 +163,43 @@ impl Driver for SystemDriver {
         match action {
             Action::Tap { node, point } => {
                 let p = self.place(node, point)?;
+                if self.touch("tap", p, serde_json::json!({})).await? {
+                    return Ok(());
+                }
                 self.input(&format!("tap {} {}", p.x.round(), p.y.round())).await
+            }
+            Action::DoubleTap { node, point } if self.helper.is_some() => {
+                let p = self.place(node, point)?;
+                self.touch("doubleTap", p, serde_json::json!({})).await.map(|_| ())
             }
             Action::LongPress { node, point, duration_ms } => {
                 let p = self.place(node, point)?;
+                let ms = duration_ms.unwrap_or(1000);
+                if self.touch("longPress", p, serde_json::json!({ "ms": ms })).await? {
+                    return Ok(());
+                }
                 let (x, y) = (p.x.round(), p.y.round());
-                self.input(&format!("swipe {x} {y} {x} {y} {}", duration_ms.unwrap_or(1000))).await
+                self.input(&format!("swipe {x} {y} {x} {y} {ms}")).await
+            }
+            Action::Swipe { from, to, duration_ms } if self.helper.is_some() => {
+                let to = serde_json::json!({ "x2": to.x, "y2": to.y, "ms": duration_ms });
+                self.touch("swipe", from, to).await.map(|_| ())
+            }
+            Action::Scroll { node, direction } if self.helper.is_some() => {
+                let (from, to) = scroll_path(self.rect_of(node), direction);
+                self.touch("swipe", from, serde_json::json!({ "x2": to.x, "y2": to.y, "ms": 400 })).await.map(|_| ())
+            }
+            // The helper sets the focused field's text whole: any language, and no keyboard to type it.
+            Action::SetText { node, text } if self.helper.is_some() => {
+                let p = self.place(Some(node), None)?;
+                self.touch("tap", p, serde_json::json!({})).await?;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let h = self.helper.as_ref().ok_or_else(|| helper_failed("no helper".into()))?;
+                h.call("setText", serde_json::json!({ "text": text })).await.map(|_| ()).map_err(helper_failed)
+            }
+            Action::Type { text } if self.helper.is_some() => {
+                let h = self.helper.as_ref().ok_or_else(|| helper_failed("no helper".into()))?;
+                h.call("type", serde_json::json!({ "text": text })).await.map(|_| ()).map_err(helper_failed)
             }
             Action::Swipe { from, to, duration_ms } => {
                 let line = format!(
@@ -186,8 +264,14 @@ impl Driver for SystemDriver {
         }
     }
 
-    async fn settle(&self, _budget: Duration) -> Result<bool, DriverError> {
-        Ok(true)
+    /// With the helper: until the screen has had no change for 300 ms, as UiAutomation sees it.
+    async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
+        let Some(h) = &self.helper else { return Ok(true) };
+        let v = h
+            .call("idle", serde_json::json!({ "quiet": 300, "timeout": budget.as_millis() as u64 }))
+            .await
+            .map_err(helper_failed)?;
+        Ok(v.get("idle").and_then(serde_json::Value::as_bool).unwrap_or(true))
     }
 
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
