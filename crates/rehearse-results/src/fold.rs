@@ -200,7 +200,7 @@ impl Report {
                 }
             }
             // The guide writer reads these; run.json holds the run.
-            Event::GuideStarted { .. } | Event::GuideStep { .. } => {}
+            Event::GuideStarted { .. } | Event::GuideStep { .. } | Event::GuideAfter { .. } => {}
             Event::RunFinished { passed, failed, duration_ms } => {
                 self.doc.passed = *passed;
                 self.doc.failed = *failed;

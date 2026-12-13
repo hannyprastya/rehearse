@@ -1,0 +1,69 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! A page that draws itself by time, rendered for real in this machine's
+//! browser: run with `--ignored` where Chrome or Edge is installed.
+
+use std::path::PathBuf;
+
+use rehearse_video::{Render, render};
+
+fn browser() -> Option<PathBuf> {
+    let mut c: Vec<PathBuf> = std::env::var_os("REHEARSE_BROWSER").map(PathBuf::from).into_iter().collect();
+    for base in ["C:/Program Files", "C:/Program Files (x86)"] {
+        c.push(PathBuf::from(base).join("Google/Chrome/Application/chrome.exe"));
+        c.push(PathBuf::from(base).join("Microsoft/Edge/Application/msedge.exe"));
+    }
+    c.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into());
+    c.push("/usr/bin/google-chrome".into());
+    c.push("/usr/bin/chromium".into());
+    c.into_iter().find(|p| p.is_file())
+}
+
+const PAGE: &str = r#"<!doctype html><html><body style="margin:0;background:#f4f1ec">
+<div id="box" style="position:absolute;top:100px;width:120px;height:120px;border-radius:24px;background:#e61e3c"></div>
+<script>
+window.__seek = (t) => { document.getElementById('box').style.left = (40 + t * 200) + 'px'; };
+window.__ready = Promise.resolve();
+</script></body></html>"#;
+
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_page_drawn_by_time_becomes_an_mp4() {
+    let Some(browser) = browser() else {
+        eprintln!("note: no Chrome or Edge, so nothing was rendered");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("page.html");
+    std::fs::write(&page, PAGE).unwrap();
+    let out = dir.path().join("out.mp4");
+    let started = std::time::Instant::now();
+    let r = render(&browser, &page, &out, Render { width: 640, height: 360, fps: 30, seconds: 4.0 }).await.unwrap();
+    eprintln!("{r:?} in {:?}", started.elapsed());
+    assert_eq!(r.frames, 120);
+    let mp4 = std::fs::read(&out).unwrap();
+    assert_eq!(&mp4[4..8], b"ftyp", "an MP4");
+    assert!(r.bytes > 1000);
+}
+
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn each_frame_shows_exactly_its_time() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("page.html");
+    std::fs::write(&page, PAGE).unwrap();
+    let r = Render { width: 640, height: 360, fps: 30, seconds: 1.0 };
+    // The box spans 40 + 200t to 160 + 200t, from y 100 to 220.
+    let frames = rehearse_video::frames_at(&browser, &page, r, &[0.0, 1.0, 0.5, 0.0]).await.unwrap();
+    // Red, give or take the JPEG's noise.
+    let red = |f: &Vec<u8>, x: usize, y: usize| {
+        let p = &f[(y * 640 + x) * 3..][..3];
+        p.iter().zip([0xe6u8, 0x1e, 0x3c]).all(|(a, b)| a.abs_diff(b) <= 8)
+    };
+    assert!(red(&frames[0], 100, 160), "t=0: the box at 40-160");
+    assert!(!red(&frames[0], 300, 160));
+    assert!(red(&frames[1], 300, 160), "t=1: the box at 240-360");
+    assert!(!red(&frames[1], 100, 160));
+    assert!(red(&frames[2], 200, 160), "t=0.5: the box at 140-260");
+    assert_eq!(frames[3], frames[0], "the same time, the same frame");
+}

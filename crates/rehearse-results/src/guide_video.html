@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<!--
+  A guide written by Rehearse from a flow: `rehearse guide --format video`.
+  The page draws itself by time: window.__seek(seconds) draws that moment and
+  nothing else, so the same time is always the same frame. Rehearse renders it
+  to guide.mp4 frame by frame; opened in a browser it plays, with controls.
+  It is also a HyperFrames composition (data-composition-id, window.__timelines).
+-->
+<style>
+  :root { --accent: #4f46e5; --bg1: #f6f7fb; --bg2: #e7eaf3; --ink: #14161c; --muted: #5b6070; --card: rgba(255,255,255,.92); --edge: rgba(20,22,28,.08); }
+  .dark { --bg1: #0f1116; --bg2: #1b1f29; --ink: #f4f5f8; --muted: #a3a8b8; --card: rgba(28,31,40,.92); --edge: rgba(255,255,255,.08); }
+  html, body { margin: 0; height: 100%; background: #0b0c10; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; font-family: var(--font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif); }
+  #stage { position: relative; overflow: hidden; transform-origin: 0 0; background: radial-gradient(120% 90% at 30% 0%, var(--bg1), var(--bg2)); color: var(--ink); }
+  .render #stage { transform: none !important; }
+  .layer { position: absolute; inset: 0; }
+  /* Cards */
+  .card { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 28px; padding: 0 12%; }
+  .card h1 { margin: 0; font-size: calc(var(--u) * 6.2); line-height: 1.08; letter-spacing: -0.02em; font-weight: 750; }
+  .card p { margin: 0; font-size: calc(var(--u) * 2.5); line-height: 1.45; color: var(--muted); max-width: 70ch; }
+  .card .bar { width: calc(var(--u) * 7); height: calc(var(--u) * .7); border-radius: 99px; background: var(--accent); }
+  .card img.logo { max-height: calc(var(--u) * 9); max-width: 40%; object-fit: contain; }
+  .done { width: calc(var(--u) * 10); height: calc(var(--u) * 10); border-radius: 50%; background: var(--accent); display: grid; place-items: center; box-shadow: 0 20px 60px color-mix(in srgb, var(--accent) 45%, transparent); }
+  .done svg { width: 55%; height: 55%; }
+  /* The device and its camera */
+  #camera { position: absolute; transform-origin: 0 0; will-change: transform; }
+  #device { position: absolute; box-sizing: border-box; box-shadow: 0 30px 80px rgba(10,12,20,.28), 0 6px 18px rgba(10,12,20,.12); overflow: hidden; background: #0d0f14; }
+  #device.phone { border: var(--bezel) solid #0d0f14; }
+  #device.browser, #device.window { background: var(--card); border: 1px solid var(--edge); }
+  #chrome { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 0 18px; box-sizing: border-box; }
+  #chrome i { width: 14px; height: 14px; border-radius: 50%; display: block; }
+  #chrome .pill { margin-left: 18px; flex: 1; height: 55%; border-radius: 99px; background: var(--edge); }
+  #screen { position: absolute; overflow: hidden; background: #fff; }
+  #screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0; }
+  #glow { position: absolute; border-radius: 14px; box-shadow: 0 0 0 3px var(--accent), 0 0 32px 6px color-mix(in srgb, var(--accent) 55%, transparent); opacity: 0; pointer-events: none; }
+  #ripple { position: absolute; border-radius: 50%; background: color-mix(in srgb, var(--accent) 35%, transparent); border: 3px solid var(--accent); opacity: 0; pointer-events: none; }
+  /* The pointer */
+  #pointer { position: absolute; left: 0; top: 0; opacity: 0; pointer-events: none; will-change: transform; }
+  #pointer.finger { width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255,255,255,.55); border: 3px solid rgba(20,22,28,.55); box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+  #pointer.cursor svg { width: 34px; height: 34px; filter: drop-shadow(0 4px 8px rgba(0,0,0,.3)); }
+  /* The caption */
+  #caption { position: absolute; left: 50%; display: flex; align-items: center; gap: calc(var(--u) * 1.6); padding: calc(var(--u) * 1.4) calc(var(--u) * 2.2); border-radius: calc(var(--u) * 1.8); background: var(--card); border: 1px solid var(--edge); box-shadow: 0 18px 50px rgba(10,12,20,.18); backdrop-filter: blur(12px); opacity: 0; max-width: 82%; box-sizing: border-box; }
+  #caption .n { flex: none; width: calc(var(--u) * 4); height: calc(var(--u) * 4); border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-weight: 700; font-size: calc(var(--u) * 1.9); }
+  #caption .w { font-size: calc(var(--u) * 2.35); line-height: 1.35; font-weight: 520; }
+  #caption .w strong { font-weight: 720; color: var(--accent); }
+  #caption .who { display: block; font-size: calc(var(--u) * 1.5); color: var(--muted); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; margin-bottom: 4px; }
+  #caption .typed { display: inline-block; margin-top: 8px; padding: 4px 12px; border-radius: 10px; background: var(--edge); font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: calc(var(--u) * 2); }
+  #caption .typed .caret { display: inline-block; width: 2px; height: 1em; vertical-align: -0.15em; margin-left: 2px; background: var(--accent); }
+  #caption .note { display: block; margin-top: 6px; font-size: calc(var(--u) * 1.6); color: var(--muted); font-style: italic; }
+  #progress { position: absolute; left: 0; bottom: 0; height: 6px; background: var(--accent); opacity: .85; }
+  /* The player's controls: not in a rendered video */
+  #controls { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 99px; background: rgba(20,22,28,.78); color: #fff; font: 14px/1 ui-sans-serif, system-ui, sans-serif; backdrop-filter: blur(10px); z-index: 10; }
+  #controls button { all: unset; cursor: pointer; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; }
+  #controls button:hover { background: rgba(255,255,255,.12); }
+  #controls input { width: min(46vw, 520px); accent-color: #fff; }
+  #controls span { min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; opacity: .85; }
+  .render #controls { display: none; }
+</style>
+</head>
+<body>
+<div id="stage" data-composition-id="guide">
+  <div id="title" class="layer card"></div>
+  <div id="camera"><div id="device"><div id="chrome"></div><div id="screen"><div id="glow"></div><div id="ripple"></div></div></div></div>
+  <div id="pointer"></div>
+  <div id="caption"></div>
+  <div id="end" class="layer card"></div>
+  <div id="progress"></div>
+</div>
+<div id="controls">
+  <button id="prev" title="The step before (←)"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+  <button id="play" title="Play or pause (space)"></button>
+  <button id="next" title="The next step (→)"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+  <input id="scrub" type="range" min="0" step="0.01" value="0">
+  <span id="clock"></span>
+</div>
+<script id="storyboard" type="application/json">__STORYBOARD__</script>
+<script>
+(function () {
+  'use strict';
+  const S = JSON.parse(document.getElementById('storyboard').textContent);
+  const W = S.width, H = S.height, L = S.look;
+  const rendering = location.hash === '#render';
+  if (rendering) document.documentElement.classList.add('render');
+  const $ = (id) => document.getElementById(id);
+  const stage = $('stage'), camera = $('camera'), device = $('device'), screen = $('screen'),
+    glow = $('glow'), ripple = $('ripple'), pointer = $('pointer'), caption = $('caption'),
+    title = $('title'), end = $('end'), progress = $('progress'), chrome = $('chrome');
+
+  // The stage, and the composition's own attributes.
+  Object.assign(stage.style, { width: W + 'px', height: H + 'px' });
+  stage.dataset.width = W; stage.dataset.height = H; stage.dataset.fps = S.fps; stage.dataset.duration = S.total; stage.dataset.start = 0;
+  if (L.theme === 'dark') stage.classList.add('dark');
+  if (L.accent) stage.style.setProperty('--accent', L.accent);
+  if (L.font) document.body.style.setProperty('--font', L.font);
+  const U = Math.min(W, H) / 100; // a unit: one hundredth of the shorter side
+  stage.style.setProperty('--u', U + 'px');
+
+  // Easing, and a value between two by a phase of the scene.
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const ease = (x) => { x = clamp(x, 0, 1); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+  const span = (p, a, b) => clamp((p - a) / (b - a), 0, 1);
+  const lerp = (a, b, x) => a + (b - a) * x;
+
+  // Cards.
+  const logo = L.logo ? `<img class="logo" src="${L.logo}" alt="">` : '';
+  title.innerHTML = `${logo}<div class="bar"></div><h1></h1>` + (S.intro ? '<p></p>' : '');
+  title.querySelector('h1').textContent = S.title;
+  if (S.intro) title.querySelector('p').innerHTML = S.intro;
+  end.innerHTML = `<div class="done"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h1></h1><p></p>`;
+  end.querySelector('h1').textContent = S.done;
+  end.querySelector('p').textContent = S.title;
+
+  // The device: the screen fitted into the room above the caption, in its frame.
+  const first = S.steps.find((s) => s.size) || { size: [1080, 1920] };
+  const [iw, ih] = first.size;
+  const portrait = ih > iw * 1.15;
+  const frame = !L.frame || L.frame === 'auto' ? (portrait ? 'phone' : 'browser') : L.frame;
+  const kind = !L.pointer || L.pointer === 'auto' ? (portrait ? 'finger' : 'cursor') : L.pointer;
+  const captionRoom = H > W ? H * 0.2 : H * 0.2;
+  const top = H * 0.06, side = W * 0.06;
+  const bar = frame === 'browser' ? 46 : frame === 'window' ? 36 : 0;
+  const bezel = frame === 'phone' ? Math.round(U * 1.6) : 0;
+  const roomW = W - 2 * side, roomH = H - top - captionRoom - H * 0.03 - bar - 2 * bezel;
+  const scale = Math.min(roomW / iw, roomH / ih);
+  const sw = Math.round(iw * scale), sh = Math.round(ih * scale);
+  const dw = sw + 2 * bezel, dh = sh + bar + 2 * bezel;
+  const dx = Math.round((W - dw) / 2), dy = Math.round(top + (roomH + bar + 2 * bezel - dh) / 2);
+  device.className = frame;
+  device.style.setProperty('--bezel', bezel + 'px');
+  Object.assign(device.style, { left: dx + 'px', top: dy + 'px', width: dw + 'px', height: dh + 'px',
+    borderRadius: (frame === 'phone' ? U * 4.4 : frame === 'none' ? U * 1.6 : 14) + 'px' });
+  Object.assign(screen.style, { left: (frame === 'phone' ? 0 : 0) + 'px', top: bar + 'px', width: sw + 'px', height: sh + 'px',
+    borderRadius: (frame === 'phone' ? U * 3 : frame === 'none' ? U * 1.6 : 0) + 'px' });
+  if (bar) {
+    chrome.style.height = bar + 'px';
+    chrome.innerHTML = frame === 'browser'
+      ? '<i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><div class="pill"></div>'
+      : '<div class="pill" style="margin-left:0;max-width:30%"></div>';
+  }
+  if (frame === 'none') { device.style.boxShadow = '0 24px 70px rgba(10,12,20,.22)'; }
+  // The screen's origin on the stage, and a point of the picture on the stage.
+  const sx = dx + bezel, sy = dy + bar + bezel;
+  const onStage = (x, y) => [sx + x * scale, sy + y * scale];
+
+  // The pointer.
+  pointer.className = kind;
+  if (kind === 'cursor') pointer.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 2l15 10.5-6.6 1.4 3.9 7.3-3 1.6-3.9-7.4L4 20z" fill="#fff" stroke="#14161c" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  if (kind === 'none') pointer.style.display = 'none';
+
+  // Every picture made at once and decoded before anything is drawn.
+  const loads = [];
+  for (const s of S.steps) {
+    for (const which of ['before', 'after']) {
+      if (!s[which]) continue;
+      const img = new Image();
+      img.src = s[which];
+      img.alt = '';
+      screen.insertBefore(img, glow);
+      s[which + 'Img'] = img;
+      loads.push(img.decode().catch(() => {}));
+    }
+  }
+  if (L.logo) { const l = title.querySelector('img'); if (l) loads.push(l.decode().catch(() => {})); }
+  if (document.fonts && document.fonts.ready) loads.push(document.fonts.ready);
+
+  // Where each step's pointer comes from: the step before's element, else below the screen.
+  let last = [sx + sw * 0.7, sy + sh * 1.05];
+  for (const s of S.steps) {
+    s.from = last;
+    if (s.rect) {
+      const [cx, cy] = onStage(s.rect.x + s.rect.width / 2, s.rect.y + s.rect.height / 2);
+      s.at = [cx, cy];
+      last = s.at;
+    }
+  }
+
+  // The caption's words, set when its step comes.
+  let captionFor = -1;
+  function setCaption(i) {
+    if (captionFor === i) return;
+    captionFor = i;
+    const s = S.steps[i];
+    const who = s.app ? `<span class="who">${s.app}</span>` : '';
+    const typed = s.typed != null ? '<br><span class="typed"><span class="t"></span><span class="caret"></span></span>' : '';
+    const note = s.note ? `<span class="note">${s.note}</span>` : '';
+    caption.innerHTML = `<div class="n">${s.n}</div><div class="w">${who}${s.words}${typed}${note}</div>`;
+  }
+  function placeCaption() {
+    caption.style.top = '';
+    caption.style.bottom = (H * 0.045) + 'px';
+  }
+  placeCaption();
+
+  // The frame at time t: every element placed for that moment, nothing kept from the last.
+  function seek(t) {
+    t = clamp(t, 0, S.total);
+    progress.style.width = (t / S.total * 100) + '%';
+    const tc = S.titleCard;
+    // Title card.
+    if (tc && t < tc) {
+      const p = t / tc;
+      title.style.opacity = ease(span(p, 0, .25)) * (1 - ease(span(p, .82, 1)));
+      title.style.transform = `translateY(${lerp(30, 0, ease(span(p, 0, .3)))}px)`;
+    } else { title.style.opacity = 0; }
+    // End card.
+    const endAt = S.total - S.endCard;
+    if (t >= endAt) {
+      const p = (t - endAt) / S.endCard;
+      end.style.opacity = ease(span(p, 0, .3));
+      end.style.transform = `scale(${lerp(.94, 1, ease(span(p, 0, .4)))})`;
+    } else { end.style.opacity = 0; }
+    // The device, shown from the first step to the end card.
+    const firstAt = S.steps.length ? S.steps[0].start : endAt;
+    const shown = t >= firstAt - .5 && t < endAt + .4;
+    const into = ease(span(t, firstAt - .5, firstAt)) * (1 - ease(span(t, endAt, endAt + .4)));
+    camera.style.opacity = shown ? into : 0;
+    // The step at t, and how far into it.
+    let i = -1;
+    for (let k = 0; k < S.steps.length; k++) if (t >= S.steps[k].start) i = k;
+    if (t >= endAt) i = S.steps.length - 1;
+    for (const s of S.steps) { if (s.beforeImg) s.beforeImg.style.opacity = 0; if (s.afterImg) s.afterImg.style.opacity = 0; }
+    glow.style.opacity = 0; ripple.style.opacity = 0; pointer.style.opacity = 0; caption.style.opacity = 0;
+    camera.style.transform = 'none';
+    if (i < 0) return;
+    const s = S.steps[i];
+    const p = t >= endAt ? 1 : clamp((t - s.start) / s.dur, 0, 1);
+    // The screen: the step's own, then the one after it, cross-fading.
+    const toAfter = s.afterImg ? ease(span(p, .7, .86)) : 0;
+    if (s.beforeImg) s.beforeImg.style.opacity = 1;
+    if (s.afterImg) s.afterImg.style.opacity = toAfter;
+    // Caption: in, and out at the step's end.
+    setCaption(i);
+    const capIn = ease(span(p, 0, .1)), capOut = t >= endAt ? 1 - ease(span(t, endAt, endAt + .3)) : 1 - ease(span(p, .94, 1));
+    caption.style.opacity = capIn * capOut;
+    caption.style.transform = `translate(-50%, ${lerp(24, 0, capIn)}px)`;
+    const typedEl = caption.querySelector('.typed .t');
+    if (typedEl && s.typed != null) {
+      const n = Math.round(s.typed.length * span(p, .46, .74));
+      typedEl.textContent = s.typed.slice(0, n);
+    }
+    if (!s.rect) return;
+    // The camera: in towards the element, and back out.
+    const zin = ease(span(p, .04, .34)), zout = ease(span(p, .84, 1));
+    // Never past the picture's own pixels: closer than that is only blur.
+    const z = lerp(1, Math.max(1, Math.min(s.zoom, 1 / scale)), zin * (1 - zout));
+    const [ex, ey] = s.at;
+    const pull = .6 * zin * (1 - zout);
+    const tx = (W / 2 - ex) * pull, ty = ((H - H * 0.2) / 2 - ey) * pull;
+    camera.style.transformOrigin = `${ex}px ${ey}px`;
+    camera.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+    // The element, outlined with a soft glow, in the screen's own pixels.
+    const r = s.rect, pad = 8 / scale;
+    Object.assign(glow.style, { left: ((r.x - pad) * scale) + 'px', top: ((r.y - pad) * scale) + 'px',
+      width: ((r.width + 2 * pad) * scale) + 'px', height: ((r.height + 2 * pad) * scale) + 'px' });
+    glow.style.opacity = ease(span(p, .28, .4)) * (1 - ease(span(p, .8, .9)));
+    // The pointer: across to the element, a press, then away. Placed in the camera's view.
+    const glide = ease(span(p, .14, .42));
+    const px = lerp(s.from[0], ex, glide), py = lerp(s.from[1], ey, glide);
+    const vx = ex + tx + (px - ex) * z, vy = ey + ty + (py - ey) * z;
+    const press = s.taps ? 1 - .22 * Math.sin(Math.PI * span(p, .42, .52)) : 1;
+    pointer.style.opacity = ease(span(p, .1, .2)) * (1 - ease(span(p, .86, .96)));
+    pointer.style.transform = `translate(${vx}px, ${vy}px) scale(${press})`;
+    // The ripple, where the press lands.
+    if (s.taps) {
+      const q = span(p, .44, .72);
+      const base = clamp(Math.min(r.width, r.height) * scale * 1.8, 56, 150);
+      const size = base * lerp(.35, 1, ease(q));
+      const cx = (r.x + r.width / 2) * scale, cy = (r.y + r.height / 2) * scale;
+      Object.assign(ripple.style, { width: size + 'px', height: size + 'px', left: (cx - size / 2) + 'px', top: (cy - size / 2) + 'px' });
+      ripple.style.opacity = q > 0 && q < 1 ? .9 * (1 - q) : 0;
+    }
+  }
+
+  // The composition's API: for Rehearse's renderer, and for HyperFrames.
+  let now = 0;
+  window.__seek = (t) => { now = t; seek(t); };
+  window.__ready = Promise.all(loads).then(() => { seek(0); });
+  window.__timelines = window.__timelines || {};
+  window.__timelines.guide = {
+    duration: () => S.total, totalDuration: () => S.total,
+    time: (t) => { if (t === undefined) return now; window.__seek(t); return window.__timelines.guide; },
+    seek: (t) => { window.__seek(t); return window.__timelines.guide; },
+    pause: () => window.__timelines.guide, play: () => window.__timelines.guide, paused: () => true,
+  };
+  if (rendering) return;
+
+  // The player: the stage fitted to the window, and its controls.
+  function fit() {
+    const k = Math.min(innerWidth / W, (innerHeight - 70) / H);
+    stage.style.transform = `scale(${k})`;
+    stage.style.marginRight = (W * k - W) + 'px';
+    stage.style.marginBottom = (H * k - H) + 'px';
+  }
+  addEventListener('resize', fit); fit();
+  const play = $('play'), scrub = $('scrub'), clock = $('clock');
+  scrub.max = S.total;
+  const icon = (on) => play.innerHTML = on
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M7 5v14l12-7z"/></svg>';
+  const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  let playing = false, started = 0, from = 0;
+  function show(t) { now = clamp(t, 0, S.total); seek(now); scrub.value = now; clock.textContent = `${fmt(now)} / ${fmt(S.total)}`; }
+  function tick(ms) {
+    if (!playing) return;
+    const t = from + (ms - started) / 1000;
+    if (t >= S.total) { show(S.total); playing = false; icon(false); return; }
+    show(t); requestAnimationFrame(tick);
+  }
+  function toggle() {
+    if (playing) { playing = false; icon(false); return; }
+    if (now >= S.total) now = 0;
+    playing = true; icon(true); from = now; started = performance.now(); requestAnimationFrame(tick);
+  }
+  const marks = [0, ...S.steps.map((s) => s.start), S.total - S.endCard];
+  function jump(dir) {
+    const i = dir > 0 ? marks.findIndex((m) => m > now + .05) : marks.length - 1 - [...marks].reverse().findIndex((m) => m < now - .05);
+    const to = marks[clamp(i, 0, marks.length - 1)] ?? 0;
+    playing = false; icon(false); show(to);
+  }
+  play.onclick = toggle; $('prev').onclick = () => jump(-1); $('next').onclick = () => jump(1);
+  scrub.oninput = () => { playing = false; icon(false); show(+scrub.value); };
+  addEventListener('keydown', (e) => {
+    if (e.key === ' ') { e.preventDefault(); toggle(); }
+    if (e.key === 'ArrowRight') jump(1);
+    if (e.key === 'ArrowLeft') jump(-1);
+  });
+  icon(false);
+  window.__ready.then(() => show(0));
+})();
+</script>
+</body>
+</html>

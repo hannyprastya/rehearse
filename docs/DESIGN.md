@@ -437,7 +437,7 @@ platform: android                   # when more than one could run a flow here; 
 | Command | Does |
 | --- | --- |
 | `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
-| `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html`, `--guides <folder>` |
+| `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video`, `--guides <folder>` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
@@ -539,6 +539,27 @@ steps:
 - **Several people.** A step on another app says whose it is ("On **manager**:"); `system:` steps are pictured from the device.
 - **Languages and platforms.** `--locale de-DE` sets the app's own language on Android 13 and later (`cmd locale set-app-locales`, put back at the end); on a desktop, `${rehearse.locale}` is there for the app's `args:`. With no `--locale`, the guide is in the language the app reports. `--platform` and the rest are `rehearse test`'s. With `t:` selectors and `say: { t: … }`, one flow makes the guide in every language the app has.
 - **What it writes.** `guides/<flow>/<locale>/index.md` (`--guides` names another folder) and its pictures, `01.png` on, in order; files an earlier, longer guide left there go, so a guide checked into a docs folder changes only where the screens did. `--format html` writes one page per flow. A guide run is a run: results go to `rehearse-results/`, a flow that fails writes no guide, and the exit code is `rehearse test`'s.
+
+### Guides as Video
+
+`rehearse guide --format video` writes the same guide as an animation: an MP4 to share, and a page that plays it with controls. It is composed from the guide run, not recorded from the screen, so it is clean (no loading, no stutter), the same on every platform, and the same video for the same screens.
+
+- **What it shows.** A title card, then each step: the screen in a frame, the camera easing towards the element, a pointer gliding to it, a press and a ripple, the element outlined with a soft glow, the step's words in a caption card (with what it types, typed out; a secret as dots), then the screen after the step fading in; then an end card. A guide run for video keeps each step's screen as it is (the animation marks the element), and takes another once the step has acted.
+- **What it writes.** Beside the pictures, `guide.html` (the page: it plays in a browser, with play, pause, step by step and a scrubber, and keys), `storyboard.json` (every scene and its timing), and `guide.mp4` (H.264, at the look's size, 30 frames a second).
+- **How the MP4 is made.** Inside Rehearse, with nothing to install: the page draws itself as a function of time, and each frame is drawn and taken in this machine's Chrome or Edge (headless, several pages at once), then encoded with OpenH264 and written into the MP4. With no Chrome or Edge, the page is still written, and the run says so. The page is also a HyperFrames composition, for anyone who wants that tool's other formats. H.264 is a patented format: Cisco pays its licence only for its own builds of OpenH264, so Rehearse's own copy matters to a company that sells or widely redistributes Rehearse; for internal use it doesn't.
+- **How it looks.** Chosen in a flow's `guide:`, else the workspace's `guide:`:
+
+  | Key | Values | Default |
+  | --- | --- | --- |
+  | `frame` | `phone`, `browser`, `window`, `none`, `auto` | `auto`: a phone for a tall screen, a browser window otherwise |
+  | `pointer` | `finger`, `cursor`, `none`, `auto` | `auto`: a finger on a tall screen |
+  | `theme`, `accent` | `light` or `dark`; a colour such as `#4f46e5` | `light`, indigo |
+  | `font` | a font family | the system's |
+  | `size` | `1080p`, `720p`, `square`, `vertical` | `1080p` |
+  | `pace` | seconds a step holds | by its words and what it types |
+  | `titleCard`, `logo` | `true` or `false`; a picture from the workspace's folder | a title card, no logo |
+
+  The camera never enlarges a picture past its own pixels, so text stays sharp.
 
 ## Results
 

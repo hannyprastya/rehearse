@@ -103,6 +103,9 @@ pub struct Workspace {
     pub output: String,
     #[serde(default)]
     pub timeouts: Timeouts,
+    /// How every guide's video looks, unless its flow says otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<crate::GuideSpec>,
     #[serde(default)]
     pub screenshots: Screenshots,
     #[serde(default = "yes")]
@@ -145,6 +148,7 @@ impl Default for Workspace {
             secrets: Vec::new(),
             output: Self::default_output(),
             timeouts: Timeouts::default(),
+            guide: None,
             screenshots: Screenshots::default(),
             continue_on_failure: true,
             fail_on_app_error: false,

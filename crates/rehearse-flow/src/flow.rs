@@ -410,6 +410,9 @@ impl Flow {
                 check_steps_under(s, i + 1, where_, &apps, multi, None)?;
             }
         }
+        if let Some(g) = &self.guide {
+            g.check()?;
+        }
         if self.steps.is_empty() {
             return Err("a flow needs at least one step".into());
         }
@@ -481,9 +484,10 @@ fn check_step(
     }
 }
 
-/// A guide's title and opening, from a flow's `guide:`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A guide's title and opening, from a flow's `guide:`, and how its video
+/// looks; in the workspace's `guide:`, the look every guide starts from.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GuideSpec {
     /// Its heading; the flow's name when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -491,4 +495,115 @@ pub struct GuideSpec {
     /// Markdown before the first step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intro: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_card: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+}
+
+impl GuideSpec {
+    /// How its video looks (see [`GuideLook`]).
+    pub fn look(&self) -> GuideLook {
+        GuideLook {
+            frame: self.frame.clone(),
+            pointer: self.pointer.clone(),
+            theme: self.theme.clone(),
+            accent: self.accent.clone(),
+            font: self.font.clone(),
+            size: self.size.clone(),
+            pace: self.pace,
+            title_card: self.title_card,
+            logo: self.logo.clone(),
+        }
+    }
+
+    /// What it holds that makes no sense, said for a person.
+    pub fn check(&self) -> Result<(), String> {
+        let one_of = |v: &Option<String>, key: &str, ok: &[&str]| match v {
+            Some(x) if !ok.contains(&x.as_str()) => Err(format!("guide: `{key}: {x}` is one of {}", ok.join(", "))),
+            _ => Ok(()),
+        };
+        one_of(&self.frame, "frame", &["auto", "phone", "browser", "window", "none"])?;
+        one_of(&self.pointer, "pointer", &["auto", "finger", "cursor", "none"])?;
+        one_of(&self.theme, "theme", &["light", "dark"])?;
+        one_of(&self.size, "size", &["1080p", "720p", "square", "vertical"])?;
+        if let Some(a) = &self.accent {
+            let hex = a.strip_prefix('#').unwrap_or("");
+            if !(hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())) {
+                return Err(format!("guide: `accent: {a}` is a colour such as \"#4f46e5\""));
+            }
+        }
+        if self.pace.is_some_and(|p| !(1.0..=30.0).contains(&p)) {
+            return Err("guide: `pace` is seconds a step, 1 to 30".into());
+        }
+        Ok(())
+    }
+}
+
+/// How a video guide looks. Each is chosen by the flow, else the workspace, else as said.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideLook {
+    /// Around the screen: `phone`, `browser`, `window`, `none`, or `auto` (the platform's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+    /// What touches: `finger`, `cursor`, `none`, or `auto` (a finger on a phone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<String>,
+    /// `light` (the default) or `dark`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// The highlight's and the captions' colour: `#4f46e5`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// A font family for the words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// `1080p` (the default), `720p`, `square` or `vertical`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    /// Seconds a step holds; with none, by its words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<f64>,
+    /// The title card before the steps: on unless `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_card: Option<bool>,
+    /// A picture for the title and end cards, from the workspace's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+}
+
+impl GuideLook {
+    pub fn is_empty(&self) -> bool {
+        *self == GuideLook::default()
+    }
+
+    /// This look, with what it leaves unsaid taken from `under`.
+    pub fn over(&self, under: &GuideLook) -> GuideLook {
+        GuideLook {
+            frame: self.frame.clone().or_else(|| under.frame.clone()),
+            pointer: self.pointer.clone().or_else(|| under.pointer.clone()),
+            theme: self.theme.clone().or_else(|| under.theme.clone()),
+            accent: self.accent.clone().or_else(|| under.accent.clone()),
+            font: self.font.clone().or_else(|| under.font.clone()),
+            size: self.size.clone().or_else(|| under.size.clone()),
+            pace: self.pace.or(under.pace),
+            title_card: self.title_card.or(under.title_card),
+            logo: self.logo.clone().or_else(|| under.logo.clone()),
+        }
+    }
 }

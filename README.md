@@ -198,7 +198,7 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 - [Android's own screens](docs/DESIGN.md#the-systems-own-screens): permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys.
 - [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.
 - [Sessions and MCP](docs/DESIGN.md#sessions) for agents and people exploring by hand; `rehearse inspect` prints the tree as you use the app.
-- [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has.
+- [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has; or as a video: an MP4 and a page that plays it, animated from the run (camera, pointer, captions, typing), rendered inside Rehearse.
 - [Results](docs/DESIGN.md#results): `run.json`, `events.jsonl`, `junit.xml`, `report.html`, screenshots, and a bundle per failure; secrets masked in all of them.
 - [Hangs and crashes](docs/DESIGN.md#how-a-run-works) told as such, within seconds, even while a step waits; whatever a flow started is stopped, and the device put back, however it ends.
 

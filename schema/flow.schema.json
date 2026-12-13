@@ -171,6 +171,76 @@
       "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
       "type": "string"
     },
+    "guide": {
+      "additionalProperties": false,
+      "properties": {
+        "accent": {
+          "description": "The highlight's and the captions' colour",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "type": "string"
+        },
+        "font": {
+          "description": "A font family for the words",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Around the screen in a video",
+          "enum": [
+            "auto",
+            "phone",
+            "browser",
+            "window",
+            "none"
+          ]
+        },
+        "intro": {
+          "description": "Markdown before the first step",
+          "type": "string"
+        },
+        "logo": {
+          "description": "A picture for the title and end cards, from the workspace's folder",
+          "type": "string"
+        },
+        "pace": {
+          "description": "Seconds a step holds; by its words when none",
+          "maximum": 30,
+          "minimum": 1,
+          "type": "number"
+        },
+        "pointer": {
+          "description": "What touches, in a video",
+          "enum": [
+            "auto",
+            "finger",
+            "cursor",
+            "none"
+          ]
+        },
+        "size": {
+          "enum": [
+            "1080p",
+            "720p",
+            "square",
+            "vertical"
+          ]
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "title": {
+          "description": "The guide's heading; the flow's name when none",
+          "type": "string"
+        },
+        "titleCard": {
+          "description": "The title card before the steps",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "selector": {
       "additionalProperties": false,
       "properties": {
@@ -5272,18 +5342,7 @@
       "type": "object"
     },
     "guide": {
-      "additionalProperties": false,
-      "properties": {
-        "intro": {
-          "description": "Markdown before the first step",
-          "type": "string"
-        },
-        "title": {
-          "description": "The guide's heading; the flow's name when none",
-          "type": "string"
-        }
-      },
-      "type": "object"
+      "$ref": "#/$defs/guide"
     },
     "name": {
       "description": "What the flow does",

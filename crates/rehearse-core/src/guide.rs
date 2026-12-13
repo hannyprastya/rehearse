@@ -38,10 +38,14 @@ impl FlowRun<'_> {
             return;
         }
         let spec = self.flow.guide.clone().unwrap_or_default();
-        let title = spec.title.unwrap_or_else(|| self.flow.name.clone());
-        let intro = spec.intro.and_then(|i| self.vars.resolve(&rehearse_flow::Text(i)).ok());
+        let title = spec.title.clone().unwrap_or_else(|| self.flow.name.clone());
+        let intro = spec.intro.clone().and_then(|i| self.vars.resolve(&rehearse_flow::Text(i)).ok());
         let locale = self.guide_locale();
-        self.bus.emit(Event::GuideStarted { flow: self.index, title, intro, locale });
+        let workspace = self.opts.workspace.guide.as_ref().map(rehearse_flow::GuideSpec::look).unwrap_or_default();
+        let mut look = spec.look().over(&workspace);
+        // A logo is named from the workspace's folder; the writer copies it beside the guide.
+        look.logo = look.logo.map(|l| self.opts.base.join(l).to_string_lossy().into_owned());
+        self.bus.emit(Event::GuideStarted { flow: self.index, title, intro, locale, look });
     }
 
     /// The step's page of the guide, when it has one: found, pictured,
@@ -60,11 +64,18 @@ impl FlowRun<'_> {
         }
         let shown = found.as_ref().map(element_words).unwrap_or_default();
         let words = self.guide_words(step, app.as_deref(), &shown)?;
+        let typed = match &step.kind {
+            StepKind::SetText(a) => Some(self.resolve(&a.to)?),
+            StepKind::Type(a) => Some(self.resolve(&a.text)?),
+            _ => None,
+        };
 
         let mut picture = None;
         let mut note = None;
         if let Some(app) = &app {
-            match self.guide_picture(app, found.as_ref(), opts.crop).await {
+            // For a video the screen as it is: the animation draws its own highlight.
+            let marks = if opts.video { None } else { found.as_ref() };
+            match self.guide_picture(app, marks, opts.crop && !opts.video).await {
                 Ok((png, blank)) => {
                     let n = path.iter().map(|p| format!("{p:02}")).collect::<Vec<_>>().join("-");
                     let file = format!("{}/guide/{n}.png", self.slug);
@@ -82,9 +93,43 @@ impl FlowRun<'_> {
             }
         }
         let several = self.flow.all_apps().len() > 1;
-        let on = app.filter(|a| several && !is_system(a));
-        self.bus.emit(Event::GuideStep { flow: self.index, step: path.to_vec(), app: on, words, picture, note });
+        let on = app.clone().filter(|a| several && !is_system(a));
+        if opts.video {
+            if let Some(app) = app.clone() {
+                self.guide_after = Some((app, path.to_vec()));
+            }
+        }
+        self.bus.emit(Event::GuideStep {
+            flow: self.index,
+            step: path.to_vec(),
+            app: on,
+            words,
+            picture,
+            note,
+            rect: found.as_ref().map(|e| e.rect),
+            verb: step.kind.verb().to_string(),
+            typed,
+        });
         Ok(())
+    }
+
+    /// For a video, the screen once the step has acted: the new screen the
+    /// animation fades to. Only after a step the guide pictured before.
+    pub(crate) async fn guide_after(&mut self, path: &[usize]) {
+        let Some((app, at)) = self.guide_after.take() else { return };
+        if at != path {
+            return;
+        }
+        let _ = self.settle(&app, std::time::Duration::from_secs(3)).await;
+        let Ok((png, _)) = self.guide_picture(&app, None, false).await else { return };
+        let n = path.iter().map(|p| format!("{p:02}")).collect::<Vec<_>>().join("-");
+        let file = format!("{}/guide/{n}-after.png", self.slug);
+        self.bus.emit(Event::Artifact {
+            flow: self.index,
+            step: Some(path.to_vec()),
+            artifact: Artifact { path: file.clone(), kind: ArtifactKind::Guide, bytes: Arc::new(png) },
+        });
+        self.bus.emit(Event::GuideAfter { flow: self.index, step: path.to_vec(), picture: file });
     }
 
     /// The step's words: its `say:` (in the guide's language, `${label}` the

@@ -116,6 +116,9 @@ pub enum Event {
         intro: Option<String>,
         /// The language it is written in: the run's `--locale`, else the app's.
         locale: String,
+        /// How its video looks: the flow's `guide:`, over the workspace's.
+        #[serde(default)]
+        look: rehearse_flow::GuideLook,
     },
     /// A step of the guide: its words, and its picture (an artifact of kind
     /// `guide`), taken before the step acted, its element ringed.
@@ -131,6 +134,21 @@ pub enum Event {
         /// Said under the picture: why it is blank, when it is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// The element the step touches, in the picture's pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rect: Option<rehearse_protocol::Rect>,
+        /// The step's verb (`tap`, `setText`): how a video shows it.
+        #[serde(default)]
+        verb: String,
+        /// What the step types, for a video to type it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        typed: Option<String>,
+    },
+    /// For a video guide: the screen once a guide's step has acted.
+    GuideAfter {
+        flow: usize,
+        step: StepPath,
+        picture: String,
     },
     SetupStarted {
         flow: usize,

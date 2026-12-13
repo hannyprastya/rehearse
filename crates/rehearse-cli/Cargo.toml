@@ -22,6 +22,7 @@ rehearse-process.workspace = true
 rehearse-protocol.workspace = true
 rehearse-flow.workspace = true
 rehearse-platform-desktop.workspace = true
+rehearse-video.workspace = true
 rehearse-platform-android.workspace = true
 rehearse-ports.workspace = true
 rehearse-remote.workspace = true

@@ -163,4 +163,6 @@ pub struct GuideOptions {
     pub all_steps: bool,
     /// Each picture cut to the area around the element the step touches.
     pub crop: bool,
+    /// For a video: pictures as they are (the animation marks the element), and one after each step.
+    pub video: bool,
 }

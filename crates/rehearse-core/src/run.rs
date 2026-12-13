@@ -75,6 +75,8 @@ pub(crate) struct FlowRun<'r> {
     pub placement: Option<Placement>,
     /// The flow's file, from the workspace's folder: pictures it keeps sit beside it.
     pub file: String,
+    /// A video guide's step whose after-picture is still to take: its app and path.
+    pub guide_after: Option<(String, Vec<usize>)>,
     /// The screen recordings running, for the flow's video.
     pub recordings: Vec<Box<dyn rehearse_ports::Recording>>,
     /// Each device's PIN, by its name in `devices:`.
@@ -204,6 +206,7 @@ impl<'r> FlowRun<'r> {
             placement: None,
             file: String::new(),
             recordings: Vec::new(),
+            guide_after: None,
             pins: BTreeMap::new(),
             apps: BTreeMap::new(),
             vars,

@@ -202,6 +202,12 @@ impl FlowRun<'_> {
         }
         .await;
 
+        // A video guide's step: the screen once it has acted.
+        if result.is_ok() {
+            self.guide_after(&path).await;
+        } else {
+            self.guide_after = None;
+        }
         let logs = self.report_events(Some(&path));
         self.step_logs.extend(logs);
         let mut result = result;
@@ -364,7 +370,7 @@ impl FlowRun<'_> {
         }
     }
 
-    async fn settle(&mut self, app: &str, budget: Duration) -> Result<bool, Failure> {
+    pub(crate) async fn settle(&mut self, app: &str, budget: Duration) -> Result<bool, Failure> {
         let d = self.driver(app)?;
         if !d.can(Ability::Settle) {
             return Ok(true);

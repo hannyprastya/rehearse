@@ -1655,7 +1655,7 @@ async fn a_guide_run_pictures_each_step_it_says_ringed_and_its_secrets_covered()
 async fn with_all_steps_a_step_without_words_gets_some_made() {
     let r = rig_showing(Arc::new(Mutex::new(0)));
     let mut opts = options();
-    opts.guide = Some(rehearse_core::GuideOptions { all_steps: true, crop: true });
+    opts.guide = Some(rehearse_core::GuideOptions { all_steps: true, crop: true, video: false });
     let c = run(&r, &flow(SIGN_IN), &opts).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     let words: Vec<String> = guide_events(&c).into_iter().map(|(w, _)| w).collect();
@@ -1676,4 +1676,41 @@ async fn a_paste_types_what_the_clipboard_holds() {
     .await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(r.drivers.lock().unwrap()["app"].actions().contains(&Action::Paste));
+}
+
+#[tokio::test]
+async fn a_video_guide_keeps_the_screen_as_it_is_and_the_screen_after() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    let mut opts = options();
+    opts.guide = Some(rehearse_core::GuideOptions { all_steps: true, crop: false, video: true });
+    let c = run(&r, &flow(SIGN_IN), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    type Shown = (Vec<usize>, Option<rehearse_protocol::Rect>, String, Option<String>);
+    let steps: Vec<Shown> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideStep { step, rect, verb, typed, .. } => Some((step, rect, verb, typed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].2, "setText");
+    assert_eq!(steps[0].3.as_deref(), Some("1234"), "what the step types");
+    assert_eq!(steps[1].1.map(|r| (r.x, r.y)), Some((20.0, 180.0)), "the sign-in button's place");
+    let afters: Vec<Vec<usize>> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideAfter { step, .. } => Some(step),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(afters, [vec![1], vec![2]], "a picture after each step");
+    // As it is: no ring drawn round the button.
+    let (_, _, png) =
+        c.artifacts().into_iter().find(|(p, k, _)| *k == ArtifactKind::Guide && p.ends_with("guide/02.png")).unwrap();
+    let pic = rehearse_core::picture::Picture::from_png(&png).unwrap();
+    let at = |x: u32, y: u32| pic.rgba[((y * pic.width + x) * 4) as usize..][..4].to_vec();
+    assert_eq!(at(17, 177), [17, 177, 0, 255], "the screen's own pixel, not a ring");
 }

@@ -362,7 +362,8 @@ fn defs() -> Value {
         "appOrName": { "oneOf": [text("An app under the workspace's `apps:`"), { "$ref": "#/$defs/app" }] },
         "setup": setup,
         "account": account,
-        "dur": dur()
+        "dur": dur(),
+        "guide": guide()
     })
 }
 
@@ -378,11 +379,7 @@ pub fn flow() -> Value {
             "tags": strings(),
             "properties": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Facts about the flow, written into junit.xml" },
             "video": { "type": "boolean", "description": "A video of the screen for the whole flow, in the results" },
-            "guide": {
-                "type": "object",
-                "properties": { "title": text("The guide's heading; the flow's name when none"), "intro": text("Markdown before the first step") },
-                "additionalProperties": false
-            },
+            "guide": { "$ref": "#/$defs/guide" },
             "app": { "$ref": "#/$defs/appOrName" },
             "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/appOrName" } },
             "devices": { "type": "object", "additionalProperties": {
@@ -446,6 +443,7 @@ pub fn workspace() -> Value {
             "secrets": strings(),
             "output": text("Where results go"),
             "timeouts": timeouts,
+            "guide": { "$ref": "#/$defs/guide" },
             "screenshots": { "enum": ["all", "failures", "none"] },
             "continueOnFailure": { "type": "boolean" },
             "failOnAppError": { "type": "boolean" },
@@ -455,5 +453,26 @@ pub fn workspace() -> Value {
         },
         "additionalProperties": false,
         "$defs": defs()
+    })
+}
+
+/// A flow's `guide:`, or the workspace's: a title and an opening, and how its video looks.
+fn guide() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "title": text("The guide's heading; the flow's name when none"),
+            "intro": text("Markdown before the first step"),
+            "frame": { "enum": ["auto", "phone", "browser", "window", "none"], "description": "Around the screen in a video" },
+            "pointer": { "enum": ["auto", "finger", "cursor", "none"], "description": "What touches, in a video" },
+            "theme": { "enum": ["light", "dark"] },
+            "accent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "The highlight's and the captions' colour" },
+            "font": text("A font family for the words"),
+            "size": { "enum": ["1080p", "720p", "square", "vertical"] },
+            "pace": { "type": "number", "minimum": 1, "maximum": 30, "description": "Seconds a step holds; by its words when none" },
+            "titleCard": { "type": "boolean", "description": "The title card before the steps" },
+            "logo": text("A picture for the title and end cards, from the workspace's folder")
+        },
+        "additionalProperties": false
     })
 }

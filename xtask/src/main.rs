@@ -22,6 +22,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("rehearse-platform-android", &["rehearse-protocol", "rehearse-flow", "rehearse-ports", "rehearse-process"]),
     ("rehearse-results", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-fake-app", &["rehearse-protocol", "rehearse-ports"]),
+    ("rehearse-video", &[]),
     ("rehearse-host", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-protocol"]),
     ("rehearse-mcp", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-protocol"]),
     (
@@ -38,6 +39,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "rehearse-results",
             "rehearse-host",
             "rehearse-mcp",
+            "rehearse-video",
         ],
     ),
     ("xtask", &[]),

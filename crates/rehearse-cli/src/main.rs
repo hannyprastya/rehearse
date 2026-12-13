@@ -629,7 +629,7 @@ struct GuideArgs {
     /// The apps' language: set on Android 13 and later; `${rehearse.locale}` for a desktop app's `args:`.
     #[arg(long)]
     locale: Option<String>,
-    /// md (the default) or html.
+    /// md (the default), html, or video: an animated page that plays, and `guide.mp4` rendered from it.
     #[arg(long, default_value = "md")]
     format: String,
     /// Where the guides go, from the workspace's folder.
@@ -650,13 +650,18 @@ async fn guide(a: GuideArgs) -> ExitCode {
     let format = match a.format.as_str() {
         "md" | "markdown" => rehearse_results::GuideFormat::Markdown,
         "html" => rehearse_results::GuideFormat::Html,
-        other => return bad(format!("--format {other}: md or html")),
+        "video" => rehearse_results::GuideFormat::Video,
+        other => return bad(format!("--format {other}: md, html or video")),
     };
     if a.test.watch {
         return bad("a guide is written once: leave out --watch");
     }
     let run = GuideRun {
-        options: rehearse_core::GuideOptions { all_steps: a.all_steps, crop: a.crop },
+        options: rehearse_core::GuideOptions {
+            all_steps: a.all_steps,
+            crop: a.crop,
+            video: format == rehearse_results::GuideFormat::Video,
+        },
         locale: a.locale.clone(),
         format,
         folder: a.guides.clone(),
@@ -673,6 +678,9 @@ async fn guide(a: GuideArgs) -> ExitCode {
         pages.sort();
         for p in &pages {
             println!("Guide: {}", p.display());
+            if p.file_name().is_some_and(|n| n == "guide.html") {
+                render_video(p).await;
+            }
         }
         if pages.is_empty() && !a.test.common.json {
             println!(
@@ -692,9 +700,50 @@ fn walk_pages(root: &std::path::Path) -> Vec<PathBuf> {
             if let Ok(d) = std::fs::read_dir(&p) {
                 stack.extend(d.flatten().map(|e| e.path()));
             }
-        } else if p.file_stem().is_some_and(|s| s == "index") {
+        } else if p.file_stem().is_some_and(|s| s == "index") || p.file_name().is_some_and(|n| n == "guide.html") {
             out.push(p);
         }
     }
     out
+}
+
+/// Renders a video guide's page to `guide.mp4` beside it, in this machine's
+/// Chrome or Edge, at the size and length its storyboard gives.
+async fn render_video(page: &std::path::Path) {
+    let Some(dir) = page.parent() else { return };
+    let board: serde_json::Value = match std::fs::read(dir.join("storyboard.json")).map(|b| serde_json::from_slice(&b))
+    {
+        Ok(Ok(v)) => v,
+        _ => {
+            eprintln!("no storyboard beside {}: no video", page.display());
+            return;
+        }
+    };
+    let Some(browser) = rehearse_platform_desktop::web::find_browser() else {
+        eprintln!(
+            "no Chrome, Edge or Chromium here to render the video: {} plays in a browser as it is",
+            page.display()
+        );
+        return;
+    };
+    let num = |k: &str, d: f64| board.get(k).and_then(serde_json::Value::as_f64).unwrap_or(d);
+    let r = rehearse_video::Render {
+        width: num("width", 1920.0) as u32,
+        height: num("height", 1080.0) as u32,
+        fps: num("fps", 30.0) as u32,
+        seconds: num("total", 1.0),
+    };
+    let out = dir.join("guide.mp4");
+    let started = std::time::Instant::now();
+    eprintln!("rendering {} ({:.0}s at {}x{})", out.display(), r.seconds, r.width, r.height);
+    match rehearse_video::render(&browser, page, &out, r).await {
+        Ok(done) => println!(
+            "Video: {} ({} frames, {:.1} MB, rendered in {:.0}s)",
+            out.display(),
+            done.frames,
+            done.bytes as f64 / 1_048_576.0,
+            started.elapsed().as_secs_f64()
+        ),
+        Err(e) => eprintln!("the video could not be rendered: {e}"),
+    }
 }
