@@ -343,3 +343,48 @@ fn flows_name_the_workspaces_app_and_run_in_its_order() {
         ws.run_json()["flows"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap().to_string()).collect();
     assert_eq!(names, ["zeta", "alpha", "mid"], "`order:` first, then the rest as found");
 }
+
+#[test]
+fn check_release_fails_a_build_that_carries_the_driver() {
+    let ws = Ws::new("");
+    std::fs::create_dir_all(ws.path().join("build/data")).unwrap();
+    std::fs::write(ws.path().join("build/data/app.so"), b"\x7fELF...dart snapshot...no such thing here").unwrap();
+    let o = ws.rehearse(&["check", "--release", "build"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("no driver in 1 file"), "{}", text(&o));
+    std::fs::write(ws.path().join("build/data/app.so"), b"\x7fELF...\x00REHEARSE_TOKEN\x00...").unwrap();
+    let o = ws.rehearse(&["check", "--release", "build"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("must never ship") && text(&o).contains("app.so"), "{}", text(&o));
+    assert_eq!(ws.rehearse(&["check", "--release", "nowhere"]).status.code(), Some(2));
+}
+
+#[test]
+fn test_takes_screenshots_and_device_choices() {
+    let ws = Ws::new("");
+    ws.flow("a", "", SIGN_IN);
+    let o = ws.rehearse(&["test", "--screenshots", "sometimes"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("all, failures or none"), "{}", text(&o));
+    let o = ws.rehearse(&["test", "--device", "phone"]);
+    assert!(text(&o).contains("name=serial"), "{}", text(&o));
+    let o = ws.rehearse(&["test", "--device", "phone=emulator-1"]);
+    assert!(text(&o).contains("no flow names a device `phone`"), "{}", text(&o));
+    let o = ws.rehearse(&["test", "--screenshots", "none"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let shots = walk_count(&ws.run_dir(), "png");
+    assert_eq!(shots, 0, "no pictures at all");
+}
+
+fn walk_count(dir: &Path, ext: &str) -> usize {
+    let mut n = 0;
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            n += walk_count(&p, ext);
+        } else if p.extension().is_some_and(|x| x == ext) {
+            n += 1;
+        }
+    }
+    n
+}

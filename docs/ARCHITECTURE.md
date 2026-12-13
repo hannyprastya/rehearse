@@ -58,7 +58,7 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | `rehearse-core` | The engine: a run's lifecycle, the step pipeline, matching selectors, waiting, variables, setup commands | ports, flow, protocol, process |
 | `rehearse-remote` | Adapter. The socket that drivers in apps dial, the JSON-RPC over it, and a `Driver` that stands for each connected app | ports, protocol |
 | `rehearse-platform-desktop` | Adapter. This machine as a `Device`: starting an app with its environment, its data folders, its processes | ports, flow, protocol, process |
-| `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, permissions, starting with the run's settings, opening ports, its log, its animations off and back, its screen lock); and, in `system.rs`, UIAutomator as its outside `Driver` | ports, flow, protocol, process |
+| `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, permissions, starting with the run's settings, opening ports, its log, its animations off and back, its screen lock), what it changes written to disk first so a killed run can be put back (`undo.rs`); and, in `system.rs`, UIAutomator as its outside `Driver` | ports, flow, protocol, process |
 | `rehearse-results` | Adapter. `Sink`s that turn the core's events into `run.json`, `events.jsonl`, `junit.xml`, `report.html` and failure bundles | ports, protocol |
 | `rehearse-host` | Client. The session host: a session served on a local socket only its user can open, the client that reaches it, and the `session.json` files that let commands find it | core, flow, ports, protocol |
 | `rehearse-mcp` | Client. The MCP server over stdio: its tools, each a call into a session or a run; the binary hands it a `Workbench` (flows, devices, sinks) | core, flow, ports, protocol |
@@ -214,6 +214,7 @@ pub trait Hub: Send + Sync + Debug {
 /// Where apps run: this desktop, an Android device.
 pub trait Device: Send + Sync + Debug {
     fn platform(&self) -> &str;
+    fn serial(&self) -> Option<&str>;                                     // an Android device's; none for this machine
     fn can_run(&self, app: &AppSpec) -> bool;
     async fn clear_state(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError>;
     async fn launch(&self, app: &AppSpec, launch: &Launch) -> Result<Box<dyn Running>, DeviceError>;

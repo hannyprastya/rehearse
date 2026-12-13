@@ -7,7 +7,7 @@
 //! settling (the core polls its tree instead), no double tap (`input` is
 //! too slow to make two taps one), and `type` only in ASCII.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -31,7 +31,7 @@ pub(crate) struct SystemDriver {
     last: Mutex<Vec<Rect>>,
     events: broadcast::Sender<DriverEvent>,
     /// Shell lines that put back what this driver changed, shared with the device.
-    undo: Arc<Mutex<Vec<String>>>,
+    undo: crate::undo::Undo,
 }
 
 fn err(e: crate::DeviceError) -> DriverError {
@@ -39,7 +39,7 @@ fn err(e: crate::DeviceError) -> DriverError {
 }
 
 impl SystemDriver {
-    pub(crate) async fn new(device: AndroidDevice, undo: Arc<Mutex<Vec<String>>>) -> Result<Self, DriverError> {
+    pub(crate) async fn new(device: AndroidDevice, undo: crate::undo::Undo) -> Result<Self, DriverError> {
         let size = device.shell("wm size").await.map_err(err)?;
         let density = device.shell("wm density").await.map_err(err)?;
         let (width, height) = parse_size(&size)
@@ -184,7 +184,7 @@ impl Driver for SystemDriver {
     async fn set_network(&self, online: bool) -> Result<(), DriverError> {
         if online {
             self.device.shell(AIRPLANE_OFF).await.map_err(err)?;
-            lock(&self.undo).retain(|l| l != AIRPLANE_OFF);
+            self.undo.remove(AIRPLANE_OFF);
             return Ok(());
         }
         let now = self.device.shell("cmd connectivity airplane-mode").await.map_err(err)?;
@@ -192,7 +192,7 @@ impl Driver for SystemDriver {
             return Ok(());
         }
         self.device.shell("cmd connectivity airplane-mode enable").await.map_err(err)?;
-        lock(&self.undo).push(AIRPLANE_OFF.into());
+        self.undo.push(AIRPLANE_OFF.into());
         Ok(())
     }
 

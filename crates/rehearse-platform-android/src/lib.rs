@@ -23,6 +23,10 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 
 mod system;
+mod undo;
+
+use undo::Undo;
+pub use undo::{pending, state_dir};
 
 pub use system::{input_text, key_codes, parse_bounds, parse_density, parse_dump, parse_size, role_of, scroll_path};
 
@@ -257,12 +261,13 @@ pub struct AndroidDevice {
     installed: Mutex<BTreeMap<String, (u64, Option<SystemTime>)>>,
     /// Shell lines that put back what a flow changed on the device (its
     /// screen lock, airplane mode), run last first by `restore`.
-    undo: Arc<Mutex<Vec<String>>>,
+    undo: Undo,
 }
 
 impl AndroidDevice {
     pub fn new(adb: Adb, serial: String) -> Self {
-        Self { adb, serial, installed: Mutex::new(BTreeMap::new()), undo: Arc::default() }
+        let undo = Undo::new(&serial);
+        Self { adb, serial, installed: Mutex::new(BTreeMap::new()), undo }
     }
 
     /// Every device `adb` has ready, or only `$ANDROID_SERIAL` when it is set.
@@ -378,6 +383,8 @@ impl AndroidDevice {
             if let Ok(v) = self.shell(&format!("settings get global {name}")).await {
                 let v = v.trim().to_string();
                 if v != "0" && v != "0.0" {
+                    // Written down before it is changed, for a run killed before it can put it back.
+                    self.undo.push(restore_setting(name, &v));
                     let _ = self.shell(&format!("settings put global {name} 0")).await;
                     before.push((name.to_string(), v));
                 }
@@ -397,6 +404,10 @@ impl AndroidDevice {
 impl Device for AndroidDevice {
     fn platform(&self) -> &str {
         "android"
+    }
+
+    fn serial(&self) -> Option<&str> {
+        Some(&self.serial)
     }
 
     fn can_run(&self, app: &AppSpec) -> bool {
@@ -459,6 +470,7 @@ impl Device for AndroidDevice {
             pid,
             port,
             animations,
+            undo: self.undo.clone(),
             logcat: Mutex::new(logcat),
             output,
             stopped: Mutex::new(false),
@@ -488,10 +500,9 @@ impl Device for AndroidDevice {
         let verify = self.shell("locksettings verify 2>&1 || true").await?;
         if has_no_lock(&verify) {
             self.shell(&format!("locksettings set-pin {quoted}")).await?;
-            let mut undo = lock(&self.undo);
-            undo.push("wm dismiss-keyguard".into());
-            undo.push("input keyevent KEYCODE_WAKEUP".into());
-            undo.push(format!("locksettings clear --old {quoted}"));
+            self.undo.push("wm dismiss-keyguard".into());
+            self.undo.push("input keyevent KEYCODE_WAKEUP".into());
+            self.undo.push(format!("locksettings clear --old {quoted}"));
             return Ok(());
         }
         let ours = self.shell(&format!("locksettings verify --old {quoted} 2>&1 || true")).await?;
@@ -500,7 +511,7 @@ impl Device for AndroidDevice {
         }
         Err(DeviceError(format!(
             "{} already has a screen lock, and the flow's PIN is not it: remove the device's lock, \
-             or give the flow its PIN",
+             or give the flow its PIN; if a run that was killed set it, `rehearse devices restore` takes it off",
             self.serial
         )))
     }
@@ -520,8 +531,7 @@ impl Device for AndroidDevice {
     }
 
     async fn restore(&self) {
-        let lines: Vec<String> = std::mem::take(&mut *lock(&self.undo));
-        for line in lines.iter().rev() {
+        for line in self.undo.take_all().iter() {
             let _ = self.shell(line).await;
         }
     }
@@ -603,6 +613,7 @@ struct AndroidRunning {
     pid: u32,
     port: u16,
     animations: Vec<(String, String)>,
+    undo: Undo,
     logcat: Mutex<Option<Child>>,
     output: Arc<Mutex<VecDeque<String>>>,
     stopped: Mutex<bool>,
@@ -637,7 +648,9 @@ impl Running for AndroidRunning {
         let result = self.device.shell(&format!("am force-stop {}", shell_quote(&self.package))).await.map(|_| ());
         let _ = self.device.adb(&["reverse", "--remove", &format!("tcp:{}", self.port)]).await;
         for (name, value) in &self.animations {
-            let _ = self.device.shell(&restore_setting(name, value)).await;
+            let line = restore_setting(name, value);
+            let _ = self.device.shell(&line).await;
+            self.undo.remove(&line);
         }
         let child = lock(&self.logcat).take();
         if let Some(mut c) = child {
@@ -649,6 +662,39 @@ impl Running for AndroidRunning {
     fn take_output(&self) -> Vec<String> {
         lock(&self.output).drain(..).collect()
     }
+}
+
+/// Puts back what runs that were killed left on the devices attached now,
+/// from their records under [`state_dir`]. Says what it did, a line per device.
+pub async fn restore_left() -> Vec<String> {
+    let left = pending(&state_dir());
+    if left.is_empty() {
+        return vec!["No device has anything a run left to put back.".into()];
+    }
+    let Some(adb) = Adb::find() else {
+        return vec!["Runs left changes to put back, and there is no adb to reach their devices.".into()];
+    };
+    let attached = adb.devices().await.unwrap_or_default();
+    let mut out = Vec::new();
+    for (serial, lines, path) in left {
+        if !attached.contains(&serial) {
+            out.push(format!("{serial}: not attached; attach it (or start the emulator) and run this again"));
+            continue;
+        }
+        let mut failed = Vec::new();
+        for line in &lines {
+            if let Err(e) = adb.run(Some(&serial), &["shell", line]).await {
+                failed.push(e.0);
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+        if failed.is_empty() {
+            out.push(format!("{serial}: put back {} change{}", lines.len(), if lines.len() == 1 { "" } else { "s" }));
+        } else {
+            out.push(format!("{serial}: put back what it could; these failed: {}", failed.join("; ")));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

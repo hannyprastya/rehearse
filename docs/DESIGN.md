@@ -334,7 +334,7 @@ steps:
 
 - Each app connects to the runner under its name; a step without `on:` goes to the only app, and is refused when there are several.
 - On a desktop, several apps are each a window, all drawing at once. On a phone only the app in front draws, and the core does not switch between them, so a flow of several apps runs on a desktop.
-- **Devices** have names in flows (`devices: { phone: { pin: "2580" } }`, `device: phone` in an app's block), never serial numbers, so a flow runs on any machine. `ANDROID_SERIAL` picks the device when several are attached.
+- **Devices** have names in flows (`devices: { phone: { pin: "2580" } }`, `device: phone` in an app's block), never serial numbers, so a flow runs on any machine. `--device phone=emulator-5554` says which real one; else `ANDROID_SERIAL`, else the only one attached.
 - `read` copies what an element shows into a variable, so a code shown by one person's app is typed by another's, as people do.
 
 ### The System's Own Screens
@@ -398,8 +398,12 @@ platform: android                   # when more than one could run a flow here; 
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output` |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
+| `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
+| `rehearse devices` | What there is to run on, and what killed runs left to put back |
+| `rehearse devices restore` | Puts back what runs that were killed left on attached devices: a lock, animations, airplane mode |
+| `rehearse inspect <flow>` | Starts the app, prints its tree, then what changes while you use it, until Ctrl-C: for writing a flow by hand |
 | `rehearse session start <flow>` | Starts a session from a flow's apps, devices and setup (not its steps), and leaves it running. Takes `--platform`, `--var`, `--workspace`, `--output` |
 | `rehearse session stop`, `rehearse session list` | Ends a session; lists those running for the workspace |
 | `rehearse do '<step>'` | Takes any flow step in the session, as YAML; `--app` sets its `on:` |
@@ -507,7 +511,7 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 **The driver is a remote control, so it stays in test builds and on this machine.**
 - It does nothing unless it was given all three launch settings, and it dials only an address on the machine it runs on: loopback (on Android, `adb reverse` carries that to the runner). Any other address is refused. So a test build that got out can be made to dial nobody but its own machine.
 - On Android, any app on the device can start a test build with settings of its own: Android does not say who sent an intent unless the sender chooses to. Such an app could drive the test build through a socket it opens on the device. So a test build belongs on a test device, as its data does.
-- A test build is never shipped and never served to the public.
+- A test build is never shipped and never served to the public. `rehearse check --release <build>` looks in a built app for the driver's compiled code and fails when it finds it.
 - Because the app dials out and never listens, nothing can connect *to* an app to drive it.
 
 **The runner's socket.** It listens on loopback only, on a port chosen for the run, and takes a connection only with the run's token: 256 random bits, new each run, compared in constant time. Messages have a size limit. The token lives in memory and is never written.
@@ -533,7 +537,7 @@ An agent that also has a shell is as trusted as that shell: these rules are for 
 **What can destroy.**
 - A desktop app's fresh start deletes the folders its `data:` lists. The runner refuses a folder that is, or contains, the home folder, the workspace or a drive's root, and resolves links first.
 - A name a flow gives a file (a screenshot's) is kept inside the results folder.
-- What the runner changes on a device (its animations, its lock, airplane mode) is put back at the end of the flow, however it ended. A device that already has a lock is not touched.
+- What the runner changes on a device (its animations, its lock, airplane mode) is put back at the end of the flow, however it ended. Before it changes anything, it writes down how to put it back, under the user's own state folder (`%LOCALAPPDATA%ehearsedevices` on Windows, `~/Library/Application Support/rehearse/devices` on macOS, `~/.local/state/rehearse/devices` elsewhere), and removes the record once it has: a run killed before its end leaves the record, and `rehearse devices restore` (or the next run on that device) puts it back. So a device is never left with a lock nobody set by hand. A device that already has a lock is not touched.
 - Ports forwarded to a device let every app on it reach this machine's servers; they are taken down at the end.
 
 **What people read.** `report.html` shows text that came from the app. All of it is escaped, the page loads nothing from outside, and a content security policy forbids scripts.

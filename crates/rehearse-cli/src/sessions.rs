@@ -264,6 +264,36 @@ fn spawn_detached(args: &[String], dir: &Path) -> std::io::Result<std::process::
 }
 
 /// The host: starts the session, writes `session.json`, serves until stopped.
+/// A session opened in this process: what the host and `inspect` share.
+/// Returns the session and the flow's file as given.
+async fn open_session(
+    flow: &Path,
+    workspace: Option<&Path>,
+    platform: Option<&str>,
+    vars: &[String],
+    results: &Path,
+) -> Result<(rehearse_core::Session, String), Failure> {
+    let setup =
+        |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
+    let (ws, base) = prep::load_workspace(workspace).map_err(setup)?;
+    let flows = prep::flows(&[flow.to_path_buf()], &ws, &base).map_err(setup)?;
+    let source = flows.into_iter().next().ok_or_else(|| setup("no flow".into()))?;
+    let vars = prep::parse_vars(vars).map_err(setup)?;
+    let platform = prep::platform(platform, &ws).map_err(setup)?;
+    let devices = prep::devices_for(std::slice::from_ref(&source)).await;
+    let unclear = prep::unclear(&devices, std::slice::from_ref(&source), platform.as_deref());
+    if !unclear.is_empty() {
+        return Err(setup(unclear.join("\n")));
+    }
+    let engine = prep::engine(devices).await.map_err(setup)?;
+    let sinks = prep::result_sinks(results).map_err(setup)?;
+    let run = results.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let options = prep::options(ws, base, platform, vars, run);
+    let flow_file = source.file.clone();
+    let session = engine.start_session(source, options, Bus::new(sinks)).await?;
+    Ok((session, flow_file))
+}
+
 pub async fn host(a: HostArgs) -> ExitCode {
     let err_file = a.results.join("session-error.json");
     let fail_with = |f: Failure| {
@@ -272,43 +302,11 @@ pub async fn host(a: HostArgs) -> ExitCode {
     };
     let setup =
         |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
-    let (ws, base) = match prep::load_workspace(a.workspace.as_deref()) {
-        Ok(w) => w,
-        Err(e) => return fail_with(setup(e)),
-    };
-    let flows = match prep::flows(std::slice::from_ref(&a.flow), &ws, &base) {
-        Ok(f) => f,
-        Err(e) => return fail_with(setup(e)),
-    };
-    let Some(source) = flows.into_iter().next() else { return fail_with(setup("no flow".into())) };
-    let vars = match prep::parse_vars(&a.vars) {
-        Ok(v) => v,
-        Err(e) => return fail_with(setup(e)),
-    };
-    let platform = match prep::platform(a.platform.as_deref(), &ws) {
-        Ok(p) => p,
-        Err(e) => return fail_with(setup(e)),
-    };
-    let devices = prep::devices_for(std::slice::from_ref(&source)).await;
-    let unclear = prep::unclear(&devices, std::slice::from_ref(&source), platform.as_deref());
-    if !unclear.is_empty() {
-        return fail_with(setup(unclear.join("\n")));
-    }
-    let engine = match prep::engine(devices).await {
-        Ok(e) => e,
-        Err(e) => return fail_with(setup(e)),
-    };
-    let sinks = match prep::result_sinks(&a.results) {
-        Ok(s) => s,
-        Err(e) => return fail_with(setup(e)),
-    };
-    let run = a.results.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let options = prep::options(ws, base, platform, vars, run);
-    let flow_file = source.file.clone();
-    let session = match engine.start_session(source, options, Bus::new(sinks)).await {
-        Ok(s) => s,
-        Err(f) => return fail_with(f),
-    };
+    let (session, flow_file) =
+        match open_session(&a.flow, a.workspace.as_deref(), a.platform.as_deref(), &a.vars, &a.results).await {
+            Ok(s) => s,
+            Err(f) => return fail_with(f),
+        };
     let endpoint = Endpoint::for_session(&a.id);
     let file = SessionFile {
         id: a.id.clone(),
@@ -543,4 +541,75 @@ mod tests {
             rehearse_host::parse_step(&f.unwrap(), None).unwrap();
         }
     }
+}
+
+#[derive(Debug, Args)]
+pub struct InspectArgs {
+    /// The flow whose app (and setup) to start.
+    flow: PathBuf,
+    /// The app to watch, when the flow has several; `system` for the device's own screens.
+    #[arg(long)]
+    app: Option<String>,
+    #[command(flatten)]
+    common: Common,
+    /// windows, macos, linux or android.
+    #[arg(long)]
+    platform: Option<String>,
+    /// A variable: name=value. Repeatable.
+    #[arg(long = "var", value_name = "NAME=VALUE")]
+    vars: Vec<String>,
+    /// Where results go. Default: the workspace's `output`.
+    #[arg(long)]
+    output: Option<PathBuf>,
+}
+
+/// Starts the app, prints its tree, then what changes, until Ctrl-C: for
+/// people writing a flow by hand, using the app as they go.
+pub async fn inspect(a: InspectArgs) -> ExitCode {
+    let output = match output_of(&a.common, a.output.as_deref()) {
+        Ok(o) => o,
+        Err(e) => return bad(e),
+    };
+    let (_, dir) = match prep::run_folder(&output) {
+        Ok(r) => r,
+        Err(e) => return bad(e),
+    };
+    let (session, _) =
+        match open_session(&a.flow, a.common.workspace.as_deref(), a.platform.as_deref(), &a.vars, &dir).await {
+            Ok(s) => s,
+            Err(f) => {
+                eprintln!("{}", failure_text(&f));
+                return ExitCode::from(exit::FAILED);
+            }
+        };
+    let mut last = match session.tree(a.app.clone()).await {
+        Ok(lines) => lines,
+        Err(f) => {
+            session.stop().await;
+            eprintln!("{}", failure_text(&f));
+            return ExitCode::from(exit::FAILED);
+        }
+    };
+    for l in &last {
+        println!("{l}");
+    }
+    eprintln!("(watching: use the app, and what changes is printed; Ctrl-C ends it)");
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => break,
+            () = tokio::time::sleep(Duration::from_millis(700)) => {
+                let Ok(now) = session.tree(a.app.clone()).await else { break };
+                let changed = rehearse_core::view::changes(&last, &now);
+                if !changed.is_empty() {
+                    println!("---");
+                    for c in changed {
+                        println!("{c}");
+                    }
+                    last = now;
+                }
+            }
+        }
+    }
+    session.stop().await;
+    ExitCode::SUCCESS
 }

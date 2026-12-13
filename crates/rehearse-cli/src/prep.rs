@@ -220,3 +220,31 @@ pub fn options(
 pub fn output(given: Option<&Path>, ws: &Workspace, base: &Path) -> PathBuf {
     given.map(Path::to_path_buf).unwrap_or_else(|| base.join(&ws.output))
 }
+
+/// `--device name=serial`: of the Android devices attached, only those named
+/// (this machine is always kept). Each name must be one a flow's `devices:`
+/// gives, and each serial one that is attached.
+pub fn pick_devices(
+    devices: Vec<Arc<dyn Device>>,
+    given: &[String],
+    flows: &[FlowSource],
+) -> Result<Vec<Arc<dyn Device>>, String> {
+    let mut serials = Vec::new();
+    for g in given {
+        let Some((name, serial)) = g.split_once('=') else {
+            return Err(format!("--device {g}: write it as name=serial, such as phone=emulator-5554"));
+        };
+        if !flows.iter().any(|f| f.flow.devices.contains_key(name)) {
+            return Err(format!("--device {g}: no flow names a device `{name}` under `devices:`"));
+        }
+        serials.push(serial.to_string());
+    }
+    let attached: Vec<String> = devices.iter().filter_map(|d| d.serial().map(String::from)).collect();
+    if let Some(missing) = serials.iter().find(|s| !attached.contains(s)) {
+        return Err(format!(
+            "--device: `{missing}` is not attached (attached: {})",
+            if attached.is_empty() { "none".to_string() } else { attached.join(", ") }
+        ));
+    }
+    Ok(devices.into_iter().filter(|d| d.serial().is_none_or(|s| serials.iter().any(|x| x == s))).collect())
+}

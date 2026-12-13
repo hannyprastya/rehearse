@@ -58,6 +58,10 @@ pub trait Running: Send + Sync + fmt::Debug {
 pub trait Device: Send + Sync + fmt::Debug {
     /// `windows`, `macos`, `linux`, `android`…
     fn platform(&self) -> &str;
+    /// The serial that tells it from others of its kind (an Android device's); none for this machine.
+    fn serial(&self) -> Option<&str> {
+        None
+    }
     /// Whether this device can run the app (it has a build for the platform).
     fn can_run(&self, app: &AppSpec) -> bool;
     /// Clears what the app stored, so it starts fresh.

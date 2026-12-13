@@ -47,8 +47,12 @@ enum Command {
     Screenshot(sessions::ShotArgs),
     /// The session's steps that passed, as a flow.
     Steps(sessions::StepsArgs),
+    /// Starts the app and prints its tree as it changes, while you use it: for writing a flow by hand.
+    Inspect(sessions::InspectArgs),
     /// Serves MCP over stdin and stdout, for agents such as Claude Code.
     Mcp(McpArgs),
+    /// What there is to run on; `rehearse devices restore` puts back what a killed run left on a device.
+    Devices(DevicesArgs),
     /// The session host itself, started by `rehearse session start`.
     #[command(hide = true)]
     SessionHost(sessions::HostArgs),
@@ -88,12 +92,28 @@ struct TestArgs {
     /// Where results go. Default: the workspace's `output`.
     #[arg(long)]
     output: Option<PathBuf>,
+    /// When to take screenshots: all, failures or none. Default: the workspace's `screenshots`.
+    #[arg(long)]
+    screenshots: Option<String>,
+    /// Which real device a flow's named one is: `phone=emulator-5554`. Repeatable.
+    #[arg(long = "device", value_name = "NAME=SERIAL")]
+    devices: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct DevicesArgs {
+    /// `restore`: put back what runs that were killed left on attached devices.
+    action: Option<String>,
 }
 
 #[derive(Debug, Args)]
 struct CheckArgs {
     /// Flow files or folders. Default: the workspace's `flows`.
     paths: Vec<PathBuf>,
+    /// In place of flows: a built app (an APK, an app bundle, a folder) to check carries no driver,
+    /// for the build that ships. Exits 1 when it does.
+    #[arg(long, value_name = "BUILD")]
+    release: Option<PathBuf>,
     #[command(flatten)]
     common: Common,
 }
@@ -126,9 +146,11 @@ async fn main() -> ExitCode {
         Command::Tree(a) => sessions::tree(a).await,
         Command::Screenshot(a) => sessions::screenshot(a).await,
         Command::Steps(a) => sessions::steps(a).await,
+        Command::Inspect(a) => sessions::inspect(a).await,
         Command::SessionHost(a) => sessions::host(a).await,
         Command::Verb(words) => sessions::verb(words).await,
         Command::Mcp(a) => mcp(a).await,
+        Command::Devices(a) => devices(a).await,
     }
 }
 
@@ -138,6 +160,9 @@ pub fn bad(e: impl std::fmt::Display) -> ExitCode {
 }
 
 fn check(a: CheckArgs) -> ExitCode {
+    if let Some(build) = &a.release {
+        return check_release(build);
+    }
     let (ws, base) = match prep::load_workspace(a.common.workspace.as_deref()) {
         Ok(w) => w,
         Err(e) => return bad(e),
@@ -185,7 +210,21 @@ async fn test(a: TestArgs) -> ExitCode {
         Ok(p) => p,
         Err(e) => return bad(e),
     };
-    let devices = prep::devices_for(&flows).await;
+    if let Some(s) = &a.screenshots {
+        ws.screenshots = match s.as_str() {
+            "all" => rehearse_flow::Screenshots::All,
+            "failures" => rehearse_flow::Screenshots::Failures,
+            "none" => rehearse_flow::Screenshots::None,
+            other => return bad(format!("--screenshots {other}: all, failures or none")),
+        };
+    }
+    let mut devices = prep::devices_for(&flows).await;
+    if !a.devices.is_empty() {
+        match prep::pick_devices(devices, &a.devices, &flows) {
+            Ok(d) => devices = d,
+            Err(e) => return bad(e),
+        }
+    }
     let unclear = prep::unclear(&devices, &flows, platform.as_deref());
     if !unclear.is_empty() {
         return bad(unclear.join("\n"));
@@ -259,5 +298,73 @@ async fn mcp(a: McpArgs) -> ExitCode {
             eprintln!("rehearse mcp: {e}");
             ExitCode::from(exit::MACHINE)
         }
+    }
+}
+
+async fn devices(a: DevicesArgs) -> ExitCode {
+    match a.action.as_deref() {
+        Some("restore") => {
+            for line in rehearse_platform_android::restore_left().await {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        Some(other) => bad(format!("`rehearse devices {other}`: the only action is `restore`")),
+        None => {
+            println!("{}  this machine", std::env::consts::OS);
+            for d in rehearse_platform_android::AndroidDevice::connected().await {
+                println!("android  {}", d.serial());
+            }
+            for (serial, lines, _) in rehearse_platform_android::pending(&rehearse_platform_android::state_dir()) {
+                println!(
+                    "note: a run that was killed left {} change{} on {serial}: `rehearse devices restore` puts {} back",
+                    lines.len(),
+                    if lines.len() == 1 { "" } else { "s" },
+                    if lines.len() == 1 { "it" } else { "them" }
+                );
+            }
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// What only the Dart driver's code holds: a build that carries it has this in its compiled Dart.
+const DRIVER_MARK: &[u8] = b"REHEARSE_TOKEN";
+
+fn check_release(build: &std::path::Path) -> ExitCode {
+    let mut files = Vec::new();
+    let mut stack = vec![build.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            match std::fs::read_dir(&p) {
+                Ok(d) => stack.extend(d.flatten().map(|e| e.path())),
+                Err(e) => return bad(format!("{}: {e}", p.display())),
+            }
+        } else if p.is_file() {
+            files.push(p);
+        } else {
+            return bad(format!("{}: no such file or folder", p.display()));
+        }
+    }
+    let mut carrying = Vec::new();
+    for f in &files {
+        match std::fs::read(f) {
+            Ok(bytes) if bytes.windows(DRIVER_MARK.len()).any(|w| w == DRIVER_MARK) => {
+                carrying.push(f.display().to_string())
+            }
+            Ok(_) => {}
+            Err(e) => return bad(format!("{}: {e}", f.display())),
+        }
+    }
+    if carrying.is_empty() {
+        println!("{}: no driver in {} file{}.", build.display(), files.len(), if files.len() == 1 { "" } else { "s" });
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "{} carries rehearse_driver, which must never ship: build it from lib/main.dart, not lib/main_rehearse.dart.\nFound in: {}",
+            build.display(),
+            carrying.join(", ")
+        );
+        ExitCode::from(exit::FAILED)
     }
 }
