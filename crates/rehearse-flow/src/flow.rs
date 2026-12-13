@@ -424,6 +424,9 @@ fn check_step(
             | StepKind::Retry(_)
             | StepKind::FlowStep(_)
             | StepKind::Http(_)
+            | StepKind::Script(_)
+            | StepKind::Eval(_)
+            | StepKind::Check(_)
             | StepKind::System(_)
     );
     match &step.on {

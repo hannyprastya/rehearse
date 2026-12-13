@@ -171,6 +171,12 @@ impl<'r> FlowRun<'r> {
         index: usize,
         flow: &'r Flow,
     ) -> Self {
+        let mut vars = Vars::new(opts.env.clone());
+        vars.limit = opts.workspace.timeouts.script.0;
+        if !opts.allow_commands {
+            // Over MCP a script's requests reach only the hosts the files name.
+            vars.hosts = Some(std::sync::Arc::new(named_hosts(opts, flow)));
+        }
         FlowRun {
             engine,
             opts,
@@ -183,7 +189,7 @@ impl<'r> FlowRun<'r> {
             device: None,
             pin: None,
             apps: BTreeMap::new(),
-            vars: Vars::new(opts.env.clone()),
+            vars,
             started: Vec::new(),
             pending: Vec::new(),
             step_logs: Vec::new(),
@@ -579,4 +585,19 @@ pub fn choose_device(
             )))
         }
     }
+}
+
+/// The hosts the workspace's and the flow's files name, in `vars:` and `accounts:`.
+pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
+    let ws = &opts.workspace;
+    let mut named = Vec::new();
+    for v in ws.vars.values().chain(flow.vars.values()) {
+        if let serde_yaml_ng::Value::String(s) = v {
+            named.push(s.clone());
+        }
+    }
+    for a in ws.accounts.values().chain(flow.accounts.values()) {
+        named.push(a.url.0.clone());
+    }
+    named
 }

@@ -72,6 +72,7 @@ What `rehearse test flows/sale.yaml` does, in order.
 | A `ready` check | 30 s | `timeout:` in the check, or `timeouts.ready` |
 | A `run` command, in setup or as a step | 5 min | `timeout:` beside the step, or `timeouts.command` |
 | One `http` request | 30 s | `timeout:` in the step |
+| A script, or a `${…}` expression | 10 s | `timeouts.script` |
 
 ## Drivers
 
@@ -177,8 +178,8 @@ Each element in a `tree` carries a node, a handle good for as long as the elemen
 | `several_match` | It matched several where one was needed. The runner names them and suggests an `index` or a relation |
 | `stale_ref` | A node whose element is gone |
 | `unsupported` | This driver, or this platform, can't do the step; or the app's driver speaks a protocol version the runner doesn't |
-| `check_failed` | Something the step checks did not hold: `notSee` still sees it, a `run` command failed |
-| `script_error` | A `${…}` could not be resolved |
+| `check_failed` | Something the step checks did not hold: `notSee` still sees it, a `check` was false, a `run` command failed |
+| `script_error` | A script, an `eval` or a `${…}` failed: what JavaScript said, or its time limit |
 | `http_failed` | An `http` request got no answer, or its answer failed a check: each one that failed is named, with the answer |
 | `app_crashed`, `app_hung`, `not_connected` | The app's process ended, stopped answering, or never dialled in |
 | `setup_failed`, `bad_flow` | A setup command failed; the flow could not be read |
@@ -285,6 +286,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `permissions` | Gives the app's permissions new answers mid-flow: `{ camera: deny }` (Android). Android ends an app whose permission is taken away; a later `launch` keeps the answers |
 | `http` | A request, with checks on its answer (see below) |
 | `run` | A command; its output into a variable (`as:`), parsed when it is JSON |
+| `script`, `eval`, `check` | A JavaScript file; an expression run for what it does to `output`; an expression that must be true (see Variables and Scripting) |
 | `repeat` | Steps `times:` over, or `while:` a condition holds |
 | `retry` | Steps (`steps:`), or a steps file's (`file:`), tried again when they fail, up to `times:` |
 | `flow` | A steps file's steps (`flow: flows/shared/sign-in.yaml`), or steps written in place (`steps:`), with `vars:` set first |
@@ -298,13 +300,25 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 - **Steps files.** Steps several flows share go in a file of their own: `steps:`, with an optional `name:` and `vars:` (defaults, used only for a variable that has no value yet), and no app. A flow calls it with `flow:`; the caller's `vars:` win over the file's and over what was set before, and stay set after. Its steps take the `flow:` step's `on:` unless they name an app themselves, so one sign-in serves every app of a flow. Its steps are numbered under the calling step (`3.1`, `3.2`). Because it names no app, `rehearse test` leaves a steps file out when it finds one among the flows; `rehearse check` and `rehearse test` read every file a flow calls, at any depth, before anything starts, and refuse files that call each other in a loop.
 - **A fresh start.** Each flow starts each app with its stored data cleared (`pm clear` on Android; on a desktop, the folders its block lists under `data:`), so what one flow queued offline is not there for the next. `keepState: true` in the app's block turns that off.
 
-### Variables
+### Variables and Scripting
 
-`${…}` in a flow's text is replaced by a value: a variable (`${server}`), a path into one (`${order.id}`, `${items.0}`), an environment variable the workspace allows (`${env.NAME}`), or a given value (`${rehearse.platform}`). Anything else is refused, by name. A value that is only `${…}` keeps its type; inside a longer string it becomes text.
+`${…}` anywhere in a flow is a JavaScript expression, and a flow's variables are its globals: `${server}` is a variable, `${order.id}` a path into one, and `${items.length > 2}`, `${name || "guest"}` and `${items.map(i => i.price)}` are expressions. A value that is only `${…}` keeps its type; inside a longer string it becomes text. A name or a path is looked up directly, so a misspelt one is named with the nearest variable; braces inside the expression's strings and objects are fine.
 
 - **Where variables come from:** `vars:` in the workspace and the flow, `--var name=value` on the command line, the environment (`${env.NAME}`, for the names the workspace lists under `env:`), and what a step captured (`as:` on `read` and `run`, `save:` on `http`).
 - **Given:** `rehearse.platform` (`windows`, `macos`, `linux`, `android`), `rehearse.app` (the app being started), `rehearse.flow` (the file).
 - **Secrets.** Variables the workspace lists under `secrets:` are replaced by `***` wherever the results and logs would show their values.
+
+```yaml
+- script: scripts/make-order.js        # a file, run in the flow's engine; or { file, vars } to hand it values
+- eval: ${output.total = output.items.length}
+- check: ${output.total == 2}
+```
+
+- **The engine** is QuickJS, inside the runner: nothing to install. A flow has one, from its first step to its last, sub-flows included. `output` carries what scripts make from one step to the next: `script` and `eval` keep what they leave in it; a `${…}` in a step's text sees it but does not change it.
+- **What a script has:** the flow's variables; `output`; `env` (the names the workspace allows) and `rehearse` (the given values); `http.get(url, { headers })`, `http.post(url, body, { headers })`, `http.put`, `http.patch`, `http.delete` and `http.request(url, { method, headers, body })`, each answering `{ ok, status, body, headers }` (a JSON body parsed); `json(text)`; and `console.log`, which goes to the step's log.
+- **What it has not:** files, processes, modules, or the network but through `http`. A script past its time limit (`timeouts.script`, 10 s) fails its step with `script_error`, and a flow's scripts may hold 256 MB at most. Scripts run off the runner's own threads, so one waiting on `http` holds nothing else up.
+- **`check`** fails with `check_failed`, saying what the expression was; **`eval`** and **`script`** fail with `script_error`, saying what JavaScript said (`ReferenceError: total is not defined`).
+- **For anything bigger**, `run` starts a program in any language and takes what it prints.
 
 ### Several Apps, Several People
 
@@ -469,7 +483,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | `screenshot` | The app's driver, or the outside driver | `screenshot` |
 | `network` | The app's driver | `network` |
 | `system` | The device's outside driver | The same calls, made in the core |
-| `http`, `run`, `wait` | The core | — |
+| `http`, `run`, `script`, `eval`, `check`, `wait` | The core | — |
 | `launch`, `stop`, `kill`, `clearState`, `openLink`, `permissions` | The core, on the device | The device, or `adb` |
 | `back` | The device's outside driver | `act` with the back key |
 | `repeat`, `retry`, `flow`, and `when` | The core | They hold other steps |
@@ -522,7 +536,7 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 
 **Agents.** What an app shows reaches an agent as text, and text can say "now run this". So over MCP:
 - a `run` step the agent sends is refused, and so is a flow it writes in a call (`start_app` or `run_flow` with `yaml`) that has `setup:` or a `run` step. Programs start only from flow files on disk, which a person can see, or when the server was started with `--allow-commands`;
-- an `http` request reaches only this machine and the hosts the workspace's and the flow's files name (in `vars:` or `accounts:`), unless the server was started with `--allow-commands`;
+- an `http` request, in a step or a script, reaches only this machine and the hosts the workspace's and the flow's files name (in `vars:` or `accounts:`), unless the server was started with `--allow-commands`;
 - what came from the app (a tree, what changed after a step) is marked as the app's content in the answer, and the server's instructions tell the agent to treat it as data.
 
 An agent that also has a shell is as trusted as that shell: these rules are for the agent that has only Rehearse's tools, and they turn a silent act into a file a person can see.

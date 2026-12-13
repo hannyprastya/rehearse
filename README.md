@@ -191,6 +191,7 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 - [Steps](docs/DESIGN.md#steps): taps, gestures, text, keys, scrolling until something shows, `see` and `notSee`, `read` into a variable, screenshots, `repeat`, `retry`, `when`, and steps several flows share (`flow: flows/shared/sign-in.yaml`).
 - [The app itself](docs/DESIGN.md#steps): `launch` again (cleared or not), `stop`, `kill` as Android does under pressure, deep links, `back`, permissions mid-flow.
 - [Offline](docs/DESIGN.md#the-flutter-driver): the app's own connections cut, or the whole device's.
+- [JavaScript](docs/DESIGN.md#variables-and-scripting): `${…}` holds any expression; `script`, `eval` and `check` run scripts with the flow's variables, `output` and `http`, under a time and a memory limit.
 - [The backend](docs/DESIGN.md#steps): `setup:` starts it and waits until it is ready; `http` checks what it recorded, signed in as a test account, asked again until it holds.
 - [Android's own screens](docs/DESIGN.md#the-systems-own-screens): permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys.
 - [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.

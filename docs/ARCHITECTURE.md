@@ -109,6 +109,7 @@ rehearse-core/src/
   steps/          # how each verb is carried out, a file per family (gesture, input, look, other, app, system), as in rehearse-flow
   select.rs       # matching selectors against a tree, nearest matches, describing an element
   texts.rs        # the app's translation files, for `t`
+  script.rs       # QuickJS: one runtime a flow, a context an evaluation, a time and a memory limit
   vars.rs         # variables and `${…}`
   setup.rs        # commands, ready checks, the processes they start
   bus.rs          # carries events to sinks, masking secrets first
@@ -345,7 +346,7 @@ Left out, on purpose:
 - **Plugins loaded at run time** (shared libraries, WebAssembly). The protocol already lets anyone add a driver, and flows already compose. A plugin API would be another contract to keep stable, for no need anyone has yet.
 - **A dependency-injection framework.** The binary builds the core by calling constructors.
 - **A core generic over its adapters.** See Reached through `dyn`.
-- **A contract for everything.** A port exists where there are, or will be, several implementations. YAML and the file system have one each; the core uses a library directly and tests against a temporary folder.
+- **A contract for everything.** A port exists where there are, or will be, several implementations. The script engine is one too: QuickJS, behind `script.rs`. YAML and the file system have one each; the core uses a library directly and tests against a temporary folder.
 - **Shared mutable state.** No singletons, no statics that change. What a function needs, it is given.
 
 ## Practices

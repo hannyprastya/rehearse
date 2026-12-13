@@ -68,6 +68,9 @@ pub(crate) fn needs_app(kind: &StepKind) -> bool {
             | StepKind::Retry(_)
             | StepKind::FlowStep(_)
             | StepKind::Http(_)
+            | StepKind::Script(_)
+            | StepKind::Eval(_)
+            | StepKind::Check(_)
             | StepKind::Launch(_)
             | StepKind::Stop(_)
             | StepKind::Kill(_)
@@ -179,7 +182,7 @@ impl FlowRun<'_> {
             // A step that waits without touching an app (a pause, a command, a
             // request asked again) watches the apps meanwhile, so one that hangs
             // or ends is told at once, not at the next step that touches it.
-            if matches!(step.kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Http(_)) {
+            if matches!(step.kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Http(_) | StepKind::Script(_)) {
                 let watched = self.watched();
                 if !watched.is_empty() {
                     return tokio::select! {

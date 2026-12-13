@@ -36,6 +36,9 @@ pub struct Timeouts {
     /// A `run` command or step.
     #[serde(default = "Timeouts::default_command")]
     pub command: Dur,
+    /// A script, or a `${…}` expression.
+    #[serde(default = "Timeouts::default_script")]
+    pub script: Dur,
 }
 
 impl Timeouts {
@@ -54,6 +57,9 @@ impl Timeouts {
     fn default_command() -> Dur {
         Dur(std::time::Duration::from_secs(300))
     }
+    fn default_script() -> Dur {
+        Dur(std::time::Duration::from_secs(10))
+    }
 }
 
 impl Default for Timeouts {
@@ -64,6 +70,7 @@ impl Default for Timeouts {
             launch: Self::default_launch(),
             ready: Self::default_ready(),
             command: Self::default_command(),
+            script: Self::default_script(),
         }
     }
 }

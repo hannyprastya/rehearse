@@ -1212,3 +1212,56 @@ async fn the_steps_app_is_brought_forward_only_when_another_is_in_front() {
     // b started last, so it was in front: a comes forward once, then b once.
     assert_eq!(fronts, ["front a.exe", "front b.exe"]);
 }
+
+// JavaScript: `${…}` expressions, `script`, `eval`, `check`.
+
+#[tokio::test]
+async fn scripts_build_output_that_later_steps_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = backend().await;
+    std::fs::write(
+        dir.path().join("order.js"),
+        "var a = http.get(server + '/sales', { headers: { authorization: 'Bearer tok-123456' } });\n\
+         output.items = a.body.items;\n\
+         console.log('found', output.items.length, 'sales');\n",
+    )
+    .unwrap();
+    let r = rig();
+    let yaml = format!(
+        "{HEAD}vars:\n  server: http://127.0.0.1:{port}\n  pin: 1234\nsteps:\n  - script: order.js\n  - eval: ${{output.total = output.items.length}}\n  - check: ${{output.total == 2 && output.items[0].by === 'manager'}}\n  - setText: {{ id: pin, to: \"${{String(pin).split('').join('')}}\" }}\n  - tap: {{ id: signIn }}\n  - see: {{ text: \"${{['Welcome', 'back'].join(' ')}}\" }}\n"
+    );
+    let c = run(&r, &yaml, &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let logs: Vec<String> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::Log { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert!(logs.contains(&"found 2 sales".to_string()), "console.log reaches the step's log: {logs:?}");
+}
+
+#[tokio::test]
+async fn a_check_that_does_not_hold_says_what_it_was() {
+    let r = rig();
+    let c = run(&r, &format!("{HEAD}vars:\n  n: 3\nsteps:\n  - check: ${{n > 5}}\n"), &options()).await;
+    let msg = c.failure_message();
+    assert!(msg.starts_with("check_failed: `n > 5` is not true: it is false"), "{msg}");
+    let c = run(&r, &flow("  - eval: ${nobody.x}\n"), &options()).await;
+    assert!(c.failure_message().contains("ReferenceError: nobody is not defined"), "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn a_script_past_its_limit_fails_its_step() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("spin.js"), "while (true) {}").unwrap();
+    let r = rig();
+    let mut o = options_in(dir.path());
+    o.workspace.timeouts.script = rehearse_flow::Dur(Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    let c = run(&r, &flow("  - script: spin.js\n"), &o).await;
+    assert!(c.failure_message().contains("past its limit"), "{}", c.failure_message());
+    assert!(started.elapsed() < Duration::from_secs(5));
+}

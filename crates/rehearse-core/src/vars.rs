@@ -1,19 +1,24 @@
 //! A flow's variables, and `${…}` in its text.
 //!
-//! `${…}` will hold any JavaScript expression once the script engine is in.
-//! Until then it holds a variable's name, a path into it (`${order.id}`),
-//! an environment variable the workspace allows (`${env.NAME}`), or a given
-//! value (`${rehearse.platform}`); anything else is refused, by name, so no
-//! flow comes to depend on a half-made language.
+//! `${…}` holds a JavaScript expression, the flow's variables its globals.
+//! A variable's name or a path into one (`${order.id}`, `${env.NAME}`,
+//! `${rehearse.platform}`) is looked up directly, with errors that name the
+//! nearest variable; anything else goes to the script engine.
 
 use std::collections::BTreeMap;
 
 use rehearse_flow::{Selector, Text, TextMatch};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Vars {
     values: BTreeMap<String, Value>,
+    /// The flow's script engine; none when it could not start.
+    js: Option<crate::script::Js>,
+    /// How long one script may run.
+    pub limit: std::time::Duration,
+    /// The hosts a script's `http` may reach, when not any.
+    pub hosts: crate::script::Hosts,
     /// The environment variables flows may read, with their values (`None`: listed but not set).
     env: BTreeMap<String, Option<String>>,
     /// `rehearse.platform`, `rehearse.app`…
@@ -22,7 +27,14 @@ pub struct Vars {
 
 impl Vars {
     pub fn new(env: BTreeMap<String, Option<String>>) -> Self {
-        Self { values: BTreeMap::new(), env, given: BTreeMap::new() }
+        Self {
+            values: BTreeMap::new(),
+            js: crate::script::Js::new().ok(),
+            limit: std::time::Duration::from_secs(10),
+            hosts: None,
+            env,
+            given: BTreeMap::new(),
+        }
     }
 
     pub fn set(&mut self, name: &str, value: Value) {
@@ -47,17 +59,19 @@ impl Vars {
                     && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
             });
         if !is_path {
-            return Err(format!(
-                "`${{{expr}}}` is an expression; for now `${{…}}` holds a variable's name, such as `${{server}}` (expressions come with the script engine)"
-            ));
+            return self.run(expr, false).map(|o| o.value).map_err(|e| format!("`${{{expr}}}`: {e}"));
         }
         let mut parts = expr.split('.');
         let first = parts.next().unwrap_or_default();
         let rest: Vec<&str> = parts.collect();
         match first {
             "env" => {
-                let [name] = rest.as_slice() else { return Err(format!("`${{{expr}}}`: write `${{env.NAME}}`")) };
+                let Some(name) = rest.first() else { return Err(format!("`${{{expr}}}`: write `${{env.NAME}}`")) };
                 match self.env.get(*name) {
+                    // Deeper than the name (`env.TOKEN.length`): JavaScript, once the name is known good.
+                    Some(Some(_)) if rest.len() > 1 => {
+                        self.run(expr, false).map(|o| o.value).map_err(|e| format!("`${{{expr}}}`: {e}"))
+                    }
                     Some(Some(v)) => Ok(Value::String(v.clone())),
                     Some(None) => Err(format!("the environment variable `{name}` is not set")),
                     None => {
@@ -66,7 +80,10 @@ impl Vars {
                 }
             }
             "rehearse" => {
-                let [name] = rest.as_slice() else { return Err(format!("`${{{expr}}}` is not a given value")) };
+                let Some(name) = rest.first() else { return Err(format!("`${{{expr}}}` is not a given value")) };
+                if rest.len() > 1 && self.given.contains_key(*name) {
+                    return self.run(expr, false).map(|o| o.value).map_err(|e| format!("`${{{expr}}}`: {e}"));
+                }
                 self.given
                     .get(*name)
                     .map(|v| Value::String(v.clone()))
@@ -83,6 +100,33 @@ impl Vars {
                 Ok(v.clone())
             }
         }
+    }
+
+    /// What scripts see: the variables, `env` (the names the workspace allows
+    /// that are set), and `rehearse` (the given values).
+    fn globals(&self) -> serde_json::Map<String, Value> {
+        let mut g: serde_json::Map<String, Value> = self.values.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let env: serde_json::Map<String, Value> =
+            self.env.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k.clone(), Value::String(v.clone())))).collect();
+        g.insert("env".into(), Value::Object(env));
+        let given: serde_json::Map<String, Value> =
+            self.given.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+        g.insert("rehearse".into(), Value::Object(given));
+        g
+    }
+
+    /// Runs JavaScript with the variables as globals: an expression, or with
+    /// `program` a whole script. What it does to `output` is not kept: see [`Vars::run_kept`].
+    pub fn run(&self, code: &str, program: bool) -> Result<crate::script::Outcome, String> {
+        let js = self.js.as_ref().ok_or("the script engine could not start")?;
+        js.run(code, &self.globals(), self.limit, program, self.hosts.clone())
+    }
+
+    /// The same, keeping `output` as the script left it, for the steps after.
+    pub fn run_kept(&mut self, code: &str, program: bool) -> Result<crate::script::Outcome, String> {
+        let out = self.run(code, program)?;
+        self.values.insert("output".into(), out.output.clone());
+        Ok(out)
     }
 
     fn given_names(&self) -> String {
@@ -111,7 +155,7 @@ impl Vars {
         while let Some(start) = rest.find("${") {
             out.push_str(&rest[..start]);
             let after = &rest[start + 2..];
-            let end = after.find('}').ok_or_else(|| format!("`{s}`: a `${{` with no `}}`"))?;
+            let end = closing(after).ok_or_else(|| format!("`{s}`: a `${{` with no `}}`"))?;
             out.push_str(&to_text(&self.lookup(&after[..end])?));
             rest = &after[end + 1..];
         }
@@ -122,12 +166,19 @@ impl Vars {
     /// A value: when the text is only `${…}` it keeps its type.
     pub fn resolve_value(&self, text: &Text) -> Result<Value, String> {
         let s = text.as_str().trim();
-        if let Some(inner) = s.strip_prefix("${").and_then(|x| x.strip_suffix('}')) {
-            if !inner.contains("${") && !inner.contains('}') {
-                return self.lookup(inner);
+        if let Some(after) = s.strip_prefix("${") {
+            if closing(after) == Some(after.len() - 1) {
+                return self.lookup(&after[..after.len() - 1]);
             }
         }
         self.resolve(text).map(Value::String)
+    }
+
+    /// The expression a text that is only `${…}` holds.
+    pub fn only_expression(text: &Text) -> Option<String> {
+        let s = text.as_str().trim();
+        let after = s.strip_prefix("${")?;
+        (closing(after) == Some(after.len() - 1)).then(|| after[..after.len() - 1].to_string())
     }
 
     /// Whether `${…}` holds something true.
@@ -168,6 +219,34 @@ impl Vars {
             ..s.clone()
         })
     }
+}
+
+/// Where the `}` that closes a `${` is, in the text after it: braces counted,
+/// and those inside quotes, template strings and comments left alone.
+fn closing(after: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in after.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A value as the text that stands for it.
@@ -229,7 +308,9 @@ mod tests {
         assert!(v.resolve(&Text("${sever}".into())).unwrap_err().contains("Did you mean `server`?"));
         assert!(v.resolve(&Text("${env.HOME}".into())).unwrap_err().contains("not listed under `env:`"));
         assert!(v.resolve(&Text("${env.UNSET}".into())).unwrap_err().contains("is not set"));
-        assert!(v.resolve(&Text("${count + 1}".into())).unwrap_err().contains("is an expression"));
+        assert!(
+            v.resolve(&Text("${nobody + 1}".into())).unwrap_err().contains("ReferenceError: nobody is not defined")
+        );
         assert!(v.resolve(&Text("${server".into())).unwrap_err().contains("no `}`"));
         assert!(v.resolve(&Text("${rehearse.nope}".into())).unwrap_err().contains("rehearse.platform"));
     }
@@ -242,5 +323,54 @@ mod tests {
         let r = v.resolve_selector(&s).unwrap();
         assert_eq!(r.id.unwrap().as_str(), "row-41");
         assert_eq!(r.below.unwrap().text.unwrap().0.as_str(), "windows");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod expressions {
+    use super::*;
+
+    fn v() -> Vars {
+        let mut env = BTreeMap::new();
+        env.insert("TOKEN".to_string(), Some("abc".to_string()));
+        let mut v = Vars::new(env);
+        v.set("items", serde_json::json!([{ "price": 2 }, { "price": 3 }]));
+        v.set("name", Value::String("Ann".into()));
+        v.set_given("platform", "android");
+        v
+    }
+
+    #[test]
+    fn expressions_in_text_and_as_values() {
+        let v = v();
+        let r = |s: &str| v.resolve(&Text(s.into())).unwrap();
+        assert_eq!(r("total ${items.reduce((a, i) => a + i.price, 0)}"), "total 5");
+        assert_eq!(r("${name.toUpperCase()} on ${rehearse.platform}"), "ANN on android");
+        assert_eq!(r("${ { a: '}' }.a }!"), "}!", "braces in strings and objects");
+        assert_eq!(r("${env.TOKEN.length}"), "3");
+        assert_eq!(v.resolve_value(&Text("${items.length > 1}".into())).unwrap(), Value::Bool(true));
+        assert_eq!(v.resolve_value(&Text("${items.map(i => i.price)}".into())).unwrap(), serde_json::json!([2, 3]));
+        assert!(v.truthy(&Text("${name === 'Ann' && items.length === 2}".into())).unwrap());
+    }
+
+    #[test]
+    fn output_is_kept_only_by_the_steps_that_run_scripts() {
+        let mut v = v();
+        v.run_kept("output.count = items.length", false).unwrap();
+        assert_eq!(v.resolve(&Text("${output.count}".into())).unwrap(), "2");
+        // A `${…}` in a step's text sees output but does not change it.
+        assert_eq!(v.resolve(&Text("${output.count = 9}".into())).unwrap(), "9");
+        assert_eq!(v.resolve(&Text("${output.count}".into())).unwrap(), "2");
+    }
+
+    #[test]
+    fn the_closing_brace() {
+        assert_eq!(closing("a}"), Some(1));
+        assert_eq!(closing("{a: 1}.a}x"), Some(8));
+        assert_eq!(closing("'}' + \"}\" + `}`}"), Some(15));
+        assert_eq!(closing("'it\\'s'}"), Some(7), "an escaped quote stays inside the string");
+        assert_eq!(closing("'it's'}"), None, "a quote left open runs to the end");
+        assert_eq!(closing("{"), None);
     }
 }

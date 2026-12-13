@@ -9,6 +9,7 @@ mod api;
 mod bus;
 mod pipeline;
 mod run;
+pub mod script;
 pub mod select;
 mod session;
 mod setup;

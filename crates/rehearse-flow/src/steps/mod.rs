@@ -9,6 +9,7 @@ mod input;
 mod look;
 mod other;
 mod reuse;
+mod script;
 mod shared;
 mod system;
 
@@ -19,6 +20,7 @@ pub use input::{Erase, Key, SetText, Type};
 pub use look::{NotSee, Read, See};
 pub use other::{Network, Repeat, Retry, Run, Screenshot, Wait};
 pub use reuse::{FlowStep, StepsFile, files_called};
+pub use script::{Check, Eval, Script};
 pub use shared::{Coord, Direction, PointSpec, StepArgs};
 pub use system::System;
 

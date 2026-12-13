@@ -62,6 +62,9 @@ steps! {
     "retry" => Retry,
     "flow" => FlowStep,
     "http" => Http,
+    "script" => Script,
+    "eval" => Eval,
+    "check" => Check,
     "launch" => Launch,
     "stop" => Stop,
     "kill" => Kill,
@@ -102,6 +105,9 @@ impl StepKind {
             | StepKind::Retry(_)
             | StepKind::FlowStep(_)
             | StepKind::Http(_)
+            | StepKind::Script(_)
+            | StepKind::Eval(_)
+            | StepKind::Check(_)
             | StepKind::Launch(_)
             | StepKind::Stop(_)
             | StepKind::Kill(_)

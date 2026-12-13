@@ -298,30 +298,8 @@ impl FlowRun<'_> {
         if self.opts.allow_commands {
             return Ok(());
         }
-        let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
-        if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
-            return Ok(());
-        }
-        let ws = &self.opts.workspace;
-        let mut named: Vec<String> = Vec::new();
-        for v in ws.vars.values().chain(self.flow.vars.values()) {
-            if let serde_yaml_ng::Value::String(s) = v {
-                named.push(s.to_lowercase());
-            }
-        }
-        for a in ws.accounts.values().chain(self.flow.accounts.values()) {
-            named.push(a.url.0.to_lowercase());
-        }
-        if !host.is_empty() && named.iter().any(|n| n.contains(&host)) {
-            return Ok(());
-        }
-        Err(fail(
-            ErrorCode::Unsupported,
-            format!(
-                "this session may reach only this machine and the hosts the workspace and the flow name, not `{host}`: \
-                 name it in rehearse.yaml\x27s `vars:`, or start `rehearse mcp` with --allow-commands"
-            ),
-        ))
+        crate::script::host_named(url, &crate::run::named_hosts(self.opts, self.flow))
+            .map_err(|e| fail(ErrorCode::Unsupported, e))
     }
 }
 

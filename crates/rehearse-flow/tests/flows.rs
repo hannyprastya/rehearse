@@ -456,3 +456,15 @@ fn steps_a_flow_step_holds_take_its_app() {
     let e = error(&format!("{base}  - on: a\n    flow: {{ steps: [ {{ on: c, tap: {{ id: x }} }} ] }}\n"));
     assert!(e.contains("`on: c` names no app"), "an app named inside is still checked: {e}");
 }
+
+#[test]
+fn script_eval_and_check_read_and_write_back() {
+    let flow = Flow::from_yaml(
+        "name: x\napp: { windows: a.exe }\nsteps:\n  - script: scripts/make.js\n  - script: { file: scripts/make.js, vars: { n: 2 } }\n  - eval: ${output.total = 1}\n  - check: ${output.total == 1}\n  - check: output.total > 0\n",
+    )
+    .unwrap();
+    let yaml = flow.to_yaml().unwrap();
+    assert_eq!(Flow::from_yaml(&yaml).unwrap_or_else(|e| panic!("{e}\n{yaml}")), flow);
+    assert!(one_step("check: \"${}\"").contains("takes an expression"));
+    assert!(one_step("script: { file: \"\" }").contains("names a file"));
+}

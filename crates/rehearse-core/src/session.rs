@@ -281,6 +281,9 @@ fn touches_app(kind: &StepKind) -> bool {
             | StepKind::Retry(_)
             | StepKind::FlowStep(_)
             | StepKind::Http(_)
+            | StepKind::Script(_)
+            | StepKind::Eval(_)
+            | StepKind::Check(_)
     )
 }
 
