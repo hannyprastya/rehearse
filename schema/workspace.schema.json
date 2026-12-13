@@ -86,6 +86,13 @@
           "description": "A device under `devices:`",
           "type": "string"
         },
+        "driver": {
+          "description": "Its own rehearse_driver (the default), or the outside driver: for a web page built with anything",
+          "enum": [
+            "rehearse",
+            "outside"
+          ]
+        },
         "keepState": {
           "type": "boolean"
         },
@@ -112,7 +119,7 @@
           "type": "string"
         },
         "web": {
-          "description": "A web build: the folder `flutter build web` made, or the address it is served at",
+          "description": "A web build: the folder `flutter build web` made (or any site's, with `driver: outside`), or the address it is served at",
           "type": "string"
         },
         "windows": {

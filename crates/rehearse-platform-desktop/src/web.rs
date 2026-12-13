@@ -198,6 +198,8 @@ struct WebRunning {
     server: Option<tokio::task::JoinHandle<()>>,
     /// A profile made for this launch alone, removed when it stops.
     profile: Option<PathBuf>,
+    /// The browser's outside driver, for an app with `driver: outside`.
+    driver: Option<Arc<dyn rehearse_ports::Driver>>,
 }
 
 #[async_trait]
@@ -229,6 +231,10 @@ impl Running for WebRunning {
 
     fn take_output(&self) -> Vec<String> {
         self.browser.take_output()
+    }
+
+    fn driver(&self) -> Option<Arc<dyn rehearse_ports::Driver>> {
+        self.driver.clone()
     }
 }
 
@@ -263,9 +269,13 @@ impl Device for Web {
             let (port, task) = serve(root).await.map_err(|e| DeviceError(format!("serving the web build: {e}")))?;
             (format!("http://127.0.0.1:{port}/"), Some(task))
         };
-        let page = page_address(&base, l);
+        let outside = app.driver == rehearse_flow::AppDriver::Outside;
+        // A page with no driver inside reads none of the run's settings: its own address, as it is.
+        let page = if outside { base.clone() } else { page_address(&base, l) };
         let profile = self.profile(&l.name, app.keep_state);
         grant(&profile, &origin_of(&base)).map_err(|e| DeviceError(format!("preparing the browser's profile: {e}")))?;
+        // A kept profile's port file is from the browser before: the new one writes its own.
+        let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
         let mut args = vec![
             format!("--user-data-dir={}", profile.display()),
             "--no-first-run".into(),
@@ -284,6 +294,11 @@ impl Device for Web {
         if std::env::var_os("REHEARSE_HEADED").is_none() {
             args.push("--headless=new".into());
         }
+        if outside {
+            // Its DevTools protocol on a port of the loopback, which the browser picks and writes in its profile.
+            args.push("--remote-debugging-port=0".into());
+            args.push("--remote-allow-origins=*".into());
+        }
         args.push(format!("--app={page}"));
         let mut child = rehearse_process::command(&self.browser, &args, &std::env::temp_dir())
             .spawn()
@@ -291,7 +306,23 @@ impl Device for Web {
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();
         crate::read_output(&mut child, &output);
         let browser = DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output };
-        Ok(Box::new(WebRunning { browser, server, profile: (!app.keep_state).then_some(profile) }))
+        let mut running =
+            WebRunning { browser, server, profile: (!app.keep_state).then_some(profile.clone()), driver: None };
+        if outside {
+            let connected = async {
+                let cdp = crate::cdp::Cdp::connect(&profile, std::time::Duration::from_secs(30)).await?;
+                crate::browser::BrowserDriver::new(cdp).await
+            }
+            .await;
+            match connected {
+                Ok(d) => running.driver = Some(Arc::new(d)),
+                Err(e) => {
+                    let _ = running.stop().await;
+                    return Err(DeviceError(format!("the browser's outside driver: {e}")));
+                }
+            }
+        }
+        Ok(Box::new(running))
     }
 }
 

@@ -55,6 +55,11 @@ pub trait Running: Send + Sync + fmt::Debug {
     fn take_output(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Its driver, when it comes with the app rather than dialling in: an
+    /// outside driver, for an app with `driver: outside`.
+    fn driver(&self) -> Option<Arc<dyn Driver>> {
+        None
+    }
 }
 
 /// Where apps run.

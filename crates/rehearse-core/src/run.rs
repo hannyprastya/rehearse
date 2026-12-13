@@ -537,7 +537,12 @@ impl FlowRun<'_> {
             .launch(spec, &launch)
             .await
             .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}")))?;
-        let driver = match self.wait_for_driver(name, running.as_ref(), self.opts.workspace.timeouts.launch.0).await {
+        let given = running.driver();
+        let driver = match given {
+            Some(d) => Ok(d),
+            None => self.wait_for_driver(name, running.as_ref(), self.opts.workspace.timeouts.launch.0).await,
+        };
+        let driver = match driver {
             Ok(d) => d,
             Err(f) => {
                 let _ = running.stop().await;

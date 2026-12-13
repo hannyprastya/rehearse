@@ -321,13 +321,14 @@ fn defs() -> Value {
             "macos": text("The executable"),
             "linux": text("The executable"),
             "android": android,
-            "web": text("A web build: the folder `flutter build web` made, or the address it is served at"),
+            "web": text("A web build: the folder `flutter build web` made (or any site's, with `driver: outside`), or the address it is served at"),
             "args": strings(),
             "texts": text("The app's translation files, as a pattern: lib/l10n/*.arb"),
             "data": { "type": "object", "additionalProperties": strings() },
             "device": text("A device under `devices:`"),
             "keepState": { "type": "boolean" },
-            "permissions": { "type": "object", "additionalProperties": permission() }
+            "permissions": { "type": "object", "additionalProperties": permission() },
+            "driver": { "enum": ["rehearse", "outside"], "description": "Its own rehearse_driver (the default), or the outside driver: for a web page built with anything" }
         },
         "additionalProperties": false
     });

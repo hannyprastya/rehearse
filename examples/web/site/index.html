@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+  <h1>Sign in</h1>
+  <form id="form">
+    <label for="pin">PIN</label>
+    <input id="pin" data-testid="pin" type="password" inputmode="numeric" placeholder="4 digits">
+    <button type="submit" data-testid="signIn">Sign in</button>
+    <p data-testid="error" hidden>Wrong PIN</p>
+  </form>
+  <script>
+    document.getElementById('form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (document.getElementById('pin').value === '1234') {
+        console.log('signed in');
+        location.href = 'home.html';
+      } else {
+        document.querySelector('[data-testid=error]').hidden = false;
+        console.warn('wrong PIN');
+      }
+    });
+  </script>
+</body>
+</html>

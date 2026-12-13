@@ -1739,3 +1739,14 @@ async fn a_crashed_apps_failure_has_the_devices_own_picture() {
     );
     assert!(!arts.iter().any(|(p, _, _)| p.ends_with("/screen.png")), "none asked of the app that has gone");
 }
+
+#[tokio::test]
+async fn an_app_with_an_outside_driver_is_driven_through_it_and_never_waited_for() {
+    let r = rig();
+    // Its driver comes with its launch: none dials in, and the flow doesn't wait for one.
+    let f = String::from(
+        "name: Outside\napp: { windows: app.exe, driver: outside }\nsteps:\n  - setText: { id: pin, to: \"1234\" }\n  - tap: { id: signIn }\n  - see: { text: Welcome back }\n",
+    );
+    let c = run(&r, &f, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}

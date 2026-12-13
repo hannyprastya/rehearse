@@ -191,6 +191,28 @@ pub struct AppSpec {
     /// is as a fresh install leaves it, so the app asks.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, Permission>,
+    /// Who drives the app: its own `rehearse_driver` (the default), or an
+    /// outside driver that reads and touches it as a person would, for an app
+    /// without one (a web page in any framework, so far).
+    #[serde(default, skip_serializing_if = "AppDriver::is_inside")]
+    pub driver: AppDriver,
+}
+
+/// Who drives an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppDriver {
+    /// `rehearse_driver`, compiled into the app.
+    #[default]
+    Rehearse,
+    /// The platform's outside driver: for the web, the browser's own.
+    Outside,
+}
+
+impl AppDriver {
+    pub fn is_inside(&self) -> bool {
+        *self == AppDriver::Rehearse
+    }
 }
 
 /// An answer given up front to a permission the app would ask for.

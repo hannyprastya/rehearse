@@ -1,0 +1,5 @@
+# A web page built without Flutter, or any framework: plain HTML, driven
+# from outside it by the browser's own driver (`driver: outside`).
+#   rehearse test --platform web
+name: web
+flows: [flows/*.yaml]

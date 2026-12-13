@@ -153,7 +153,18 @@ A Flutter web build runs in a browser on this machine: `web: build/web` in the a
 - **Serving.** A folder is served from a free port of this machine's loopback, its files only, `.wasm` and modules with the types a browser asks for; a request for anything else is a 404.
 - **Dialling.** The run's address, token and the app's name come in the page's address (`?REHEARSE_URL=…&REHEARSE_TOKEN=…&REHEARSE_NAME=…`); the runner takes a browser's connection only from a page on this machine. The driver's differences live behind conditional imports, in its socket, its launch settings and its offline switch, so an app's own code needs none of `dart:io` for the driver's sake.
 - **Offline.** `network: offline` wraps the browser's `fetch` and `XMLHttpRequest` (what `package:http`, `dio` and Firebase's web SDK use): while offline, a request fails as a lost network makes it fail. WebSockets the app opens, service workers and requests already under way are not cut.
-- **Not on the web, yet:** `system:` steps (a browser outside driver), `window` (the page is 1280 by 900), video, and the device steps.
+- **Not on the web, yet:** `system:` steps, `window` (the page is 1280 by 900), video, and the device steps.
+
+#### Any Web Page
+
+A page built without Flutter (React, plain HTML, anything a browser shows) runs with `driver: outside` in its app's block: `app: { web: site, driver: outside }`, a folder or an address as above. The page carries nothing of Rehearse: its address is opened as it is, and the browser's own outside driver reads and touches it through the DevTools protocol. The flows, steps and selectors are a Flutter app's.
+
+- **Elements.** The page's own, in document order: `id` from `data-testid`, else the element's `id`; the role from ARIA, else the element's own (`button`, `a` with an `href`, `input` by its type, `select`, `h1`–`h6`, `img`, lists); the label its accessible name (`aria-label`, `aria-labelledby`, its `<label>`, an image's `alt`, else its words); the value a field's (never a password's); the hint its `placeholder`. A control's words are its own, and a line of text, its inline formatting included, is one `text` element. Hidden elements (`display: none`, `aria-hidden`) are left out; those off screen are marked hidden.
+- **Acting.** Taps, presses, swipes and keys are the browser's own mouse and key events at the element's centre, after it is scrolled into view, so the page's handlers see what a person's would; `setText` focuses the field, selects what is in it and types over it. A key that submits a form or a click that leaves the page is done once sent.
+- **Settling.** The page has settled when its DOM has not changed and the network has been quiet for 300 ms; a request silent for a second (a long poll) no longer holds it.
+- **Offline.** `network: offline` is the browser's own network emulation: every request of the page fails, WebSockets included.
+- **Logs.** What the page writes to its console is the app's log, and an uncaught error its error.
+- **Not yet:** `clipboard` and `paste:`, and `t:` selectors (a page's words come from no translation files Rehearse knows).
 
 ## The Protocol
 

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Home</title></head>
+<body>
+  <h1>Welcome back</h1>
+  <button data-testid="sync">Sync</button>
+  <p data-testid="syncState">Not synced yet</p>
+  <script>
+    const state = document.querySelector('[data-testid=syncState]');
+    document.querySelector('[data-testid=sync]').addEventListener('click', async () => {
+      state.textContent = 'Syncing…';
+      try {
+        const r = await fetch('status.json', { cache: 'no-store' });
+        state.textContent = r.ok ? 'Synced' : 'Offline';
+      } catch {
+        state.textContent = 'Offline';
+      }
+      console.log(state.textContent);
+    });
+  </script>
+</body>
+</html>

@@ -1552,6 +1552,8 @@ name = "rehearse-platform-desktop"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
+ "futures-util",
  "png",
  "rehearse-flow",
  "rehearse-ports",
@@ -1559,8 +1561,10 @@ dependencies = [
  "rehearse-protocol",
  "rehearse-remote",
  "rehearse-video",
+ "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "uiautomation",
 ]
 

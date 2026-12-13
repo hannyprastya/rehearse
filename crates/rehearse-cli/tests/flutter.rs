@@ -99,6 +99,28 @@ fn device() -> std::sync::MutexGuard<'static, ()> {
     DEVICE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_page_built_without_flutter_passes_through_the_outside_driver() {
+    let _desktop = desktop();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the plain web page's flow was not run");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/web").canonicalize().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let o = rehearse(&dir, &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    let run_dir = only_run(out.path());
+    let run: serde_json::Value = serde_json::from_slice(&std::fs::read(run_dir.join("run.json")).unwrap()).unwrap();
+    assert_eq!(run["flows"][0]["apps"][0]["driver"], "browser", "the outside driver, not one inside the page");
+    // What the page itself printed: it signed in, and its request failed offline and went through online.
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    for said in ["signed in", "Offline", "Synced"] {
+        assert!(events.contains(&format!("\"message\":\"{said}\"")), "the page said {said}");
+    }
+}
 /// This machine's theme is one for every app on it: a test that changes it
 /// runs alone, and the other desktop tests side by side.
 static DESKTOP: std::sync::RwLock<()> = std::sync::RwLock::new(());

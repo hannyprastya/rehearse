@@ -1,0 +1,19 @@
+# The same steps and selectors as a Flutter app's: `id` is the page's
+# `data-testid`, and the page knows nothing of Rehearse.
+name: sign in, then sync offline and back
+app:
+  web: site
+  driver: outside
+steps:
+  - setText: { id: pin, to: "0000" }
+  - tap: { id: signIn }
+  - see: { id: error, text: Wrong PIN }
+  - setText: { id: pin, to: "1234" }
+  - key: enter
+  - see: { text: Welcome back }
+  - network: offline
+  - tap: { id: sync }
+  - see: { id: syncState, text: Offline }
+  - network: online
+  - tap: { id: sync }
+  - see: { id: syncState, text: Synced }

@@ -374,6 +374,8 @@ impl Device for Desktop {
     }
 }
 
+mod browser;
+mod cdp;
 mod record;
 mod system;
 pub mod web;

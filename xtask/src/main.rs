@@ -188,6 +188,8 @@ fn examples() -> Result<()> {
     flutter("the till's analysis", "flutter", TILL, &["analyze"])?;
     flutter("the till, built with the driver", "flutter", TILL, &["build", desktop(), "-t", "lib/main_rehearse.dart"])?;
     rehearse_in("examples/shop", &["test", "--platform", desktop()])?;
+    // A page built without Flutter, through the browser's outside driver: it needs only Chrome or Edge.
+    rehearse_in("examples/web", &["test", "--platform", "web"])?;
 
     if !android_device() {
         println!("note: no Android device or emulator is attached, so the team's flows were not run");

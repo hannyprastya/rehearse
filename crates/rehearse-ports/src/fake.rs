@@ -663,12 +663,17 @@ struct FakeRunning {
     name: String,
     exited: Arc<AtomicBool>,
     log: Arc<Mutex<Vec<String>>>,
+    /// For an app with `driver: outside`: its driver comes with it, and none dials in.
+    driver: Option<Arc<dyn Driver>>,
 }
 
 #[async_trait]
 impl Running for FakeRunning {
     fn pid(&self) -> Option<u32> {
         None
+    }
+    fn driver(&self) -> Option<Arc<dyn Driver>> {
+        self.driver.clone()
     }
     async fn exited(&self) -> Option<String> {
         self.exited.load(Ordering::SeqCst).then(|| "exited".to_string())
@@ -701,7 +706,7 @@ impl Device for FakeDevice {
         Ok(())
     }
 
-    async fn launch(&self, _app: &AppSpec, launch: &Launch) -> Result<Box<dyn Running>, DeviceError> {
+    async fn launch(&self, app: &AppSpec, launch: &Launch) -> Result<Box<dyn Running>, DeviceError> {
         let mut line = format!("launch {}", launch.name);
         for a in &launch.args {
             line.push(' ');
@@ -710,10 +715,15 @@ impl Device for FakeDevice {
         lock(&self.log).push(line);
         let exited = Arc::new(AtomicBool::new(false));
         lock(&self.running).insert(launch.name.clone(), exited.clone());
+        let mut driver: Option<Arc<dyn Driver>> = None;
         if let Some(d) = (self.factory)(&launch.name) {
-            self.hub.connect(&launch.name, d);
+            if app.driver == rehearse_flow::AppDriver::Outside {
+                driver = Some(d);
+            } else {
+                self.hub.connect(&launch.name, d);
+            }
         }
-        Ok(Box::new(FakeRunning { name: launch.name.clone(), exited, log: self.log.clone() }))
+        Ok(Box::new(FakeRunning { name: launch.name.clone(), exited, log: self.log.clone(), driver }))
     }
 
     async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {

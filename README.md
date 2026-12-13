@@ -195,7 +195,8 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 - [Offline](docs/DESIGN.md#the-flutter-driver): the app's own connections cut, or the whole device's.
 - [JavaScript](docs/DESIGN.md#variables-and-scripting): `${…}` holds any expression; `script`, `eval` and `check` run scripts with the flow's variables, `output` and `http`, under a time and a memory limit.
 - [The backend](docs/DESIGN.md#steps): `setup:` starts it and waits until it is ready; `http` checks what it recorded, signed in as a test account, asked again until it holds.
-- [Android's own screens](docs/DESIGN.md#the-systems-own-screens): permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys.
+- [The system's own screens](docs/DESIGN.md#the-systems-own-screens): on Android, permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys; on Windows, a file dialog answered.
+- [Any web page](docs/DESIGN.md#any-web-page): a site built with anything, or nothing, driven from outside through the browser with the same flows and selectors (`driver: outside`).
 - [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.
 - [Sessions and MCP](docs/DESIGN.md#sessions) for agents and people exploring by hand; `rehearse inspect` prints the tree as you use the app.
 - [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has; or as a video: an MP4 and a page that plays it, animated from the run (camera, pointer, captions, typing), rendered inside Rehearse.
@@ -207,7 +208,8 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 | | Windows | Linux | Android | Web | macOS | iOS |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Flows on the app | ✅ | ✅ | ✅ | ✅ Chrome, Edge | ⚠️ built for, not yet run | planned |
-| The system's own screens | – | – | ✅ | – | – | planned |
+| The system's own screens | ✅ | – | ✅ | – | – | planned |
+| Any web page, no Flutter (`driver: outside`) | | | | ✅ Chrome, Edge | | |
 
 `cargo xtask driver` runs the example's flows end to end on Windows and Linux, in headless Chrome, and on an Android emulator (API 35); CI is set up to do the same for every change, macOS included.
 

@@ -46,6 +46,7 @@ app:
   windows: build/windows/x64/runner/Release/my_app.exe
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: com.example.my_app }
   web: build/web                         # flutter build web -t lib/main_rehearse.dart; runs in headless Chrome
+  # Any site, no Flutter: `web: site` (or its address) and `driver: outside`; `id` is its data-testid.
 steps:
   - setText: { id: pin, to: "1234" }
   - tap: { id: signIn }
