@@ -244,7 +244,7 @@ mod windows {
             if printed == 0 || rows != h {
                 return Err("Windows gave no picture of the window".into());
             }
-            let rgb = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            let rgb = pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
             Ok(super::Shot { width: w as u32, height: h as u32, rgb })
         }
     }
@@ -368,7 +368,7 @@ mod windows {
             if copied == 0 || rows != h {
                 return Err("Windows gave no picture of the screen".into());
             }
-            let rgb = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            let rgb = pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
             Ok((super::Shot { width: w as u32, height: h as u32, rgb }, (x, y)))
         }
     }

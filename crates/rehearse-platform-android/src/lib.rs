@@ -189,6 +189,12 @@ pub fn restore_setting(name: &str, was: &str) -> String {
     restore_setting_in("global", name, was)
 }
 
+/// Waits, 5s at most, until the screen is turned as `user_rotation` says. The
+/// setting returns before the screen turns, and a slow device given back to its
+/// sensor by then stays as it was: the next flow would start in landscape.
+const TURNED: &str = "for i in $(seq 50); do r=$(settings get system user_rotation); \
+     dumpsys window displays 2>/dev/null | grep -q \"mCurrentRotation=ROTATION_$((r * 90))\" && break; sleep 0.1; done";
+
 /// The same, for a setting in another namespace (`secure`, `system`).
 pub fn restore_setting_in(namespace: &str, name: &str, was: &str) -> String {
     if was == "null" {
@@ -680,6 +686,10 @@ impl Device for AndroidDevice {
             let line = restore_setting_in("system", name, was.trim());
             self.undo.remove(&line);
             self.undo.push(line);
+            // Undone between the two: turned back first, then the sensor again.
+            if name == "accelerometer_rotation" && !self.undo.has(TURNED) {
+                self.undo.push(TURNED.into());
+            }
             self.shell(&format!("settings put system {name} {value}")).await?;
         }
         Ok(())
@@ -843,15 +853,18 @@ impl Device for AndroidDevice {
     async fn kill_app(&self, app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError> {
         let package = Self::package(app)?.package.clone();
         self.shell("input keyevent KEYCODE_HOME").await?;
-        tokio::time::sleep(Duration::from_millis(800)).await;
-        self.shell(&format!("am kill {}", shell_quote(&package))).await?;
-        for _ in 0..20 {
+        // Asked again until it ends: `am kill` passes over an app Android hasn't
+        // put in the background yet, which takes a slow device a while.
+        let until = tokio::time::Instant::now() + Duration::from_secs(15);
+        while tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            self.shell(&format!("am kill {}", shell_quote(&package))).await?;
+            tokio::time::sleep(Duration::from_millis(200)).await;
             if self.pid_of(&package).await?.is_none() {
                 // Put back what starting it changed (its port, the animations), as a stop does.
                 let _ = running.stop().await;
                 return Ok(());
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(DeviceError(format!("{package} kept running in the background: it may hold a foreground service")))
     }

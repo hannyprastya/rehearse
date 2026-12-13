@@ -5,7 +5,7 @@ members = ["crates/*", "xtask", "examples/plain/windows"]
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -61,6 +61,8 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 dbg_macro = "deny"
+# From Rust 1.88 it asks for `if let … && …` in place of nested ifs: a matter of taste.
+collapsible_if = "allow"
 
 # Encoding a video, and taking a window's pictures for one, are the hot
 # loops: fast even in a debug build, where unoptimized they are several times slower.

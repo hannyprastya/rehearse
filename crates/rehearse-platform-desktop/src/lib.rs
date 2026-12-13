@@ -120,7 +120,9 @@ pub fn expand(path: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String
     Ok(out)
 }
 
-/// A path with `.` and `..` worked out, and links followed where it exists.
+/// A path with `.` and `..` worked out, and links followed as far as it
+/// exists: what is not there yet still sits under folders that are, and those
+/// may be reached through a link (macOS's `/var` is one).
 fn settle_path(p: &Path) -> PathBuf {
     if let Ok(c) = std::fs::canonicalize(p) {
         return c;
@@ -132,6 +134,12 @@ fn settle_path(p: &Path) -> PathBuf {
                 out.pop();
             }
             Component::CurDir => {}
+            Component::Normal(name) => {
+                out.push(name);
+                if let Ok(c) = std::fs::canonicalize(&out) {
+                    out = c;
+                }
+            }
             other => out.push(other.as_os_str()),
         }
     }
@@ -442,5 +450,19 @@ mod tests {
         let root = if cfg!(windows) { PathBuf::from("C:\\") } else { PathBuf::from("/") };
         assert!(refuse_to_clear(&root, &protect).is_some(), "a drive's root");
         assert!(refuse_to_clear(&home.join("AppData").join("till"), &protect).is_none(), "an app's own folder is fine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_not_hide_a_protected_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        let protect = vec![home];
+        assert!(refuse_to_clear(&link, &protect).is_some());
+        assert!(refuse_to_clear(&link.join("sub").join(".."), &protect).is_some(), "`sub` does not exist");
+        assert!(refuse_to_clear(&link.join("till"), &protect).is_none());
     }
 }

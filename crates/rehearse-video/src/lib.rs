@@ -136,7 +136,7 @@ impl<W: std::io::Write> std::fmt::Debug for Mp4<W> {
 impl<W: std::io::Write> Mp4<W> {
     /// A video `width` by `height` (both even), about `fps` frames a second, written to `out`.
     pub fn new(out: W, width: u32, height: u32, fps: u32) -> Result<Self, String> {
-        if width % 2 != 0 || height % 2 != 0 || width == 0 || height == 0 || fps == 0 {
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) || width == 0 || height == 0 || fps == 0 {
             return Err("a video's width and height are even, and its frame rate more than 0".into());
         }
         let config = EncoderConfig::new()
@@ -184,7 +184,7 @@ const PAGES: usize = 6;
 
 /// Renders the page at `page` into an MP4 at `out`, with the browser at `browser`.
 pub async fn render(browser: &Path, page: &Path, out: &Path, r: Render) -> Result<Rendered, String> {
-    if r.width % 2 != 0 || r.height % 2 != 0 || r.fps == 0 {
+    if !r.width.is_multiple_of(2) || !r.height.is_multiple_of(2) || r.fps == 0 {
         return Err("a video's width and height are even, and its frame rate more than 0".into());
     }
     let total = (r.seconds * f64::from(r.fps)).ceil().max(1.0) as u32;
