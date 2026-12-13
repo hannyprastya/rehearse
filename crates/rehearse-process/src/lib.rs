@@ -8,6 +8,7 @@
 //!   `taskkill /T`, elsewhere by signalling the process group it leads.
 
 mod detached;
+mod window;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use std::time::Duration;
 use tokio::process::{Child, Command};
 
 pub use detached::spawn_detached;
+pub use window::resize_window;
 
 /// Why a program could not be found or started.
 #[derive(Debug, Clone, PartialEq, Eq)]

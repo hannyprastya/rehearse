@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use rehearse_flow::AppSpec;
-use rehearse_ports::{Device, DeviceError, Launch, Running};
+use rehearse_ports::{Device, DeviceError, DeviceStep, Launch, Running};
 use rehearse_protocol::launch;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
@@ -198,6 +198,15 @@ impl Running for DesktopRunning {
 impl Device for Desktop {
     fn platform(&self) -> &str {
         self.platform
+    }
+
+    fn device_steps(&self) -> &[DeviceStep] {
+        if self.platform == "windows" { &[DeviceStep::Window] } else { &[] }
+    }
+
+    async fn resize(&self, _app: &AppSpec, running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
+        let pid = running.pid().ok_or_else(|| DeviceError("the app's process is not known".into()))?;
+        rehearse_process::resize_window(pid, width, height).map_err(DeviceError)
     }
 
     /// Hands the link to the system, as a click on it would: the app that

@@ -90,7 +90,11 @@ fn device() -> std::sync::MutexGuard<'static, ()> {
 fn on_device(line: &str) -> String {
     let adb = rehearse_platform_android::Adb::find().expect("adb");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(adb.run(std::env::var("ANDROID_SERIAL").ok().as_deref(), &["shell", line])).unwrap_or_else(|e| e.0)
+    // The device the run used: `$ANDROID_SERIAL`, else the first attached, as `rehearse` picks.
+    let serial = std::env::var("ANDROID_SERIAL")
+        .ok()
+        .or_else(|| rt.block_on(adb.devices()).ok().and_then(|d| d.into_iter().next()));
+    rt.block_on(adb.run(serial.as_deref(), &["shell", line])).unwrap_or_else(|e| e.0)
 }
 
 #[test]
@@ -105,7 +109,7 @@ fn android_the_systems_own_screens_are_answered() {
         &["test", "--platform", "android", "flows/android", "--output", out.path().to_str().unwrap()],
     );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("6 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("7 passed, 0 failed"), "{}", text(&o));
 
     let run_dir = only_run(out.path());
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
@@ -130,6 +134,10 @@ fn android_the_systems_own_screens_are_answered() {
     // The device is as it was: no screen lock, the network on.
     assert!(on_device("locksettings verify 2>&1").contains("verified successfully"), "the run's PIN was taken off");
     assert_eq!(on_device("cmd connectivity airplane-mode").trim(), "disabled");
+    // And as the device steps found it: not dark, the screen its own size, no picture added.
+    assert!(on_device("cmd uimode night").contains("Night mode: no"), "dark mode put back");
+    assert!(!on_device("wm size").contains("Override"), "the screen size put back");
+    assert!(on_device("ls /sdcard/Pictures/Rehearse 2>&1").contains("No such file"), "the picture taken away");
 }
 
 /// Every flow of the example passes on `platform`, and the results hold what the app did.
@@ -137,7 +145,7 @@ fn the_example_flows_pass_on(platform: &str) {
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(&example(), &["test", "--platform", platform, "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("5 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("6 passed, 0 failed"), "{}", text(&o));
 
     let run_dir = only_run(out.path());
     let run: serde_json::Value = serde_json::from_slice(&std::fs::read(run_dir.join("run.json")).unwrap()).unwrap();
@@ -148,7 +156,7 @@ fn the_example_flows_pass_on(platform: &str) {
     // What the app printed sits beside the step it came during, once.
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
     let signed_in = events.lines().filter(|l| l.contains("\"message\":\"signed in\"")).count();
-    assert_eq!(signed_in, 5, "one per flow, not echoed from the console too");
+    assert_eq!(signed_in, 6, "one per flow, not echoed from the console too");
 
     // Offline cut the app's real HTTP off, and online gave it back.
     assert!(events.contains("sync failed: offline"), "the app's request failed while offline");

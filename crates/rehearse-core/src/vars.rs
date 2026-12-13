@@ -110,7 +110,7 @@ impl Vars {
             self.env.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k.clone(), Value::String(v.clone())))).collect();
         g.insert("env".into(), Value::Object(env));
         let given: serde_json::Map<String, Value> =
-            self.given.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+            self.given.iter().map(|(k, v)| (k.clone(), given_value(v))).collect();
         g.insert("rehearse".into(), Value::Object(given));
         g
     }
@@ -372,5 +372,15 @@ mod expressions {
         assert_eq!(closing("'it\\'s'}"), Some(7), "an escaped quote stays inside the string");
         assert_eq!(closing("'it's'}"), None, "a quote left open runs to the end");
         assert_eq!(closing("{"), None);
+    }
+}
+
+/// A given value as a script sees it: `true` and `false` as booleans
+/// (`${rehearse.darkMode}`), the rest as text.
+fn given_value(v: &str) -> Value {
+    match v {
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        _ => Value::String(v.to_string()),
     }
 }

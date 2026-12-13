@@ -362,7 +362,7 @@ Left out, on purpose:
 3. *The example's flows*, on this desktop and an Android emulator: few, slow, and the proof that the pieces meet.
 
 **Code.**
-- `unsafe` is denied everywhere by the workspace's lints. Code that must call the operating system directly allows it in one module, saying why at each use: today one call, in `rehearse-process`, which stops Windows passing a caller's pipes to a session host it starts.
+- `unsafe` is denied everywhere by the workspace's lints. Code that must call the operating system directly allows it in one module, saying why at each use: today in `rehearse-process`: one call that stops Windows passing a caller's pipes to a session host it starts, and the few that find an app's window and resize it for the `window` step.
 - Public items are few: a crate's `lib.rs` re-exports what it offers, and the rest is private. What is not public can be changed freely.
 - Formatting and lints are the workspace's, and warnings fail `cargo xtask check`.
 - Dependencies are added with care: each is code to audit and a licence to check. Their versions are named once, in the root `Cargo.toml`; `Cargo.lock` is committed.

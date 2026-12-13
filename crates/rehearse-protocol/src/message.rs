@@ -15,6 +15,8 @@ pub enum Ability {
     Logs,
     Texts,
     Lifecycle,
+    /// Reads the clipboard (`clipboard`), and sets it (the `setClipboard` action).
+    Clipboard,
 }
 
 /// The answer to `hello`.
@@ -90,6 +92,10 @@ pub enum Action {
     Swipe { from: Point, to: Point, duration_ms: u64 },
     /// A key or a shortcut: `enter`, `tab`, `escape`, `ctrl+s`.
     Key { key: String },
+    /// Puts the on-screen keyboard away, and the focus with it.
+    HideKeyboard,
+    /// Puts text on the clipboard, as a person copying it would.
+    SetClipboard { text: String },
 }
 
 impl Action {
@@ -105,6 +111,8 @@ impl Action {
             Action::Scroll { .. } => "scroll",
             Action::Swipe { .. } => "swipe",
             Action::Key { .. } => "key",
+            Action::HideKeyboard => "hideKeyboard",
+            Action::SetClipboard { .. } => "setClipboard",
         }
     }
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -250,6 +251,9 @@ final class _Driver with WidgetsBindingObserver {
         return {
           'texts': {for (final k in keys.whereType<String>()) k: texts(k)},
         };
+      case p.Methods.clipboard:
+        final data = await Clipboard.getData(Clipboard.kTextPlain);
+        return {'text': data?.text};
       default:
         throw UnknownMethod(method);
     }
@@ -274,6 +278,7 @@ final class _Driver with WidgetsBindingObserver {
         p.Abilities.network,
         p.Abilities.logs,
         p.Abilities.lifecycle,
+        p.Abilities.clipboard,
         if (_texts != null) p.Abilities.texts,
       ],
       actions: p.Action.names,

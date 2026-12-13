@@ -468,3 +468,25 @@ fn script_eval_and_check_read_and_write_back() {
     assert!(one_step("check: \"${}\"").contains("takes an expression"));
     assert!(one_step("script: { file: \"\" }").contains("names a file"));
 }
+
+#[test]
+fn device_steps_read_and_write_back() {
+    let yaml = "name: device\napp: { android: { apk: a.apk, package: dev.x } }\nsteps:\n  - location: \"52.37,4.89\"\n  - travel: { route: [\"52.37,4.89\", { latitude: 52.38, longitude: 4.9 }], duration: 5s }\n  - orientation: landscape\n  - darkMode: true\n  - window: { width: 800, height: 600 }\n  - addMedia: [photos/a.jpg, photos/b.mp4]\n  - clipboard: SAVE-10\n  - clipboard: { as: copied }\n  - hideKeyboard:\n";
+    let flow = Flow::from_yaml(yaml).unwrap();
+    assert_eq!(flow.steps.len(), 9);
+    let again = Flow::from_yaml(&flow.to_yaml().unwrap()).unwrap();
+    assert_eq!(again.steps, flow.steps, "written back as read");
+    for (bad, says) in [
+        ("location: \"91,0\"", "a latitude is -90 to 90"),
+        ("travel: { route: [\"1,1\"] }", "two places or more"),
+        ("orientation: upside", "`portrait` or `landscape`"),
+        ("darkMode: on", "`true` or `false`"),
+        ("window: { width: 50, height: 600 }", "100 to 10000"),
+        ("clipboard: { as: \"2x\" }", ""),
+    ] {
+        let e = Flow::from_yaml(&format!("name: x\napp: {{ windows: a.exe }}\nsteps:\n  - {bad}\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(says), "{bad}: {e}");
+    }
+}

@@ -28,6 +28,7 @@ abstract final class Methods {
   static const screenshot = 'screenshot';
   static const network = 'network';
   static const texts = 'texts';
+  static const clipboard = 'clipboard';
 }
 
 /// Notification names, sent by the driver.
@@ -65,6 +66,7 @@ abstract final class Abilities {
   static const logs = 'logs';
   static const texts = 'texts';
   static const lifecycle = 'lifecycle';
+  static const clipboard = 'clipboard';
 }
 
 // Reading helpers. A wrong type is a FormatException, which the driver
@@ -347,7 +349,19 @@ sealed class Action {
   Json toJson();
 
   /// Every action this protocol version has, as `hello` lists them.
-  static const names = ['tap', 'doubleTap', 'longPress', 'setText', 'type', 'erase', 'scroll', 'swipe', 'key'];
+  static const names = [
+    'tap',
+    'doubleTap',
+    'longPress',
+    'setText',
+    'type',
+    'erase',
+    'scroll',
+    'swipe',
+    'key',
+    'hideKeyboard',
+    'setClipboard',
+  ];
 
   factory Action.fromJson(Object? json) {
     final j = _map(json, 'an action');
@@ -367,6 +381,8 @@ sealed class Action {
         durationMs: _req<int>(j, 'durationMs'),
       ),
       'key' => Key(_req<String>(j, 'key')),
+      'hideKeyboard' => const HideKeyboard(),
+      'setClipboard' => SetClipboard(_req<String>(j, 'text')),
       _ => throw FormatException('unknown action `$name`'),
     };
   }
@@ -473,6 +489,29 @@ final class Key extends Action {
 
   @override
   Json toJson() => {'action': name, 'key': key};
+}
+
+/// Puts the on-screen keyboard away, and the focus with it.
+final class HideKeyboard extends Action {
+  const HideKeyboard();
+
+  @override
+  String get name => 'hideKeyboard';
+
+  @override
+  Json toJson() => {'action': name};
+}
+
+/// Puts text on the clipboard, as a person copying it would.
+final class SetClipboard extends Action {
+  const SetClipboard(this.text);
+  final String text;
+
+  @override
+  String get name => 'setClipboard';
+
+  @override
+  Json toJson() => {'action': name, 'text': text};
 }
 
 /// What the driver tells the runner without being asked.

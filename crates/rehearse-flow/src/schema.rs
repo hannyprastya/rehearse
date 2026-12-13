@@ -30,6 +30,19 @@ fn point() -> Value {
     json!({ "type": "string", "description": "A point: \"50%,50%\", or pixels \"120,300\"" })
 }
 
+/// A place: `"52.37,4.89"`, or `{ latitude, longitude }`.
+fn place() -> Value {
+    json!({ "oneOf": [
+        { "type": "string", "pattern": "^ *-?[0-9]+(\\.[0-9]+)? *, *-?[0-9]+(\\.[0-9]+)? *$", "description": "\"latitude,longitude\" in degrees" },
+        {
+            "type": "object",
+            "properties": { "latitude": { "type": "number", "minimum": -90, "maximum": 90 }, "longitude": { "type": "number", "minimum": -180, "maximum": 180 } },
+            "required": ["latitude", "longitude"],
+            "additionalProperties": false
+        }
+    ] })
+}
+
 /// A program and its arguments, with no shell; or one list per OS.
 fn command() -> Value {
     json!({ "oneOf": [
@@ -188,6 +201,33 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
             "type": "object", "properties": { "link": text("A link") }, "required": ["link"], "additionalProperties": false
         }] }),
         "permissions" => json!({ "type": "object", "additionalProperties": permission(), "minProperties": 1 }),
+        "location" => place(),
+        "travel" => json!({
+            "type": "object",
+            "properties": { "route": { "type": "array", "items": place(), "minItems": 2 }, "duration": dur() },
+            "required": ["route"],
+            "additionalProperties": false
+        }),
+        "orientation" => json!({ "enum": ["portrait", "landscape"] }),
+        "darkMode" => json!({ "type": "boolean" }),
+        "window" => json!({
+            "type": "object",
+            "properties": {
+                "width": { "type": "integer", "minimum": 100, "maximum": 10000 },
+                "height": { "type": "integer", "minimum": 100, "maximum": 10000 }
+            },
+            "required": ["width", "height"],
+            "additionalProperties": false
+        }),
+        "addMedia" => {
+            json!({ "oneOf": [text("A picture or video file"), { "type": "array", "items": text("A file"), "minItems": 1 }] })
+        }
+        "clipboard" => json!({ "oneOf": [
+            text("Text put on the clipboard"),
+            { "type": "number" },
+            { "type": "object", "properties": { "as": text("The variable the clipboard's text goes into") }, "required": ["as"], "additionalProperties": false }
+        ] }),
+        "hideKeyboard" => nothing(),
         "system" => json!({ "oneOf": [
             { "const": "pin" },
             { "type": "object", "properties": { "dismiss": { "enum": crate::steps::Dialog::NAMES } }, "required": ["dismiss"], "additionalProperties": false },

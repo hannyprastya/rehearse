@@ -175,6 +175,10 @@ impl Driver for SystemDriver {
                     many => self.input(&format!("keycombination {}", many.join(" "))).await,
                 }
             }
+            Action::HideKeyboard | Action::SetClipboard { .. } => Err(DriverError::new(
+                ErrorCode::Unsupported,
+                format!("`{}` is the app's: give the step its app with `on:`, not `system:`", action.name()),
+            )),
             Action::DoubleTap { .. } => Err(DriverError::new(
                 ErrorCode::Unsupported,
                 "the system's screens can't be double-tapped: `input` makes two separate taps",

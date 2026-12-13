@@ -5,6 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use std::collections::BTreeMap;
 
+use rehearse_flow::steps::{Orientation, Place};
 use rehearse_flow::{AppSpec, DeviceSpec, Permission};
 
 use crate::{Driver, Endpoint};
@@ -102,6 +103,48 @@ pub trait Device: Send + Sync + fmt::Debug {
     /// the screen lock, the network. Best effort, and harmless when nothing changed.
     async fn restore(&self) {}
 
+    /// Which of the device steps it can do. The core refuses the rest,
+    /// `unsupported`, by name, before calling them.
+    fn device_steps(&self) -> &[DeviceStep] {
+        &[]
+    }
+
+    /// Where the device says it is.
+    async fn set_location(&self, _place: Place) -> Result<(), DeviceError> {
+        Err(DeviceError("this device can't say where it is".into()))
+    }
+
+    /// How the device is held.
+    async fn set_orientation(&self, _orientation: Orientation) -> Result<(), DeviceError> {
+        Err(DeviceError("this device can't be turned".into()))
+    }
+
+    /// The system's dark mode, put back by `restore`.
+    async fn set_dark_mode(&self, _on: bool) -> Result<(), DeviceError> {
+        Err(DeviceError("this device's dark mode can't be set".into()))
+    }
+
+    /// Whether the system is in dark mode, when the device can tell.
+    async fn dark_mode(&self) -> Option<bool> {
+        None
+    }
+
+    /// The app's window this size, in logical pixels (on a phone, the screen's).
+    async fn resize(
+        &self,
+        _app: &AppSpec,
+        _running: &dyn Running,
+        _width: u32,
+        _height: u32,
+    ) -> Result<(), DeviceError> {
+        Err(DeviceError("this device's windows can't be resized".into()))
+    }
+
+    /// Pictures or videos put in the device's gallery, removed by `restore`.
+    async fn add_media(&self, _files: &[PathBuf]) -> Result<(), DeviceError> {
+        Err(DeviceError("this device has no gallery to add to".into()))
+    }
+
     /// What the system shows in front of the apps that stops them, said for a
     /// person: Android's "isn't responding" dialog. None when there is none.
     async fn blocking_dialog(&self) -> Option<String> {
@@ -132,5 +175,29 @@ pub trait Device: Send + Sync + fmt::Debug {
         _answers: &BTreeMap<String, Permission>,
     ) -> Result<(), DeviceError> {
         Err(DeviceError(format!("a {} device has no permissions to set", self.platform())))
+    }
+}
+
+/// A device step a device may do: what `device_steps` lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceStep {
+    /// `location` and `travel`.
+    Location,
+    Orientation,
+    DarkMode,
+    Window,
+    AddMedia,
+}
+
+impl DeviceStep {
+    /// The verb a flow writes for it.
+    pub fn verb(self) -> &'static str {
+        match self {
+            DeviceStep::Location => "location",
+            DeviceStep::Orientation => "orientation",
+            DeviceStep::DarkMode => "darkMode",
+            DeviceStep::Window => "window",
+            DeviceStep::AddMedia => "addMedia",
+        }
     }
 }

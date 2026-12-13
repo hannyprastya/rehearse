@@ -10,7 +10,7 @@ use super::shared::{StepArgs, plain, write};
 use crate::{Permission, Text};
 
 /// A verb that takes nothing: `- stop:` or `- stop: {}`.
-fn nothing(v: Value, verb: &str) -> Result<(), String> {
+pub(crate) fn nothing(v: Value, verb: &str) -> Result<(), String> {
     match v {
         Value::Null => Ok(()),
         Value::Mapping(m) if m.is_empty() => Ok(()),
@@ -20,7 +20,7 @@ fn nothing(v: Value, verb: &str) -> Result<(), String> {
     }
 }
 
-fn empty() -> Value {
+pub(crate) fn empty() -> Value {
     Value::Mapping(Mapping::new())
 }
 

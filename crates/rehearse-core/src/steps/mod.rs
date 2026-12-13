@@ -3,6 +3,7 @@
 //! no arm here does not compile.
 
 mod app;
+mod device;
 mod gesture;
 pub(crate) mod http;
 mod input;
@@ -48,6 +49,14 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::OpenLink(a) => app::open_link(run, step, a).await,
         StepKind::Back(_) => app::back(run, step).await,
         StepKind::Permissions(a) => app::permissions(run, step, a).await,
+        StepKind::Location(a) => device::location(run, step, a).await,
+        StepKind::Travel(a) => device::travel(run, step, a).await,
+        StepKind::Orientation(a) => device::orientation(run, step, a).await,
+        StepKind::DarkMode(a) => device::dark_mode(run, step, a).await,
+        StepKind::Window(a) => device::window(run, step, a).await,
+        StepKind::AddMedia(a) => device::add_media(run, step, a).await,
+        StepKind::Clipboard(a) => device::clipboard(run, step, a).await,
+        StepKind::HideKeyboard(_) => device::hide_keyboard(run, step).await,
         StepKind::System(a) => system::system(run, step, a, path).await,
     }
 }

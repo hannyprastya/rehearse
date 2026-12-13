@@ -37,6 +37,10 @@ pub trait Driver: Send + Sync + fmt::Debug {
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError>;
     async fn set_network(&self, online: bool) -> Result<(), DriverError>;
     async fn ping(&self) -> Result<(), DriverError>;
+    /// The clipboard's text, if any. A driver without the ability can't say.
+    async fn clipboard(&self) -> Result<Option<String>, DriverError> {
+        Err(DriverError::new(rehearse_protocol::ErrorCode::Unsupported, "this driver can't read the clipboard"))
+    }
     /// What the driver says without being asked: tree changes, logs, errors.
     fn events(&self) -> broadcast::Receiver<DriverEvent>;
     /// Whether the connection is still there.

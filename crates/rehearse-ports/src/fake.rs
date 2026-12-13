@@ -14,7 +14,7 @@ use rehearse_protocol::{
 };
 use tokio::sync::{Notify, broadcast};
 
-use crate::{Device, DeviceError, Driver, DriverError, Endpoint, Hub, Launch, Running};
+use crate::{Device, DeviceError, DeviceStep, Driver, DriverError, Endpoint, Hub, Launch, Running};
 
 /// The smallest valid PNG: one transparent pixel.
 pub const PNG_1X1: &[u8] = &[
@@ -300,6 +300,12 @@ impl FakeApp for ContractApp {
                 }
                 Ok(())
             }
+            Action::HideKeyboard => {
+                self.focused = None;
+                Ok(())
+            }
+            // The driver keeps the clipboard: it is the device's, not the app's.
+            Action::SetClipboard { .. } => Ok(()),
             Action::Swipe { from, to, .. } => {
                 if self.screen == Screen::Home {
                     let max = Self::ITEMS - Self::VISIBLE;
@@ -339,10 +345,23 @@ pub fn fake_hello(platform: &str) -> Hello {
             Ability::Screenshot,
             Ability::Network,
             Ability::Logs,
+            Ability::Clipboard,
         ],
-        actions: ["tap", "doubleTap", "longPress", "setText", "type", "erase", "scroll", "swipe", "key"]
-            .map(String::from)
-            .to_vec(),
+        actions: [
+            "tap",
+            "doubleTap",
+            "longPress",
+            "setText",
+            "type",
+            "erase",
+            "scroll",
+            "swipe",
+            "key",
+            "hideKeyboard",
+            "setClipboard",
+        ]
+        .map(String::from)
+        .to_vec(),
     }
 }
 
@@ -368,6 +387,8 @@ pub struct FakeDriver {
     actions: Mutex<Vec<Action>>,
     faults: Mutex<Faults>,
     connected: AtomicBool,
+    /// The device's clipboard, as `setClipboard` left it.
+    clipboard: Mutex<Option<String>>,
 }
 
 impl FakeDriver {
@@ -384,6 +405,7 @@ impl FakeDriver {
             actions: Mutex::new(Vec::new()),
             faults: Mutex::new(Faults::default()),
             connected: AtomicBool::new(true),
+            clipboard: Mutex::new(None),
         })
     }
 
@@ -434,6 +456,9 @@ impl Driver for FakeDriver {
     async fn act(&self, action: Action) -> Result<(), DriverError> {
         self.check().await?;
         lock(&self.actions).push(action.clone());
+        if let Action::SetClipboard { text } = &action {
+            *lock(&self.clipboard) = Some(text.clone());
+        }
         let logs = {
             let mut app = lock(&self.app);
             app.act(&action)?;
@@ -468,6 +493,11 @@ impl Driver for FakeDriver {
 
     async fn ping(&self) -> Result<(), DriverError> {
         self.check().await
+    }
+
+    async fn clipboard(&self) -> Result<Option<String>, DriverError> {
+        self.check().await?;
+        Ok(lock(&self.clipboard).clone())
     }
 
     fn events(&self) -> broadcast::Receiver<DriverEvent> {
@@ -535,6 +565,8 @@ pub struct FakeDevice {
     pub running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Its outside driver, when a test gives it one.
     system: Option<Arc<FakeDriver>>,
+    /// The device steps it does, when a test gives them.
+    steps: Vec<DeviceStep>,
     /// What it says the system shows in front of the apps, when a test sets it.
     pub dialog: Arc<Mutex<Option<String>>>,
     /// Its serial, when a test gives it one.
@@ -566,8 +598,16 @@ impl FakeDevice {
             system: None,
             serial: None,
             dialog: Default::default(),
+            steps: Vec::new(),
             locked: AtomicBool::new(false),
         }
+    }
+
+    /// Gives it device steps to do, each logged: `location 52.37,4.89`,
+    /// `orientation landscape`, `dark on`, `resize 800x600`, `media receipt.jpg`.
+    pub fn with_steps(mut self, steps: &[DeviceStep]) -> Self {
+        self.steps = steps.to_vec();
+        self
     }
 
     /// Gives it a serial, as an attached phone has.
@@ -674,6 +714,41 @@ impl Device for FakeDevice {
             Some(d) => Ok(d.clone()),
             None => Err(DeviceError("this fake device has no outside driver".into())),
         }
+    }
+
+    fn device_steps(&self) -> &[DeviceStep] {
+        &self.steps
+    }
+
+    async fn set_location(&self, place: rehearse_flow::steps::Place) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("location {},{}", place.latitude, place.longitude));
+        Ok(())
+    }
+
+    async fn set_orientation(&self, o: rehearse_flow::steps::Orientation) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("orientation {o:?}").to_lowercase());
+        Ok(())
+    }
+
+    async fn set_dark_mode(&self, on: bool) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("dark {}", if on { "on" } else { "off" }));
+        Ok(())
+    }
+
+    async fn dark_mode(&self) -> Option<bool> {
+        self.steps.contains(&DeviceStep::DarkMode).then_some(false)
+    }
+
+    async fn resize(&self, _app: &AppSpec, _running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("resize {width}x{height}"));
+        Ok(())
+    }
+
+    async fn add_media(&self, files: &[std::path::PathBuf]) -> Result<(), DeviceError> {
+        for f in files {
+            lock(&self.log).push(format!("media {}", f.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+        }
+        Ok(())
     }
 
     async fn blocking_dialog(&self) -> Option<String> {

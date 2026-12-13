@@ -78,6 +78,11 @@ pub(crate) fn needs_app(kind: &StepKind) -> bool {
             | StepKind::OpenLink(_)
             | StepKind::Back(_)
             | StepKind::Permissions(_)
+            | StepKind::Location(_)
+            | StepKind::Travel(_)
+            | StepKind::Orientation(_)
+            | StepKind::DarkMode(_)
+            | StepKind::AddMedia(_)
     )
 }
 

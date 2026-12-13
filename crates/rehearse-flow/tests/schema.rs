@@ -129,6 +129,15 @@ steps:
   - { system: { pin: "0000" } }
   - { system: { tap: { id: "android:id/button1" } }, timeout: 5s }
   - { system: { key: lock } }
+  - { location: "52.37,4.89" }
+  - { travel: { route: ["52.37,4.89", { latitude: 52.38, longitude: 4.9 }], duration: 5s } }
+  - { orientation: landscape }
+  - { darkMode: true }
+  - { on: a, window: { width: 800, height: 600 } }
+  - { addMedia: [photos/a.jpg, photos/b.mp4] }
+  - { on: a, clipboard: SAVE-10 }
+  - { on: a, clipboard: { as: copied } }
+  - { on: a, hideKeyboard: }
   - { on: a, see: { id: x }, when: { platform: android }, label: L, optional: true, timeout: 3s, settle: 1s }
 "#;
     let e = errors(&schema::flow(), &yaml(flow));

@@ -1408,3 +1408,67 @@ async fn system_pin_on_an_app_that_names_no_device_types_the_flows_one_pin() {
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(r.device.log().contains(&"pin 2580".to_string()), "{:?}", r.device.log());
 }
+
+fn rig_doing(steps: &[rehearse_ports::DeviceStep]) -> Rig {
+    let hub = FakeHub::new();
+    let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+    let d2 = drivers.clone();
+    let device = Arc::new(
+        FakeDevice::new("windows", hub.clone(), move |name| {
+            let d = FakeDriver::new(ContractApp::new());
+            d2.lock().unwrap().insert(name.into(), d.clone());
+            Some(d)
+        })
+        .with_steps(steps),
+    );
+    let engine = Engine::new(hub, vec![device.clone()]);
+    Rig { engine, device, drivers }
+}
+
+#[tokio::test(start_paused = true)]
+async fn device_steps_change_the_device_and_say_so() {
+    use rehearse_ports::DeviceStep as D;
+    let r = rig_doing(&[D::Location, D::Orientation, D::DarkMode, D::Window, D::AddMedia]);
+    let media = std::env::temp_dir().join("rehearse-media-test.jpg");
+    std::fs::write(&media, b"jpeg").unwrap();
+    let steps = format!(
+        "  - check: \"${{rehearse.darkMode == false}}\"\n  - location: \"52.37,4.89\"\n  - travel: {{ route: [\"0,0\", \"10,0\"], duration: 2s }}\n  - orientation: landscape\n  - darkMode: true\n  - check: \"${{rehearse.darkMode}}\"\n  - window: {{ width: 800, height: 600 }}\n  - addMedia: {}\n",
+        media.file_name().unwrap().to_string_lossy()
+    );
+    let c = run(&r, &flow(&steps), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let log = r.device.log();
+    let has = |l: &str| log.iter().any(|x| x == l);
+    assert!(has("location 52.37,4.89") && has("orientation landscape") && has("dark on"), "{log:?}");
+    assert!(has("resize 800x600") && has("media rehearse-media-test.jpg"), "{log:?}");
+    // The journey: a place each second, from the start to the end.
+    let journey: Vec<&String> = log.iter().filter(|l| l.starts_with("location ") && !l.contains("52.37")).collect();
+    assert_eq!(journey, ["location 0,0", "location 5,0", "location 10,0"], "{log:?}");
+}
+
+#[tokio::test]
+async fn a_device_step_the_device_cant_do_is_unsupported_by_name() {
+    let r = rig();
+    let c = run(&r, &flow("  - orientation: landscape\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    assert!(
+        c.failure_message().starts_with("unsupported: `orientation` can't be done on windows"),
+        "{}",
+        c.failure_message()
+    );
+}
+
+#[tokio::test]
+async fn the_clipboard_is_set_and_read_and_the_keyboard_put_away() {
+    let r = rig();
+    let c = run(
+        &r,
+        &flow("  - setText: { id: pin, to: \"1234\" }\n  - clipboard: SAVE-10\n  - clipboard: { as: copied }\n  - check: \"${copied == 'SAVE-10'}\"\n  - hideKeyboard:\n"),
+        &options(),
+    )
+    .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let actions = r.drivers.lock().unwrap()["app"].actions();
+    assert!(actions.contains(&Action::SetClipboard { text: "SAVE-10".into() }), "{actions:?}");
+    assert!(actions.contains(&Action::HideKeyboard), "{actions:?}");
+}

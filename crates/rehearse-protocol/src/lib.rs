@@ -46,6 +46,7 @@ pub mod method {
     pub const SCREENSHOT: &str = "screenshot";
     pub const NETWORK: &str = "network";
     pub const TEXTS: &str = "texts";
+    pub const CLIPBOARD: &str = "clipboard";
 }
 
 /// Notification names, sent by the driver.

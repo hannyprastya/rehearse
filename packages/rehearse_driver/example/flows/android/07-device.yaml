@@ -1,0 +1,23 @@
+# The device around the app changed, and put back at the end: where it is,
+# a journey, how it is held, dark mode, the screen's size, a picture in the
+# gallery; and the clipboard and the keyboard, through the app.
+name: the device turned, darkened, moved and given a picture, the app still driven
+app:
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - check: ${rehearse.darkMode == false}
+  - location: "52.37,4.89"
+  - travel: { route: ["52.37,4.89", "52.38,4.90"], duration: 3s }
+  - orientation: landscape
+  - darkMode: true
+  - check: ${rehearse.darkMode}
+  - window: { width: 400, height: 700 }
+  - addMedia: flows/android/media/receipt.png
+  # The app goes on, through all of it.
+  - setText: { id: pin, to: "1234" }
+  - hideKeyboard:
+  - clipboard: SAVE-10
+  - clipboard: { as: copied }
+  - check: ${copied == "SAVE-10"}
+  - tap: { id: signIn }
+  - see: { text: Welcome back }

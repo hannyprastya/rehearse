@@ -2566,6 +2566,426 @@
               "description": "Its name in the report",
               "type": "string"
             },
+            "location": {
+              "oneOf": [
+                {
+                  "description": "\"latitude,longitude\" in degrees",
+                  "pattern": "^ *-?[0-9]+(\\.[0-9]+)? *, *-?[0-9]+(\\.[0-9]+)? *$",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "latitude": {
+                      "maximum": 90,
+                      "minimum": -90,
+                      "type": "number"
+                    },
+                    "longitude": {
+                      "maximum": 180,
+                      "minimum": -180,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "latitude",
+                    "longitude"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "location"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "travel": {
+              "additionalProperties": false,
+              "properties": {
+                "duration": {
+                  "description": "A length of time: 500ms, 10s, 2m",
+                  "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+                  "type": "string"
+                },
+                "route": {
+                  "items": {
+                    "oneOf": [
+                      {
+                        "description": "\"latitude,longitude\" in degrees",
+                        "pattern": "^ *-?[0-9]+(\\.[0-9]+)? *, *-?[0-9]+(\\.[0-9]+)? *$",
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "latitude": {
+                            "maximum": 90,
+                            "minimum": -90,
+                            "type": "number"
+                          },
+                          "longitude": {
+                            "maximum": 180,
+                            "minimum": -180,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "latitude",
+                          "longitude"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "minItems": 2,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "route"
+              ],
+              "type": "object"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "travel"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "orientation": {
+              "enum": [
+                "portrait",
+                "landscape"
+              ]
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "orientation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "darkMode": {
+              "type": "boolean"
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "darkMode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            },
+            "window": {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "maximum": 10000,
+                  "minimum": 100,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 10000,
+                  "minimum": 100,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "window"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "addMedia": {
+              "oneOf": [
+                {
+                  "description": "A picture or video file",
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "description": "A file",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "addMedia"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "clipboard": {
+              "oneOf": [
+                {
+                  "description": "Text put on the clipboard",
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "as": {
+                      "description": "The variable the clipboard's text goes into",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "as"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "clipboard"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hideKeyboard": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maxProperties": 0,
+                  "type": "object"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "hideKeyboard"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
             "on": {
               "description": "Which app, when the flow has several",
               "type": "string"

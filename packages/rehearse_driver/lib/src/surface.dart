@@ -273,6 +273,11 @@ final class Surface {
         await _drag(_logical(view, from), _logical(view, to), Duration(milliseconds: durationMs));
       case p.Key(:final key):
         await _key(Chord.parse(key));
+      case p.HideKeyboard():
+        FocusManager.instance.primaryFocus?.unfocus();
+        await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      case p.SetClipboard(:final text):
+        await Clipboard.setData(ClipboardData(text: text));
     }
     await _afterAction();
   }

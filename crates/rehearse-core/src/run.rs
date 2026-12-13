@@ -222,6 +222,9 @@ impl FlowRun<'_> {
             .ok_or_else(|| fail(ErrorCode::Internal, "no device was placed"))?;
         self.platform = device.platform().to_string();
         self.vars.set_given("platform", &self.platform);
+        if let Some(on) = device.dark_mode().await {
+            self.vars.set_given("darkMode", if on { "true" } else { "false" });
+        }
         self.device = Some(device);
         self.placement = Some(placement);
         self.prepare_devices().await?;

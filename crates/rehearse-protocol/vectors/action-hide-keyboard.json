@@ -1,0 +1,1 @@
+{ "about": "The on-screen keyboard put away", "type": "action", "json": { "action": "hideKeyboard" } }

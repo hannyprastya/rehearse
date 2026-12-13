@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
+use rehearse_flow::steps::{Orientation, Place};
 use rehearse_flow::{AppSpec, DeviceSpec, Permission};
-use rehearse_ports::{Device, DeviceError, Driver, Launch, Running};
+use rehearse_ports::{Device, DeviceError, DeviceStep, Driver, Launch, Running};
 use rehearse_protocol::launch;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
@@ -571,6 +572,104 @@ impl Device for AndroidDevice {
         for line in self.undo.take_all().iter() {
             let _ = self.shell(line).await;
         }
+    }
+
+    fn device_steps(&self) -> &[DeviceStep] {
+        // Only an emulator can be told where it is; a phone has its own GPS.
+        if self.serial.starts_with("emulator-") {
+            &[
+                DeviceStep::Location,
+                DeviceStep::Orientation,
+                DeviceStep::DarkMode,
+                DeviceStep::Window,
+                DeviceStep::AddMedia,
+            ]
+        } else {
+            &[DeviceStep::Orientation, DeviceStep::DarkMode, DeviceStep::Window, DeviceStep::AddMedia]
+        }
+    }
+
+    async fn set_location(&self, place: Place) -> Result<(), DeviceError> {
+        let (lon, lat) = (place.longitude.to_string(), place.latitude.to_string());
+        let out = self.adb(&["emu", "geo", "fix", &lon, &lat]).await?;
+        if out.contains("KO") {
+            return Err(DeviceError(format!("the emulator refused the location: {}", out.trim())));
+        }
+        Ok(())
+    }
+
+    /// Rotation by hand, not by the sensor, put back at the end.
+    async fn set_orientation(&self, orientation: Orientation) -> Result<(), DeviceError> {
+        let rotation = match orientation {
+            Orientation::Portrait => "0",
+            Orientation::Landscape => "1",
+        };
+        for (name, value) in [("accelerometer_rotation", "0"), ("user_rotation", rotation)] {
+            let was = self.shell(&format!("settings get system {name}")).await?;
+            let line = restore_setting_in("system", name, was.trim());
+            self.undo.remove(&line);
+            self.undo.push(line);
+            self.shell(&format!("settings put system {name} {value}")).await?;
+        }
+        Ok(())
+    }
+
+    async fn set_dark_mode(&self, on: bool) -> Result<(), DeviceError> {
+        let was = self.shell("cmd uimode night").await?;
+        let back = format!("cmd uimode night {}", if was.contains("yes") { "yes" } else { "no" });
+        self.undo.remove(&back);
+        self.undo.push(back);
+        self.shell(&format!("cmd uimode night {}", if on { "yes" } else { "no" })).await?;
+        Ok(())
+    }
+
+    async fn dark_mode(&self) -> Option<bool> {
+        let out = self.shell("cmd uimode night").await.ok()?;
+        Some(out.contains("Night mode: yes"))
+    }
+
+    /// The screen's size: a phone's app fills it. Put back at the end.
+    async fn resize(&self, _app: &AppSpec, _running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
+        let density = system::parse_density(&self.shell("wm density").await?).unwrap_or(160.0) / 160.0;
+        let (w, h) = ((f64::from(width) * density).round() as u32, (f64::from(height) * density).round() as u32);
+        self.undo.remove("wm size reset");
+        self.undo.push("wm size reset".into());
+        self.shell(&format!("wm size {w}x{h}")).await?;
+        // Done when the device says so: `wm size` can return before the size
+        // holds, and a reset that came first would leave it in place.
+        let want = format!("Override size: {w}x{h}");
+        for _ in 0..50 {
+            if self.shell("wm size").await?.contains(&want) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(DeviceError(format!("the screen did not take the size {w}x{h} within 5s")))
+    }
+
+    /// Into `Pictures/Rehearse`, where the gallery finds them; the folder goes at the end.
+    async fn add_media(&self, files: &[PathBuf]) -> Result<(), DeviceError> {
+        const FOLDER: &str = "/sdcard/Pictures/Rehearse";
+        let gone = format!("rm -rf {FOLDER}");
+        self.undo.remove(&gone);
+        self.undo.push(gone);
+        for f in files {
+            let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let on_device = format!("{FOLDER}/{name}");
+            let local = f.to_string_lossy().into_owned();
+            let out = self.adb(&["push", &local, &on_device]).await?;
+            if !out.contains("pushed") {
+                return Err(DeviceError(format!("putting {name} on the device: {}", out.trim())));
+            }
+            // Android 11 and later index it as it lands; older ones when told.
+            let _ = self
+                .shell(&format!(
+                    "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d {}",
+                    shell_quote(&format!("file://{on_device}"))
+                ))
+                .await;
+        }
+        Ok(())
     }
 
     async fn blocking_dialog(&self) -> Option<String> {

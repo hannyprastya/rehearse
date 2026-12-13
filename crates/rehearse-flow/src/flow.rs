@@ -440,6 +440,11 @@ fn check_step(
             | StepKind::Eval(_)
             | StepKind::Check(_)
             | StepKind::System(_)
+            | StepKind::Location(_)
+            | StepKind::Travel(_)
+            | StepKind::Orientation(_)
+            | StepKind::DarkMode(_)
+            | StepKind::AddMedia(_)
     );
     match &step.on {
         Some(on) if !apps.contains_key(on) => {

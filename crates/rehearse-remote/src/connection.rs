@@ -209,6 +209,17 @@ impl Driver for RemoteDriver {
         self.request(method::PING, json!({})).await.map(|_| ())
     }
 
+    async fn clipboard(&self) -> Result<Option<String>, DriverError> {
+        if !self.can(rehearse_protocol::Ability::Clipboard) {
+            return Err(DriverError::new(
+                rehearse_protocol::ErrorCode::Unsupported,
+                "the app's driver can't read the clipboard: update rehearse_driver",
+            ));
+        }
+        let answer = self.request(method::CLIPBOARD, json!({})).await?;
+        Ok(answer.1.get("text").and_then(|t| t.as_str()).map(String::from))
+    }
+
     fn events(&self) -> broadcast::Receiver<DriverEvent> {
         self.events.subscribe()
     }

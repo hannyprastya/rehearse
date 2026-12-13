@@ -72,6 +72,14 @@ steps! {
     "openLink" => OpenLink,
     "back" => Back,
     "permissions" => Permissions,
+    "location" => Location,
+    "travel" => Travel,
+    "orientation" => Orientation,
+    "darkMode" => DarkMode,
+    "window" => Window,
+    "addMedia" => AddMedia,
+    "clipboard" => Clipboard,
+    "hideKeyboard" => HideKeyboard,
     "system" => System,
 }
 
@@ -115,6 +123,14 @@ impl StepKind {
             | StepKind::OpenLink(_)
             | StepKind::Back(_)
             | StepKind::Permissions(_)
+            | StepKind::Location(_)
+            | StepKind::Travel(_)
+            | StepKind::Orientation(_)
+            | StepKind::DarkMode(_)
+            | StepKind::Window(_)
+            | StepKind::AddMedia(_)
+            | StepKind::Clipboard(_)
+            | StepKind::HideKeyboard(_)
             | StepKind::System(System::Pin(_) | System::Dismiss(_)) => {}
         }
         out.retain(|s| !s.is_empty());

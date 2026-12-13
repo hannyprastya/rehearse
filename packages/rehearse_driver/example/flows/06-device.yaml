@@ -1,0 +1,21 @@
+# The clipboard and the keyboard, through the app, on every desktop; the
+# window resized where the desktop allows (Windows, so far); on a phone, the
+# screen.
+name: the clipboard, the keyboard, and the window
+app:
+  windows: build/windows/x64/runner/Release/rehearse_example.exe
+  linux: build/linux/x64/release/bundle/rehearse_example
+  macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
+  android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+steps:
+  - setText: { id: pin, to: "1234" }
+  - hideKeyboard:
+  - clipboard: SAVE-10
+  - clipboard: { as: copied }
+  - check: ${copied == "SAVE-10"}
+  - window: { width: 640, height: 720 }
+    when: { platform: windows }
+  - window: { width: 400, height: 700 }
+    when: { platform: android }
+  - tap: { id: signIn }
+  - see: { text: Welcome back }
