@@ -56,6 +56,24 @@ fn the_example_apps_files_pass() {
 }
 
 #[test]
+fn the_example_products_files_pass() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for product in ["shop", "team"] {
+        let dir = examples.join(product);
+        let ws = yaml(&std::fs::read_to_string(dir.join("rehearse.yaml")).unwrap());
+        let e = errors(&schema::workspace(), &ws);
+        assert!(e.is_empty(), "{product}/rehearse.yaml: {e:#?}");
+        let mut files = Vec::new();
+        yaml_files(&dir.join("flows"), &mut files);
+        assert!(!files.is_empty(), "{product} has flows");
+        for f in &files {
+            let e = errors(&schema::flow(), &yaml(&std::fs::read_to_string(f).unwrap()));
+            assert!(e.is_empty(), "{}: {e:#?}", f.display());
+        }
+    }
+}
+
+#[test]
 fn every_kind_of_step_passes_when_written_as_the_parser_takes_it() {
     let flow = r#"
 name: all of it

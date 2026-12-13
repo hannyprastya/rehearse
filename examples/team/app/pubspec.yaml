@@ -1,0 +1,23 @@
+name: team
+description: The team's two apps, a manager's and staff's, for Rehearse's example flows. One project, two entries.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  # Only the test builds' entries (lib/*_rehearse.dart) use it.
+  rehearse_driver:
+    path: ../../../packages/rehearse_driver
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - lib/l10n/en.json

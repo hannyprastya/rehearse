@@ -1399,3 +1399,12 @@ async fn an_app_that_stops_answering_is_named_with_the_dialog_the_system_shows()
     let m = c.failure_message();
     assert!(m.contains("stopped answering") && m.ends_with("; Android shows that dev.x isn't responding []"), "{m}");
 }
+
+#[tokio::test]
+async fn system_pin_on_an_app_that_names_no_device_types_the_flows_one_pin() {
+    let (r, _) = rig_with_system();
+    let yaml = "name: Two apps\ndevices: { phone: { pin: \"2580\" } }\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n  - { on: a, system: pin }\n";
+    let c = run(&r, yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(r.device.log().contains(&"pin 2580".to_string()), "{:?}", r.device.log());
+}

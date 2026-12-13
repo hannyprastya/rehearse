@@ -1,0 +1,22 @@
+{
+  "till": {
+    "title": "Till",
+    "signIn": "Sign in",
+    "pin": "Your PIN",
+    "wrongPin": "Wrong PIN",
+    "pay": "Pay",
+    "total": "Total: {amount}",
+    "empty": "Tap a product to sell it",
+    "discount": {
+      "apply": "Apply discount",
+      "managerPin": "Manager's PIN",
+      "approve": "Approve",
+      "applied": "10% off"
+    },
+    "sale": {
+      "paid": "Paid",
+      "waiting": "{count} waiting to sync",
+      "synced": "All sales synced"
+    }
+  }
+}

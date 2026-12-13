@@ -100,6 +100,8 @@ cargo xtask driver
 
 It checks and tests the driver, builds the example for this desktop with the driver in it, and runs its flows end to end; with an Android emulator or device attached, the Android flows too. To run them yourself, `cd packages/rehearse_driver/example` and `rehearse test`.
 
+For a product with a server, see [examples/](examples): a shop's till that sells offline and syncs, checked through its server's API, and a team's two apps on one phone, a code passed between them and a leave approved with the device's PIN. `cargo xtask examples` builds and runs both.
+
 ## With an AI agent
 
 An agent explores the running app the way a person would, then keeps what worked as a flow that replays with no agent in the loop.

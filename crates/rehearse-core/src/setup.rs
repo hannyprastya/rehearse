@@ -216,8 +216,23 @@ pub async fn http_status(url: &str) -> Result<u16, String> {
         }
         _ => (authority.trim_matches(['[', ']']), 80),
     };
-    let connect = tokio::time::timeout(Duration::from_secs(2), TcpStream::connect((host, port)));
-    let mut stream = connect.await.map_err(|_| "timed out".to_string())?.map_err(|e| e.to_string())?;
+    // Each address its own try: `localhost` is `::1` before `127.0.0.1`, and
+    // Windows takes two seconds to refuse a port nothing listens on.
+    let addresses: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host((host, port)).await.map_err(|e| e.to_string())?.collect();
+    let mut stream = None;
+    let mut last = "no address".to_string();
+    for a in addresses {
+        match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(a)).await {
+            Ok(Ok(s)) => {
+                stream = Some(s);
+                break;
+            }
+            Ok(Err(e)) => last = e.to_string(),
+            Err(_) => last = "timed out".to_string(),
+        }
+    }
+    let mut stream = stream.ok_or(last)?;
     let request =
         format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nUser-Agent: rehearse\r\n\r\n");
     stream.write_all(request.as_bytes()).await.map_err(|e| e.to_string())?;

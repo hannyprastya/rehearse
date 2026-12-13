@@ -1,0 +1,35 @@
+# A sale with a manager's discount, then one made while the till is
+# offline: it waits on the till, and reaches the server once the till is
+# back online. The server's own API, signed in as the manager, says so.
+name: the till sells offline, and the sale reaches the server
+tags: [shop]
+app: till
+steps:
+  - setText: { id: pin, to: "1234" }
+  - tap: { t: till.signIn }
+  - tap: { text: Coffee beans 250 g }
+  - tap: { t: till.discount.apply }
+  - setText: { id: managerPin, to: "5678" }
+  - tap: { id: approveDiscount }
+  - see: { id: discount, t: till.discount.applied }
+  - tap: { id: pay }
+  - see: { t: till.sale.paid }
+  - see: { t: till.sale.synced }
+
+  - network: offline
+  - tap: { text: Tea bags 25 pcs }
+  - tap: { id: pay }
+  - see: { t: till.sale.paid }
+  - see: { id: sync, text: 1 waiting to sync }
+  - http: { get: "${server}/api/sales?latest=5", account: manager, expect: [{ path: $.items, count: 1 }] }
+
+  - network: online
+  - http:
+      get: "${server}/api/sales?latest=5"
+      account: manager
+      within: 15s
+      expect:
+        - { path: $.items, count: 2 }
+        - { path: "$.items[0].items[0]", equals: tea }
+        - { path: "$.items[1].discount", equals: 10 }
+  - see: { t: till.sale.synced }

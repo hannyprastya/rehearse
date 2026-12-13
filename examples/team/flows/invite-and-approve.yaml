@@ -1,0 +1,48 @@
+# Two people, two apps, one phone: the manager invites, staff join with the
+# code passed from one app to the other, staff ask for leave, and the
+# manager approves it with the device's PIN, as the system asks for it.
+name: a manager invites, staff join and ask for leave, and the manager approves
+tags: [team]
+devices: { phone: { pin: "2580" } }
+apps:
+  manager: manager
+  staff: staff
+steps:
+  - on: manager
+    tap: { t: team.invite }
+  - on: manager
+    read: { id: inviteCode, as: code }
+
+  - on: staff
+    setText: { id: name, to: Asha }
+  - on: staff
+    setText: { id: code, to: "${code}" }
+  - on: staff
+    tap: { t: team.join }
+  - on: staff
+    see: { text: "Welcome, Asha" }
+  - on: staff
+    tap: { t: team.requestLeave }
+  - on: staff
+    see: { id: requestState, t: team.request.waiting }
+
+  - on: manager
+    see: { text: "Asha: 2 days' leave" }
+    timeout: 10s
+  - on: manager
+    tap: { id: approve }
+  - on: manager
+    system: pin
+  - on: manager
+    see: { t: team.approved }
+    timeout: 10s
+
+  - on: staff
+    see: { id: requestState, t: team.request.approved }
+    timeout: 10s
+  - http:
+      get: "${server}/api/team"
+      account: manager
+      expect:
+        - { path: $.members, count: 1 }
+        - { path: "$.members[0].name", equals: Asha }

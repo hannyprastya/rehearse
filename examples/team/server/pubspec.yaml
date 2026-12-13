@@ -1,0 +1,5 @@
+name: team_server
+description: The team apps' server, for Rehearse's example flows. dart:io only.
+publish_to: none
+environment:
+  sdk: ^3.14.0

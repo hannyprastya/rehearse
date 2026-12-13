@@ -272,8 +272,18 @@ impl FlowRun<'_> {
 
     /// The PIN of the device an app runs on (the flow's own when no app is named).
     pub(crate) fn pin_for(&self, app: Option<&str>) -> Option<String> {
-        match app {
-            Some(a) => self.pins.get(&self.device_name_of(a)).cloned(),
+        match app.map(|a| self.device_name_of(a)) {
+            Some(name) if !name.is_empty() => self.pins.get(&name).cloned(),
+            // An app naming no device is on the flow's own, which an entry no
+            // app names stands for: its PIN, when exactly one such entry has one.
+            Some(_) => {
+                let named: Vec<&String> = self.placement.iter().flat_map(|p| p.apps.values()).collect();
+                let mut unnamed = self.pins.iter().filter(|(n, _)| !named.contains(n));
+                match (unnamed.next(), unnamed.next()) {
+                    (Some((_, pin)), None) => Some(pin.clone()),
+                    _ => None,
+                }
+            }
             // One device: the one PIN the flow declares, whatever it named the device.
             None if self.pins.len() == 1 => self.pins.values().next().cloned(),
             None => None,

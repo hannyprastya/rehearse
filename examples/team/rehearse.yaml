@@ -1,0 +1,25 @@
+# The team: a manager's app and staff's, on one Android phone, and their server.
+#   cargo xtask examples      builds the server and both apps' test builds
+#   rehearse test             from this folder, with a device or emulator attached
+flows: [flows/*.yaml]
+apps:
+  manager:
+    android: { apk: app/build/app/outputs/flutter-apk/app-manager.apk, package: dev.rehearse.examples.team.manager }
+    args: ["--server=${server}"]
+    texts: app/lib/l10n/*.json
+  staff:
+    android: { apk: app/build/app/outputs/flutter-apk/app-staff.apk, package: dev.rehearse.examples.team.staff }
+    args: ["--server=${server}"]
+    texts: app/lib/l10n/*.json
+vars: { server: "http://localhost:8081" }
+setup:
+  - run: [build/server, --reset]
+    cwd: server
+  - start: [build/server, --port, "8081"]
+    cwd: server
+    ready: { http: "${server}/health" }
+# The phone reaches the server as its own localhost.
+reverse: [8081]
+accounts:
+  manager: { post: "${server}/api/login", body: { user: manager, password: manager-demo }, token: $.token }
+screenshots: failures

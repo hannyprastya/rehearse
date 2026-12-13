@@ -1,0 +1,24 @@
+name: till
+description: A shop's till, for Rehearse's example flows. It sells offline and syncs when back online.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  # Only lib/main_rehearse.dart, the test build's entry, uses it; a release
+  # build from lib/main.dart leaves it out.
+  rehearse_driver:
+    path: ../../../packages/rehearse_driver
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - lib/l10n/en.json

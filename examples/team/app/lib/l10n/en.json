@@ -1,0 +1,22 @@
+{
+  "team": {
+    "invite": "Invite someone",
+    "inviteCode": "Their code: {code}",
+    "requests": "Requests",
+    "noRequests": "No requests",
+    "leave": "{name}: {days} days' leave",
+    "approve": "Approve",
+    "approved": "Approved",
+    "notApproved": "Not approved",
+    "name": "Your name",
+    "code": "Invitation code",
+    "join": "Join the team",
+    "badCode": "That code is not an invitation",
+    "welcome": "Welcome, {name}",
+    "requestLeave": "Ask for 2 days' leave",
+    "request": {
+      "waiting": "Waiting for approval",
+      "approved": "Your leave is approved"
+    }
+  }
+}

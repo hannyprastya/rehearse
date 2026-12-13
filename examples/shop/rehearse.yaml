@@ -1,0 +1,21 @@
+# The shop: a till that sells offline and syncs, and its server.
+#   cargo xtask examples      builds the server and the till's test build
+#   rehearse test             from this folder
+flows: [flows/*.yaml]
+apps:
+  till:
+    windows: till/build/windows/x64/runner/Release/till.exe
+    android: { apk: till/build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.examples.till }
+    args: ["--server=${server}"]
+    texts: till/lib/l10n/*.json
+vars: { server: "http://localhost:8080" }
+setup:
+  # The demo data, with no sales yet; then the server, for the flow's length.
+  - run: [build/server, --reset]
+    cwd: server
+  - start: [build/server, --port, "8080"]
+    cwd: server
+    ready: { http: "${server}/health" }
+accounts:
+  manager: { post: "${server}/api/login", body: { user: manager, password: manager-demo }, token: $.token }
+screenshots: failures

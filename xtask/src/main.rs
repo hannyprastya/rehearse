@@ -162,6 +162,52 @@ fn driver() -> Result<()> {
     Ok(())
 }
 
+/// The example products: their servers and apps built, and their flows run
+/// with the built `rehearse`: the shop on this desktop, the team on an
+/// attached Android device (skipped, and said, when there is none).
+fn examples() -> Result<()> {
+    run("rehearse", &["build", "-p", "rehearse-cli", "--quiet"])?;
+    for s in ["examples/shop/server", "examples/team/server"] {
+        let out = format!("build/server{}", std::env::consts::EXE_SUFFIX);
+        std::fs::create_dir_all(root().join(s).join("build"))?;
+        flutter(&format!("{s}, built"), "dart", s, &["compile", "exe", "bin/server.dart", "-o", &out])?;
+    }
+    const TILL: &str = "examples/shop/till";
+    flutter("the till's packages", "flutter", TILL, &["pub", "get"])?;
+    flutter("the till's analysis", "flutter", TILL, &["analyze"])?;
+    flutter("the till, built with the driver", "flutter", TILL, &["build", desktop(), "-t", "lib/main_rehearse.dart"])?;
+    rehearse_in("examples/shop", &["test", "--platform", desktop()])?;
+
+    if !android_device() {
+        println!("note: no Android device or emulator is attached, so the team's flows were not run");
+        return Ok(());
+    }
+    const TEAM: &str = "examples/team/app";
+    flutter("the team apps' packages", "flutter", TEAM, &["pub", "get"])?;
+    flutter("the team apps' analysis", "flutter", TEAM, &["analyze"])?;
+    let apks = root().join(TEAM).join("build/app/outputs/flutter-apk");
+    for (who, label) in [("staff", "Staff"), ("manager", "Manager")] {
+        let entry = format!("lib/{who}_rehearse.dart");
+        let id = format!("--android-project-arg=appId=dev.rehearse.examples.team.{who}");
+        let label = format!("--android-project-arg=appLabel={label}");
+        let build = ["build", "apk", "--release", "-t", entry.as_str(), id.as_str(), label.as_str()];
+        flutter(&format!("the {who} app, built with the driver"), "flutter", TEAM, &build)?;
+        std::fs::copy(apks.join("app-release.apk"), apks.join(format!("app-{who}.apk")))?;
+    }
+    rehearse_in("examples/team", &["test", "--platform", "android"])
+}
+
+/// The built `rehearse`, run in a folder of the repo.
+fn rehearse_in(dir: &str, args: &[&str]) -> Result<()> {
+    println!("==> rehearse {} in {dir}", args.join(" "));
+    let exe = root().join("target").join("debug").join(format!("rehearse{}", std::env::consts::EXE_SUFFIX));
+    let status = Command::new(exe).args(args).current_dir(root().join(dir)).status()?;
+    if !status.success() {
+        bail!("the flows in {dir} failed");
+    }
+    Ok(())
+}
+
 /// Whether `adb` (from the Android SDK, or on the PATH) has a device ready.
 fn android_device() -> bool {
     let exe = format!("adb{}", std::env::consts::EXE_SUFFIX);
@@ -235,9 +281,10 @@ fn main() -> ExitCode {
         "deps" => dependency_rule(),
         "driver" => driver(),
         "schema" => schemas(true),
+        "examples" => examples(),
         _ => {
             eprintln!(
-                "usage: cargo xtask <check | deps | driver | schema>\n  check   formatting, the dependency rule, lints, build, tests, and that schema/ is up to date\n  deps    the dependency rule alone\n  driver  the Dart driver, and the example app's flows end to end (needs Flutter)\n  schema  writes schema/*.json from the code"
+                "usage: cargo xtask <check | deps | driver | examples | schema>\n  check   formatting, the dependency rule, lints, build, tests, and that schema/ is up to date\n  deps    the dependency rule alone\n  driver    the Dart driver, and the example app's flows end to end (needs Flutter)\n  examples  the shop and team examples built, and their flows run (needs Flutter)\n  schema    writes schema/*.json from the code"
             );
             return ExitCode::from(2);
         }
