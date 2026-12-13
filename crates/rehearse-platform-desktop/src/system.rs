@@ -9,10 +9,13 @@
 //! It answers the same calls as an app's driver, with fewer abilities: no
 //! settling (the core polls its tree instead), no long press, no swipe.
 
+#[cfg(any(windows, test))]
 use rehearse_ports::DriverError;
+#[cfg(any(windows, test))]
 use rehearse_protocol::ErrorCode;
 
 /// UI Automation's control types, as the roles every driver reports.
+#[cfg(any(windows, test))]
 pub(crate) fn role_of(control_type: i32) -> &'static str {
     match control_type {
         50000 | 50031 => "button",
@@ -35,6 +38,7 @@ pub(crate) fn role_of(control_type: i32) -> &'static str {
 
 /// A key or chord a flow names (`enter`, `ctrl+a`), as the keystrokes sent:
 /// `{ENTER}`, `{CTRL}(a)`.
+#[cfg(any(windows, test))]
 pub(crate) fn keys_for(key: &str) -> Result<String, DriverError> {
     let parts: Vec<String> = key.split('+').map(|p| p.trim().to_lowercase()).collect();
     let name = |p: &str| -> Result<String, DriverError> {
@@ -89,6 +93,7 @@ pub(crate) fn keys_for(key: &str) -> Result<String, DriverError> {
 /// Keeps a picture's pixels inside these rectangles (left, top, right,
 /// bottom, in its own pixels) and blacks out the rest: the screen beyond the
 /// app's windows is no business of the results.
+#[cfg(any(windows, test))]
 pub(crate) fn keep_only(rgb: &mut [u8], width: u32, height: u32, rects: &[(i32, i32, i32, i32)]) {
     let (w, h) = (width as i32, height as i32);
     for y in 0..h {
