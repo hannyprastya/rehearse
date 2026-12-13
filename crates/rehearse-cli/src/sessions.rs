@@ -404,9 +404,10 @@ pub async fn tree(a: TreeArgs) -> ExitCode {
             if a.which.common.json {
                 println!("{}", serde_json::to_string(&lines).unwrap_or_default());
             } else {
-                for l in lines {
-                    println!("{l}");
-                }
+                crate::out(&lines.join(
+                    "
+",
+                ));
             }
             ExitCode::SUCCESS
         }
@@ -459,7 +460,7 @@ pub async fn steps(a: StepsArgs) -> ExitCode {
                 Err(e) => bad(format!("{}: {e}", p.display())),
             },
             None => {
-                print!("{yaml}");
+                crate::out(yaml.trim_end());
                 ExitCode::SUCCESS
             }
         },

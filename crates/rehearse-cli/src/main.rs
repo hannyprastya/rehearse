@@ -23,7 +23,12 @@ mod exit {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "rehearse", version, about = "Run an app through flows, and check what it shows.")]
+#[command(
+    name = "rehearse",
+    version,
+    about = "Run an app through flows, and check what it shows.",
+    disable_help_subcommand = true
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -53,6 +58,10 @@ enum Command {
     Mcp(McpArgs),
     /// What there is to run on; `rehearse devices restore` puts back what a killed run left on a device.
     Devices(DevicesArgs),
+    /// The JSON Schemas, for editors and agents: `flow` (the default), `steps` or `workspace`.
+    Schema(SchemaArgs),
+    /// Help on a command; with `--json`, every command and its options, for agents.
+    Help(HelpArgs),
     /// The session host itself, started by `rehearse session start`.
     #[command(hide = true)]
     SessionHost(sessions::HostArgs),
@@ -151,6 +160,8 @@ async fn main() -> ExitCode {
         Command::Verb(words) => sessions::verb(words).await,
         Command::Mcp(a) => mcp(a).await,
         Command::Devices(a) => devices(a).await,
+        Command::Schema(a) => schema(a),
+        Command::Help(a) => help(a),
     }
 }
 
@@ -367,4 +378,86 @@ fn check_release(build: &std::path::Path) -> ExitCode {
         );
         ExitCode::from(exit::FAILED)
     }
+}
+
+#[derive(Debug, Args)]
+struct SchemaArgs {
+    /// flow, steps or workspace.
+    which: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct HelpArgs {
+    /// The command to explain.
+    command: Vec<String>,
+    /// Every command and its options, as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+fn schema(a: SchemaArgs) -> ExitCode {
+    let s = match a.which.as_deref().unwrap_or("flow") {
+        "flow" => rehearse_flow::schema::flow(),
+        "steps" => rehearse_flow::schema::steps_file(),
+        "workspace" => rehearse_flow::schema::workspace(),
+        other => return bad(format!("`rehearse schema {other}`: flow, steps or workspace")),
+    };
+    out(&serde_json::to_string_pretty(&s).unwrap_or_default());
+    ExitCode::SUCCESS
+}
+
+/// Long output, written so that a reader that stops early (`| head`) ends it quietly.
+pub fn out(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(text.as_bytes()).and_then(|()| {
+        o.write_all(
+            b"
+",
+        )
+    });
+}
+
+/// A command and its options as JSON, from the same definitions the parser uses.
+fn command_json(c: &clap::Command) -> serde_json::Value {
+    let args: Vec<serde_json::Value> = c
+        .get_arguments()
+        .filter(|a| !a.is_hide_set() && a.get_id() != "help" && a.get_id() != "version")
+        .map(|a| {
+            serde_json::json!({
+                "name": a.get_id().as_str(),
+                "long": a.get_long(),
+                "short": a.get_short().map(String::from),
+                "positional": a.is_positional(),
+                "repeatable": matches!(a.get_action(), clap::ArgAction::Append),
+                "flag": matches!(a.get_action(), clap::ArgAction::SetTrue),
+                "help": a.get_help().map(|h| h.to_string()),
+            })
+        })
+        .collect();
+    let subs: Vec<serde_json::Value> = c.get_subcommands().filter(|s| !s.is_hide_set()).map(command_json).collect();
+    serde_json::json!({
+        "name": c.get_name(),
+        "about": c.get_about().map(|a| a.to_string()),
+        "arguments": args,
+        "commands": subs,
+    })
+}
+
+fn help(a: HelpArgs) -> ExitCode {
+    use clap::CommandFactory;
+    let mut root = Cli::command();
+    if a.json {
+        out(&serde_json::to_string_pretty(&command_json(&root)).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    let mut c = &mut root;
+    for name in &a.command {
+        match c.find_subcommand_mut(name) {
+            Some(s) => c = s,
+            None => return bad(format!("`{name}` is not a command: `rehearse help` lists them")),
+        }
+    }
+    let _ = c.print_long_help();
+    ExitCode::SUCCESS
 }

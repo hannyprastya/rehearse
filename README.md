@@ -86,7 +86,7 @@ flutter build windows -t lib/main_rehearse.dart       # or linux, macos
 flutter build apk --release -t lib/main_rehearse.dart
 ```
 
-Release builds come from `lib/main.dart` as before and never carry the driver; `rehearse check --release <build>` fails a build that does, as a line for the pipeline that ships. Give the elements flows need an identifier: `Semantics(identifier: 'signIn', child: …)`. [The driver's README](packages/rehearse_driver/README.md) has the details, Android's included.
+Release builds come from `lib/main.dart` as before and never carry the driver; `rehearse check --release <build>` fails a build that does, as a line for the pipeline that ships. Give the elements flows need an identifier: `Semantics(identifier: 'signIn', child: …)`. Editors check flows as you write them with the JSON Schemas in [schema/](schema): in VS Code's YAML extension, put `# yaml-language-server: $schema=<path>/flow.schema.json` at a flow's top, or print one with `rehearse schema`. [The driver's README](packages/rehearse_driver/README.md) has the details, Android's included.
 
 ## Try it
 

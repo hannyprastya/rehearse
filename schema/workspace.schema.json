@@ -1,0 +1,3630 @@
+{
+  "$defs": {
+    "account": {
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "body": {},
+        "delete": {
+          "description": "The address",
+          "type": "string"
+        },
+        "get": {
+          "description": "The address",
+          "type": "string"
+        },
+        "head": {
+          "description": "The address",
+          "type": "string"
+        },
+        "header": {
+          "description": "The header the token goes in, as it is",
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "patch": {
+          "description": "The address",
+          "type": "string"
+        },
+        "post": {
+          "description": "The address",
+          "type": "string"
+        },
+        "put": {
+          "description": "The address",
+          "type": "string"
+        },
+        "token": {
+          "description": "A JSONPath to the token in the sign-in answer",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "app": {
+      "additionalProperties": false,
+      "properties": {
+        "android": {
+          "additionalProperties": false,
+          "properties": {
+            "apk": {
+              "description": "The APK, built from lib/main_rehearse.dart",
+              "type": "string"
+            },
+            "package": {
+              "description": "Its package name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "apk",
+            "package"
+          ],
+          "type": "object"
+        },
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "data": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "device": {
+          "description": "A device under `devices:`",
+          "type": "string"
+        },
+        "keepState": {
+          "type": "boolean"
+        },
+        "linux": {
+          "description": "The executable",
+          "type": "string"
+        },
+        "macos": {
+          "description": "The executable",
+          "type": "string"
+        },
+        "permissions": {
+          "additionalProperties": {
+            "enum": [
+              "allow",
+              "deny",
+              "ask"
+            ]
+          },
+          "type": "object"
+        },
+        "texts": {
+          "description": "The app's translation files, as a pattern: lib/l10n/*.arb",
+          "type": "string"
+        },
+        "windows": {
+          "description": "The executable",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "appOrName": {
+      "oneOf": [
+        {
+          "description": "An app under the workspace's `apps:`",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/app"
+        }
+      ]
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "description": "A JavaScript expression: ${attempts < 3}",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "notSee": {
+              "$ref": "#/$defs/selector"
+            },
+            "platform": {
+              "enum": [
+                "windows",
+                "macos",
+                "linux",
+                "android"
+              ]
+            },
+            "see": {
+              "$ref": "#/$defs/selector"
+            },
+            "true": {
+              "description": "A JavaScript expression",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "dur": {
+      "description": "A length of time: 500ms, 10s, 2m",
+      "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+      "type": "string"
+    },
+    "selector": {
+      "additionalProperties": false,
+      "properties": {
+        "above": {
+          "$ref": "#/$defs/selector"
+        },
+        "below": {
+          "$ref": "#/$defs/selector"
+        },
+        "checked": {
+          "description": "Its state",
+          "type": "boolean"
+        },
+        "contains": {
+          "$ref": "#/$defs/selector"
+        },
+        "enabled": {
+          "description": "Its state",
+          "type": "boolean"
+        },
+        "focused": {
+          "description": "Its state",
+          "type": "boolean"
+        },
+        "height": {
+          "type": "number"
+        },
+        "id": {
+          "description": "The identifier the app gave the element: Semantics(identifier: …)",
+          "type": "string"
+        },
+        "index": {
+          "description": "Which one, from 0, when several match",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inside": {
+          "$ref": "#/$defs/selector"
+        },
+        "leftOf": {
+          "$ref": "#/$defs/selector"
+        },
+        "ref": {
+          "description": "In a session only: an element a tree listed (e12)",
+          "type": "string"
+        },
+        "rightOf": {
+          "$ref": "#/$defs/selector"
+        },
+        "role": {
+          "enum": [
+            "button",
+            "textField",
+            "checkbox",
+            "radio",
+            "switch",
+            "slider",
+            "link",
+            "image",
+            "header",
+            "list",
+            "text",
+            "group"
+          ]
+        },
+        "selected": {
+          "description": "Its state",
+          "type": "boolean"
+        },
+        "t": {
+          "description": "A translation key: the words it gives in the app's language",
+          "type": "string"
+        },
+        "text": {
+          "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+          "type": "string"
+        },
+        "tolerance": {
+          "type": "number"
+        },
+        "value": {
+          "description": "The element's value: a field's text",
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "setup": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Its folder",
+          "type": "string"
+        },
+        "ready": {
+          "additionalProperties": false,
+          "properties": {
+            "http": {
+              "description": "An address that answers when it is ready",
+              "type": "string"
+            },
+            "line": {
+              "description": "A line it prints when ready",
+              "type": "string"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "run": {
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "unix": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "windows": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "start": {
+          "oneOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "unix": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "windows": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "step": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "tap": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "point": {
+                  "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                  "type": "string"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "tap"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "doubleTap": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "point": {
+                  "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                  "type": "string"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "doubleTap"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "longPress": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "duration": {
+                  "description": "A length of time: 500ms, 10s, 2m",
+                  "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+                  "type": "string"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "point": {
+                  "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                  "type": "string"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "longPress"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "swipe": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "up",
+                    "down",
+                    "left",
+                    "right"
+                  ]
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "direction": {
+                      "enum": [
+                        "up",
+                        "down",
+                        "left",
+                        "right"
+                      ]
+                    },
+                    "duration": {
+                      "description": "A length of time: 500ms, 10s, 2m",
+                      "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+                      "type": "string"
+                    },
+                    "end": {
+                      "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                      "type": "string"
+                    },
+                    "from": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "start": {
+                      "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "swipe"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "scroll": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "up",
+                    "down",
+                    "left",
+                    "right"
+                  ]
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "above": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "below": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "checked": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "contains": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "direction": {
+                      "enum": [
+                        "up",
+                        "down",
+                        "left",
+                        "right"
+                      ]
+                    },
+                    "enabled": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "focused": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "height": {
+                      "type": "number"
+                    },
+                    "id": {
+                      "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                      "type": "string"
+                    },
+                    "index": {
+                      "description": "Which one, from 0, when several match",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "inside": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "leftOf": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "ref": {
+                      "description": "In a session only: an element a tree listed (e12)",
+                      "type": "string"
+                    },
+                    "rightOf": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "role": {
+                      "enum": [
+                        "button",
+                        "textField",
+                        "checkbox",
+                        "radio",
+                        "switch",
+                        "slider",
+                        "link",
+                        "image",
+                        "header",
+                        "list",
+                        "text",
+                        "group"
+                      ]
+                    },
+                    "selected": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "t": {
+                      "description": "A translation key: the words it gives in the app's language",
+                      "type": "string"
+                    },
+                    "text": {
+                      "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                      "type": "string"
+                    },
+                    "tolerance": {
+                      "type": "number"
+                    },
+                    "until": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "value": {
+                      "description": "The element's value: a field's text",
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                }
+              ]
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "scroll"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "setText": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The text the field ends with",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "to"
+              ],
+              "type": "object"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "setText"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "type": {
+              "description": "Text typed into the field that has the focus",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "erase": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maximum": 10000,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "erase"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "description": "A key or a chord: enter, tab, escape, ctrl+s; in a system step also back, home, lock…",
+              "type": "string"
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "see": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "see"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "notSee": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "notSee"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "read": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "as": {
+                  "description": "The variable it goes into",
+                  "type": "string"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "as"
+              ],
+              "type": "object"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "read"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "screenshot": {
+              "description": "The picture's name, in the results",
+              "type": "string"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "screenshot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "wait": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "network": {
+              "enum": [
+                "offline",
+                "online"
+              ]
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "network"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "run": {
+              "oneOf": [
+                {
+                  "oneOf": [
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "unix": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "windows": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "as": {
+                      "description": "The variable its output goes into",
+                      "type": "string"
+                    },
+                    "command": {
+                      "oneOf": [
+                        {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "unix": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "windows": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "cwd": {
+                      "description": "Its folder",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "command"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "run"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "repeat": {
+              "additionalProperties": false,
+              "properties": {
+                "steps": {
+                  "items": {
+                    "$ref": "#/$defs/step"
+                  },
+                  "type": "array"
+                },
+                "times": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "while": {
+                  "$ref": "#/$defs/condition"
+                }
+              },
+              "required": [
+                "steps"
+              ],
+              "type": "object"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "repeat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "retry": {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "description": "A steps file",
+                  "type": "string"
+                },
+                "steps": {
+                  "items": {
+                    "$ref": "#/$defs/step"
+                  },
+                  "type": "array"
+                },
+                "times": {
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "times"
+              ],
+              "type": "object"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "retry"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "flow": {
+              "oneOf": [
+                {
+                  "description": "A steps file",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "description": "A steps file",
+                      "type": "string"
+                    },
+                    "steps": {
+                      "items": {
+                        "$ref": "#/$defs/step"
+                      },
+                      "type": "array"
+                    },
+                    "vars": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "flow"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "http": {
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "account": {
+                  "description": "An account under `accounts:`",
+                  "type": "string"
+                },
+                "body": {},
+                "delete": {
+                  "description": "The address",
+                  "type": "string"
+                },
+                "expect": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "equals": {},
+                      "exists": {
+                        "type": "boolean"
+                      },
+                      "matches": {
+                        "description": "A regular expression the value matches, whole",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "A JSONPath (RFC 9535) into the answer",
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "get": {
+                  "description": "The address",
+                  "type": "string"
+                },
+                "head": {
+                  "description": "The address",
+                  "type": "string"
+                },
+                "headers": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "patch": {
+                  "description": "The address",
+                  "type": "string"
+                },
+                "post": {
+                  "description": "The address",
+                  "type": "string"
+                },
+                "put": {
+                  "description": "The address",
+                  "type": "string"
+                },
+                "save": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "timeout": {
+                  "description": "A length of time: 500ms, 10s, 2m",
+                  "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+                  "type": "string"
+                },
+                "within": {
+                  "description": "A length of time: 500ms, 10s, 2m",
+                  "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "http"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "script": {
+              "oneOf": [
+                {
+                  "description": "A JavaScript file",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "description": "A JavaScript file",
+                      "type": "string"
+                    },
+                    "vars": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "script"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "eval": {
+              "description": "A JavaScript expression run for what it does to `output`: ${output.total = 2}",
+              "type": "string"
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "eval"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "check": {
+              "description": "A JavaScript expression that must be true: ${output.total == 2}",
+              "type": "string"
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "check"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "launch": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "args": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "clearState": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "launch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "stop": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maxProperties": 0,
+                  "type": "object"
+                }
+              ]
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "stop"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kill": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maxProperties": 0,
+                  "type": "object"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "kill"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "clearState": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maxProperties": 0,
+                  "type": "object"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "clearState"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "openLink": {
+              "oneOf": [
+                {
+                  "description": "A link: myapp://orders/42",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "link": {
+                      "description": "A link",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "link"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "openLink"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "back": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maxProperties": 0,
+                  "type": "object"
+                }
+              ]
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "back"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "permissions": {
+              "additionalProperties": {
+                "enum": [
+                  "allow",
+                  "deny",
+                  "ask"
+                ]
+              },
+              "minProperties": 1,
+              "type": "object"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "permissions"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "system": {
+              "oneOf": [
+                {
+                  "const": "pin"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "pin": {
+                      "description": "A PIN to type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "pin"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "$ref": "#/$defs/systemStep"
+                }
+              ]
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "system"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "systemStep": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tap": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "point": {
+                  "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                  "type": "string"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "tap"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "longPress": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "duration": {
+                  "description": "A length of time: 500ms, 10s, 2m",
+                  "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+                  "type": "string"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "point": {
+                  "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                  "type": "string"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "longPress"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "swipe": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "up",
+                    "down",
+                    "left",
+                    "right"
+                  ]
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "direction": {
+                      "enum": [
+                        "up",
+                        "down",
+                        "left",
+                        "right"
+                      ]
+                    },
+                    "duration": {
+                      "description": "A length of time: 500ms, 10s, 2m",
+                      "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+                      "type": "string"
+                    },
+                    "end": {
+                      "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                      "type": "string"
+                    },
+                    "from": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "start": {
+                      "description": "A point: \"50%,50%\", or pixels \"120,300\"",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "swipe"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "scroll": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "up",
+                    "down",
+                    "left",
+                    "right"
+                  ]
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "above": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "below": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "checked": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "contains": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "direction": {
+                      "enum": [
+                        "up",
+                        "down",
+                        "left",
+                        "right"
+                      ]
+                    },
+                    "enabled": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "focused": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "height": {
+                      "type": "number"
+                    },
+                    "id": {
+                      "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                      "type": "string"
+                    },
+                    "index": {
+                      "description": "Which one, from 0, when several match",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "inside": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "leftOf": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "ref": {
+                      "description": "In a session only: an element a tree listed (e12)",
+                      "type": "string"
+                    },
+                    "rightOf": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "role": {
+                      "enum": [
+                        "button",
+                        "textField",
+                        "checkbox",
+                        "radio",
+                        "switch",
+                        "slider",
+                        "link",
+                        "image",
+                        "header",
+                        "list",
+                        "text",
+                        "group"
+                      ]
+                    },
+                    "selected": {
+                      "description": "Its state",
+                      "type": "boolean"
+                    },
+                    "t": {
+                      "description": "A translation key: the words it gives in the app's language",
+                      "type": "string"
+                    },
+                    "text": {
+                      "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                      "type": "string"
+                    },
+                    "tolerance": {
+                      "type": "number"
+                    },
+                    "until": {
+                      "$ref": "#/$defs/selector"
+                    },
+                    "value": {
+                      "description": "The element's value: a field's text",
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "scroll"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "setText": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The text the field ends with",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "to"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "setText"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "description": "Text typed into the field that has the focus",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "erase": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "maximum": 10000,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "required": [
+            "erase"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "description": "A key or a chord: enter, tab, escape, ctrl+s; in a system step also back, home, lock…",
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "see": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "see"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "notSee": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "notSee"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "read": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "as": {
+                  "description": "The variable it goes into",
+                  "type": "string"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "as"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "read"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "screenshot": {
+              "description": "The picture's name, in the results",
+              "type": "string"
+            }
+          },
+          "required": [
+            "screenshot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "network": {
+              "enum": [
+                "offline",
+                "online"
+              ]
+            }
+          },
+          "required": [
+            "network"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://github.com/beemata/rehearse/schema/workspace.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "accounts": {
+      "additionalProperties": {
+        "$ref": "#/$defs/account"
+      },
+      "type": "object"
+    },
+    "apps": {
+      "additionalProperties": {
+        "$ref": "#/$defs/app"
+      },
+      "type": "object"
+    },
+    "continueOnFailure": {
+      "type": "boolean"
+    },
+    "env": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "excludeTags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "failOnAppError": {
+      "type": "boolean"
+    },
+    "flows": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "includeTags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "order": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "output": {
+      "description": "Where results go",
+      "type": "string"
+    },
+    "platform": {
+      "enum": [
+        "windows",
+        "macos",
+        "linux",
+        "android"
+      ]
+    },
+    "reverse": {
+      "items": {
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "screenshots": {
+      "enum": [
+        "all",
+        "failures",
+        "none"
+      ]
+    },
+    "secrets": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "setup": {
+      "items": {
+        "$ref": "#/$defs/setup"
+      },
+      "type": "array"
+    },
+    "timeouts": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "A length of time: 500ms, 10s, 2m",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+          "type": "string"
+        },
+        "launch": {
+          "description": "A length of time: 500ms, 10s, 2m",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+          "type": "string"
+        },
+        "ready": {
+          "description": "A length of time: 500ms, 10s, 2m",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+          "type": "string"
+        },
+        "script": {
+          "description": "A length of time: 500ms, 10s, 2m",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+          "type": "string"
+        },
+        "settle": {
+          "description": "A length of time: 500ms, 10s, 2m",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+          "type": "string"
+        },
+        "step": {
+          "description": "A length of time: 500ms, 10s, 2m",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "vars": {
+      "type": "object"
+    }
+  },
+  "title": "Rehearse workspace (rehearse.yaml)",
+  "type": "object"
+}

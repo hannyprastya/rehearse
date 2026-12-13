@@ -426,6 +426,8 @@ platform: android                   # when more than one could run a flow here; 
 | `rehearse screenshot` | A picture of the session's app (`--device` for the whole screen), into the session's results or `--out` |
 | `rehearse steps` | The session's steps that passed, as a flow (`--out` to write it) |
 | `rehearse mcp` | The MCP server, over stdin and stdout (see Agents). Takes `--allow-commands`, `--var`, `--workspace`, `--output` |
+| `rehearse schema [flow|steps|workspace]` | A JSON Schema, for editors and agents: `schema/*.json` in the repo, made by `cargo xtask schema` and checked against the code by `cargo xtask check` |
+| `rehearse help --json` | Every command and its options, as JSON, from the same definitions the parser uses |
 
 Each takes `--json`: `test` prints its events as JSON Lines, as `events.jsonl` holds them; the others print their answer as JSON. A session command finds its session by `--session <id>`, else `REHEARSE_SESSION`, else the only one running for the workspace.
 
@@ -567,6 +569,7 @@ crates/                       # the Rust workspace: the core, its contracts, an 
 packages/
   rehearse_driver/            # the Dart driver, with its Android part and an example app
 skills/rehearse/SKILL.md      # the skill agents read
+schema/                       # the flow, steps-file and workspace JSON Schemas
 docs/
 xtask/                        # cargo xtask check, deps, driver
 .github/workflows/ci.yml      # what a change must pass, on each OS and an Android emulator

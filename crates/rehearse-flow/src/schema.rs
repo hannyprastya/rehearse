@@ -1,0 +1,387 @@
+//! JSON Schemas for flows, steps files and the workspace, for editors and
+//! agents. Written here, beside the parsers they describe; the tests hold
+//! them to the parsers (every verb has one, every example flow passes).
+
+use serde_json::{Value, json};
+
+use crate::{StepKind, Workspace};
+
+const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
+
+fn text(description: &str) -> Value {
+    json!({ "type": "string", "description": description })
+}
+
+/// A length of time: `500ms`, `10s`, `2m`.
+fn dur() -> Value {
+    json!({ "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$", "description": "A length of time: 500ms, 10s, 2m" })
+}
+
+fn strings() -> Value {
+    json!({ "type": "array", "items": { "type": "string" } })
+}
+
+fn direction() -> Value {
+    json!({ "enum": ["up", "down", "left", "right"] })
+}
+
+/// A point: `"50%,50%"`, or pixels `"120,300"`.
+fn point() -> Value {
+    json!({ "type": "string", "description": "A point: \"50%,50%\", or pixels \"120,300\"" })
+}
+
+/// A program and its arguments, with no shell; or one list per OS.
+fn command() -> Value {
+    json!({ "oneOf": [
+        strings(),
+        { "type": "object", "properties": { "windows": strings(), "unix": strings() }, "additionalProperties": false }
+    ] })
+}
+
+/// The selector's keys and their types, as `Selector::KEYS` lists them.
+fn selector_properties() -> serde_json::Map<String, Value> {
+    let s = |d: &str| text(d);
+    let b = |d: &str| json!({ "type": "boolean", "description": d });
+    let nested = json!({ "$ref": "#/$defs/selector" });
+    let mut p = serde_json::Map::new();
+    p.insert("id".into(), s("The identifier the app gave the element: Semantics(identifier: …)"));
+    p.insert("t".into(), s("A translation key: the words it gives in the app's language"));
+    p.insert("text".into(), s("The element's words, whole or one line; /a regular expression/ between slashes"));
+    p.insert("role".into(), json!({ "enum": ["button", "textField", "checkbox", "radio", "switch", "slider", "link", "image", "header", "list", "text", "group"] }));
+    p.insert("value".into(), s("The element's value: a field's text"));
+    p.insert("enabled".into(), b("Its state"));
+    p.insert("checked".into(), b("Its state"));
+    p.insert("focused".into(), b("Its state"));
+    p.insert("selected".into(), b("Its state"));
+    for k in ["below", "above", "leftOf", "rightOf", "inside", "contains"] {
+        p.insert(k.into(), nested.clone());
+    }
+    for k in ["width", "height", "tolerance"] {
+        p.insert(k.into(), json!({ "type": "number" }));
+    }
+    p.insert(
+        "index".into(),
+        json!({ "type": "integer", "minimum": 0, "description": "Which one, from 0, when several match" }),
+    );
+    p.insert("ref".into(), s("In a session only: an element a tree listed (e12)"));
+    p
+}
+
+/// A selector's keys with a step's own arguments beside them.
+fn selector_and(args: Value, required: &[&str]) -> Value {
+    let mut props = selector_properties();
+    if let Value::Object(a) = args {
+        props.extend(a);
+    }
+    json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+/// A verb that takes nothing: `- stop:` or `- stop: {}`.
+fn nothing() -> Value {
+    json!({ "oneOf": [{ "type": "null" }, { "type": "object", "maxProperties": 0 }] })
+}
+
+fn steps_ref() -> Value {
+    json!({ "type": "array", "items": { "$ref": "#/$defs/step" } })
+}
+
+fn permission() -> Value {
+    json!({ "enum": ["allow", "deny", "ask"] })
+}
+
+fn http_methods(mut rest: serde_json::Map<String, Value>) -> Value {
+    for m in crate::steps::METHODS {
+        rest.insert((*m).into(), text("The address"));
+    }
+    json!({
+        "type": "object",
+        "properties": rest,
+        "minProperties": 1,
+        "additionalProperties": false
+    })
+}
+
+/// The schema of a verb's value, for every verb there is.
+pub fn verb_schema(verb: &str) -> Option<Value> {
+    let condition = json!({ "$ref": "#/$defs/condition" });
+    Some(match verb {
+        "tap" | "doubleTap" => selector_and(json!({ "point": point() }), &[]),
+        "longPress" => selector_and(json!({ "point": point(), "duration": dur() }), &[]),
+        "swipe" => json!({ "oneOf": [direction(), {
+            "type": "object",
+            "properties": { "direction": direction(), "start": point(), "end": point(), "from": { "$ref": "#/$defs/selector" }, "duration": dur() },
+            "additionalProperties": false
+        }] }),
+        "scroll" => {
+            json!({ "oneOf": [direction(), selector_and(json!({ "direction": direction(), "until": { "$ref": "#/$defs/selector" } }), &[])] })
+        }
+        "setText" => selector_and(json!({ "to": text("The text the field ends with") }), &["to"]),
+        "type" => text("Text typed into the field that has the focus"),
+        "erase" => json!({ "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1, "maximum": 10000 }] }),
+        "key" => text("A key or a chord: enter, tab, escape, ctrl+s; in a system step also back, home, lock…"),
+        "see" | "notSee" => selector_and(json!({}), &[]),
+        "read" => selector_and(json!({ "as": text("The variable it goes into") }), &["as"]),
+        "screenshot" => text("The picture's name, in the results"),
+        "wait" => dur(),
+        "network" => json!({ "enum": ["offline", "online"] }),
+        "run" => json!({ "oneOf": [command(), {
+            "type": "object",
+            "properties": { "command": command(), "cwd": text("Its folder"), "as": text("The variable its output goes into") },
+            "required": ["command"],
+            "additionalProperties": false
+        }] }),
+        "repeat" => json!({
+            "type": "object",
+            "properties": { "times": { "type": "integer", "minimum": 1 }, "while": condition, "steps": steps_ref() },
+            "required": ["steps"],
+            "additionalProperties": false
+        }),
+        "retry" => json!({
+            "type": "object",
+            "properties": { "times": { "type": "integer", "minimum": 1, "maximum": 10 }, "steps": steps_ref(), "file": text("A steps file") },
+            "required": ["times"],
+            "additionalProperties": false
+        }),
+        "flow" => json!({ "oneOf": [text("A steps file"), {
+            "type": "object",
+            "properties": { "file": text("A steps file"), "steps": steps_ref(), "vars": { "type": "object" } },
+            "additionalProperties": false
+        }] }),
+        "http" => {
+            let expect = json!({
+                "type": "object",
+                "properties": {
+                    "status": { "type": "integer" },
+                    "path": text("A JSONPath (RFC 9535) into the answer"),
+                    "equals": {},
+                    "matches": text("A regular expression the value matches, whole"),
+                    "count": { "type": "integer", "minimum": 0 },
+                    "exists": { "type": "boolean" }
+                },
+                "additionalProperties": false
+            });
+            let mut rest = serde_json::Map::new();
+            rest.insert("headers".into(), json!({ "type": "object", "additionalProperties": { "type": "string" } }));
+            rest.insert("body".into(), json!({}));
+            rest.insert("account".into(), text("An account under `accounts:`"));
+            rest.insert("within".into(), dur());
+            rest.insert("timeout".into(), dur());
+            rest.insert("expect".into(), json!({ "type": "array", "items": expect }));
+            rest.insert("save".into(), json!({ "type": "object", "additionalProperties": { "type": "string" } }));
+            http_methods(rest)
+        }
+        "script" => json!({ "oneOf": [text("A JavaScript file"), {
+            "type": "object",
+            "properties": { "file": text("A JavaScript file"), "vars": { "type": "object" } },
+            "required": ["file"],
+            "additionalProperties": false
+        }] }),
+        "eval" => text("A JavaScript expression run for what it does to `output`: ${output.total = 2}"),
+        "check" => text("A JavaScript expression that must be true: ${output.total == 2}"),
+        "launch" => json!({ "oneOf": [{ "type": "null" }, {
+            "type": "object",
+            "properties": { "clearState": { "type": "boolean" }, "args": strings() },
+            "additionalProperties": false
+        }] }),
+        "stop" | "kill" | "clearState" | "back" => nothing(),
+        "openLink" => json!({ "oneOf": [text("A link: myapp://orders/42"), {
+            "type": "object", "properties": { "link": text("A link") }, "required": ["link"], "additionalProperties": false
+        }] }),
+        "permissions" => json!({ "type": "object", "additionalProperties": permission(), "minProperties": 1 }),
+        "system" => json!({ "oneOf": [
+            { "const": "pin" },
+            { "type": "object", "properties": { "pin": text("A PIN to type") }, "required": ["pin"], "additionalProperties": false },
+            { "$ref": "#/$defs/systemStep" }
+        ] }),
+        _ => return None,
+    })
+}
+
+/// A step: one verb, and the keys beside it.
+fn step_schema() -> Value {
+    let modifiers = json!({
+        "on": text("Which app, when the flow has several"),
+        "timeout": dur(),
+        "settle": dur(),
+        "when": { "$ref": "#/$defs/condition" },
+        "label": text("Its name in the report"),
+        "optional": { "type": "boolean" }
+    });
+    let alternatives: Vec<Value> = StepKind::VERBS
+        .iter()
+        .filter_map(|verb| {
+            let mut props = modifiers.as_object().cloned().unwrap_or_default();
+            props.insert((*verb).into(), verb_schema(verb)?);
+            Some(json!({ "type": "object", "properties": props, "required": [verb], "additionalProperties": false }))
+        })
+        .collect();
+    json!({ "oneOf": alternatives })
+}
+
+/// What a `system:` step may hold: one of its verbs, with no keys beside it.
+fn system_step_schema() -> Value {
+    let alternatives: Vec<Value> = crate::steps::System::VERBS
+        .iter()
+        .filter_map(|verb| {
+            let mut props = serde_json::Map::new();
+            props.insert((*verb).into(), verb_schema(verb)?);
+            Some(json!({ "type": "object", "properties": props, "required": [verb], "additionalProperties": false }))
+        })
+        .collect();
+    json!({ "oneOf": alternatives })
+}
+
+fn defs() -> Value {
+    let condition = json!({ "oneOf": [
+        text("A JavaScript expression: ${attempts < 3}"),
+        {
+            "type": "object",
+            "properties": {
+                "see": { "$ref": "#/$defs/selector" },
+                "notSee": { "$ref": "#/$defs/selector" },
+                "platform": { "enum": Workspace::PLATFORMS },
+                "true": text("A JavaScript expression")
+            },
+            "additionalProperties": false
+        }
+    ] });
+    let android = json!({
+        "type": "object",
+        "properties": { "apk": text("The APK, built from lib/main_rehearse.dart"), "package": text("Its package name") },
+        "required": ["apk", "package"],
+        "additionalProperties": false
+    });
+    let app = json!({
+        "type": "object",
+        "properties": {
+            "windows": text("The executable"),
+            "macos": text("The executable"),
+            "linux": text("The executable"),
+            "android": android,
+            "args": strings(),
+            "texts": text("The app's translation files, as a pattern: lib/l10n/*.arb"),
+            "data": { "type": "object", "additionalProperties": strings() },
+            "device": text("A device under `devices:`"),
+            "keepState": { "type": "boolean" },
+            "permissions": { "type": "object", "additionalProperties": permission() }
+        },
+        "additionalProperties": false
+    });
+    let setup = json!({
+        "type": "object",
+        "properties": {
+            "run": command(),
+            "start": command(),
+            "cwd": text("Its folder"),
+            "ready": {
+                "type": "object",
+                "properties": { "http": text("An address that answers when it is ready"), "port": { "type": "integer" }, "line": text("A line it prints when ready"), "timeout": dur() },
+                "additionalProperties": false
+            }
+        },
+        "additionalProperties": false
+    });
+    let account = http_methods({
+        let mut rest = serde_json::Map::new();
+        rest.insert("headers".into(), json!({ "type": "object", "additionalProperties": { "type": "string" } }));
+        rest.insert("body".into(), json!({}));
+        rest.insert("token".into(), text("A JSONPath to the token in the sign-in answer"));
+        rest.insert("header".into(), text("The header the token goes in, as it is"));
+        rest
+    });
+    json!({
+        "selector": { "type": "object", "properties": selector_properties(), "additionalProperties": false },
+        "condition": condition,
+        "step": step_schema(),
+        "systemStep": system_step_schema(),
+        "app": app,
+        "appOrName": { "oneOf": [text("An app under the workspace's `apps:`"), { "$ref": "#/$defs/app" }] },
+        "setup": setup,
+        "account": account,
+        "dur": dur()
+    })
+}
+
+/// A flow file.
+pub fn flow() -> Value {
+    json!({
+        "$schema": DRAFT,
+        "$id": "https://github.com/beemata/rehearse/schema/flow.schema.json",
+        "title": "Rehearse flow",
+        "type": "object",
+        "properties": {
+            "name": text("What the flow does"),
+            "tags": strings(),
+            "app": { "$ref": "#/$defs/appOrName" },
+            "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/appOrName" } },
+            "devices": { "type": "object", "additionalProperties": {
+                "type": "object",
+                "properties": { "pin": { "type": "string", "pattern": "^[0-9]{4,16}$" } },
+                "additionalProperties": false
+            } },
+            "setup": { "type": "array", "items": { "$ref": "#/$defs/setup" } },
+            "vars": { "type": "object" },
+            "accounts": { "type": "object", "additionalProperties": { "$ref": "#/$defs/account" } },
+            "reverse": { "type": "array", "items": { "type": "integer" } },
+            "steps": { "type": "array", "items": { "$ref": "#/$defs/step" }, "minItems": 1 },
+            "teardown": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+        },
+        "required": ["name", "steps"],
+        "additionalProperties": false,
+        "$defs": defs()
+    })
+}
+
+/// A steps file: steps flows call with `flow:`.
+pub fn steps_file() -> Value {
+    json!({
+        "$schema": DRAFT,
+        "$id": "https://github.com/beemata/rehearse/schema/steps.schema.json",
+        "title": "Rehearse steps file",
+        "type": "object",
+        "properties": {
+            "name": text("What the steps do"),
+            "vars": { "type": "object", "description": "Defaults, for variables with no value yet" },
+            "steps": { "type": "array", "items": { "$ref": "#/$defs/step" }, "minItems": 1 }
+        },
+        "required": ["steps"],
+        "additionalProperties": false,
+        "$defs": defs()
+    })
+}
+
+/// The workspace file, `rehearse.yaml`.
+pub fn workspace() -> Value {
+    let timeouts = json!({
+        "type": "object",
+        "properties": { "step": dur(), "settle": dur(), "launch": dur(), "ready": dur(), "command": dur(), "script": dur() },
+        "additionalProperties": false
+    });
+    json!({
+        "$schema": DRAFT,
+        "$id": "https://github.com/beemata/rehearse/schema/workspace.schema.json",
+        "title": "Rehearse workspace (rehearse.yaml)",
+        "type": "object",
+        "properties": {
+            "flows": strings(),
+            "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/app" } },
+            "setup": { "type": "array", "items": { "$ref": "#/$defs/setup" } },
+            "reverse": { "type": "array", "items": { "type": "integer" } },
+            "order": strings(),
+            "accounts": { "type": "object", "additionalProperties": { "$ref": "#/$defs/account" } },
+            "vars": { "type": "object" },
+            "env": strings(),
+            "secrets": strings(),
+            "output": text("Where results go"),
+            "timeouts": timeouts,
+            "screenshots": { "enum": ["all", "failures", "none"] },
+            "continueOnFailure": { "type": "boolean" },
+            "failOnAppError": { "type": "boolean" },
+            "includeTags": strings(),
+            "excludeTags": strings(),
+            "platform": { "enum": Workspace::PLATFORMS }
+        },
+        "additionalProperties": false,
+        "$defs": defs()
+    })
+}

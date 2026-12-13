@@ -5,6 +5,7 @@
 
 mod error;
 mod flow;
+pub mod schema;
 mod selector;
 mod step;
 pub mod steps;

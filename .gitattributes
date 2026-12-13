@@ -1,0 +1,2 @@
+# Made by `cargo xtask schema` and compared byte for byte by `cargo xtask check`: LF on every OS.
+schema/*.json text eol=lf

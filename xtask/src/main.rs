@@ -192,6 +192,39 @@ fn check() -> Result<()> {
     // The end-to-end tests start the fake app as a program, so build every binary first.
     run("build", &["build", "--workspace", "--quiet"])?;
     run("tests", &["test", "--workspace", "--quiet"])?;
+    schemas(false)?;
+    Ok(())
+}
+
+/// The JSON Schemas in `schema/`, made by the built `rehearse`: written with
+/// `write`, else compared, so a committed schema is never stale.
+fn schemas(write: bool) -> Result<()> {
+    println!("==> the schemas");
+    let exe = root().join("target").join("debug").join(format!("rehearse{}", std::env::consts::EXE_SUFFIX));
+    if !exe.is_file() {
+        run("build", &["build", "-p", "rehearse-cli", "--quiet"])?;
+    }
+    let dir = root().join("schema");
+    std::fs::create_dir_all(&dir)?;
+    let mut stale = Vec::new();
+    for which in ["flow", "steps", "workspace"] {
+        let out = Command::new(&exe).args(["schema", which]).output()?;
+        if !out.status.success() {
+            bail!("rehearse schema {which} failed");
+        }
+        let file = dir.join(format!("{which}.schema.json"));
+        if write {
+            std::fs::write(&file, &out.stdout)?;
+        } else if std::fs::read(&file).ok().as_deref() != Some(out.stdout.as_slice()) {
+            stale.push(file.display().to_string());
+        }
+    }
+    if !stale.is_empty() {
+        bail!(
+            "these schemas differ from what the code makes: run `cargo xtask schema` and commit them: {}",
+            stale.join(", ")
+        );
+    }
     Ok(())
 }
 
@@ -201,9 +234,10 @@ fn main() -> ExitCode {
         "check" => check(),
         "deps" => dependency_rule(),
         "driver" => driver(),
+        "schema" => schemas(true),
         _ => {
             eprintln!(
-                "usage: cargo xtask <check | deps>\n  check  formatting, the dependency rule, lints, build, tests: what CI runs\n  deps   the dependency rule alone"
+                "usage: cargo xtask <check | deps | driver | schema>\n  check   formatting, the dependency rule, lints, build, tests, and that schema/ is up to date\n  deps    the dependency rule alone\n  driver  the Dart driver, and the example app's flows end to end (needs Flutter)\n  schema  writes schema/*.json from the code"
             );
             return ExitCode::from(2);
         }
