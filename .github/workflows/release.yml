@@ -1,0 +1,157 @@
+# A release, from a tag `vX.Y.Z`: `rehearse` built for each OS, signed where
+# the certificates are given, with checksums and a provenance attestation of
+# the build that made them, as a draft GitHub release a maintainer publishes;
+# then `rehearse_driver` on pub.dev, the same version.
+#
+# The tag's version must be the workspace's (Cargo.toml) and the driver's
+# (packages/rehearse_driver/pubspec.yaml), and the driver must be publishable
+# (no `publish_to: none`). Signing runs only when its secrets are set:
+#   Windows  WINDOWS_CERTIFICATE (a base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
+#   macOS    APPLE_CERTIFICATE (a base64 .p12), APPLE_CERTIFICATE_PASSWORD,
+#            APPLE_SIGNING_IDENTITY, and for notarizing APPLE_ID,
+#            APPLE_TEAM_ID, APPLE_APP_PASSWORD
+# Publishing to pub.dev uses GitHub's OIDC token: enable automated
+# publishing for this repo on pub.dev, with the tag pattern `v{{version}}`.
+# Actions are pinned to a commit, with the release they are in beside it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        name: The tag, the workspace and the driver say one version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          driver=$(sed -n 's/^version: *//p' packages/rehearse_driver/pubspec.yaml)
+          echo "tag $tag, Cargo.toml $cargo, rehearse_driver $driver"
+          if [ "$tag" != "$cargo" ] || [ "$tag" != "$driver" ]; then
+            echo "::error::the tag, Cargo.toml and the driver's pubspec.yaml must give one version"; exit 1
+          fi
+          if grep -q '^publish_to: *none' packages/rehearse_driver/pubspec.yaml; then
+            echo "::error::packages/rehearse_driver/pubspec.yaml has publish_to: none; remove it to release"; exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: versions
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, archive: tar.gz }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, archive: zip }
+          - { os: macos-latest, target: aarch64-apple-darwin, archive: tar.gz }
+          - { os: macos-latest, target: x86_64-apple-darwin, archive: tar.gz }
+    runs-on: ${{ matrix.os }}
+    env:
+      NAME: rehearse-${{ needs.versions.outputs.version }}-${{ matrix.target }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked -p rehearse-cli --target ${{ matrix.target }}
+        shell: bash
+
+      - name: Sign (Windows)
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP cert.pfx
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 "target/${{ matrix.target }}/release/rehearse.exe"
+          Remove-Item $pfx
+
+      - name: Sign and notarize (macOS)
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          rm "$RUNNER_TEMP/cert.p12"
+          bin="target/${{ matrix.target }}/release/rehearse"
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$bin"
+          if [ -n "$APPLE_ID" ]; then
+            ditto -c -k --keepParent "$bin" "$RUNNER_TEMP/notarize.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          fi
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p "dist/$NAME"
+          cp README.md LICENSE* "dist/$NAME/" 2>/dev/null || true
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/rehearse.exe" "dist/$NAME/"
+            (cd dist && 7z a -tzip "$NAME.zip" "$NAME" > /dev/null)
+          else
+            cp "target/${{ matrix.target }}/release/rehearse" "dist/$NAME/"
+            tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          path: dist/${{ env.NAME }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    needs: [versions, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum rehearse-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/rehearse-*
+      - name: A draft release, for a maintainer to read and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Rehearse ${{ needs.versions.outputs.version }}" \
+            --notes "rehearse ${{ needs.versions.outputs.version }}, and rehearse_driver ${{ needs.versions.outputs.version }} on pub.dev. Check a download with SHA256SUMS, and its build with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`."
+
+  driver:
+    needs: release
+    permissions:
+      id-token: write
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+    with:
+      working-directory: packages/rehearse_driver
