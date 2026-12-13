@@ -126,6 +126,9 @@ fn desktop() -> &'static str {
 fn driver() -> Result<()> {
     const PACKAGE: &str = "packages/rehearse_driver";
     const EXAMPLE: &str = "packages/rehearse_driver/example";
+    // On a fresh clone (CI, a new machine) nothing is fetched yet.
+    flutter("the driver's packages", "flutter", PACKAGE, &["pub", "get"])?;
+    flutter("the example's packages", "flutter", EXAMPLE, &["pub", "get"])?;
     flutter("the driver's formatting", "dart", PACKAGE, &["format", "--set-exit-if-changed", "--output=none", "."])?;
     flutter("the driver's analysis", "flutter", PACKAGE, &["analyze"])?;
     flutter("the driver's unit tests", "flutter", PACKAGE, &["test"])?;

@@ -28,7 +28,11 @@ impl Sink for JsonlSink {
 /// A relative path of plain parts, joined to `root`: never above it, never absolute.
 pub fn safe_relative(root: &Path, relative: &str) -> Option<PathBuf> {
     let p = Path::new(relative);
-    let plain = !relative.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)));
+    // A drive (`C:`) or a backslash means nothing special on Unix, but would on
+    // Windows: refused everywhere, so a flow is as safe on one OS as another.
+    let plain = !relative.is_empty()
+        && !relative.contains([':', '\\'])
+        && p.components().all(|c| matches!(c, Component::Normal(_)));
     plain.then(|| root.join(p))
 }
 
@@ -83,7 +87,7 @@ mod tests {
         let mut s = ArtifactSink::new(dir.path());
         s.event(&art("01-a/failures/001/log.txt")).unwrap();
         assert!(dir.path().join("01-a/failures/001/log.txt").is_file());
-        for bad in ["../x", "/etc/x", "a/../../x", "C:/x", "", "./x"] {
+        for bad in ["../x", "/etc/x", "a/../../x", "C:/x", "", "./x", r"a\..\..\x", "c:x"] {
             assert!(s.event(&art(bad)).is_err(), "{bad}");
         }
     }
