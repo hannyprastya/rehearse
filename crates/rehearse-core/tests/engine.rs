@@ -1348,6 +1348,15 @@ steps:
   - { on: till, tap: { id: signIn } }
   - { on: team, tap: { id: signIn } }
 ";
+    // Nor for a flow that names no device at all.
+    let plain = "name: One phone
+app: { android: { apk: t.apk, package: dev.till } }
+steps:
+  - tap: { id: signIn }
+";
+    let c = run_on(&engine, plain, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    assert!(c.failure_message().contains("any of emulator-5554, emulator-5556"), "{}", c.failure_message());
     let c = run_on(&engine, yaml, &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Error]);
     let m = c.failure_message();

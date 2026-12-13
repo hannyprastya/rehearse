@@ -688,7 +688,8 @@ impl std::fmt::Display for Choice {
 
 /// The device a flow runs on: one that can run all its apps, on the platform
 /// asked for. With none asked for, the platform must be the only one that fits;
-/// the run never guesses between, say, this desktop and an attached phone.
+/// the run never guesses between, say, this desktop and an attached phone, nor
+/// between two phones.
 pub fn choose_device(
     devices: &[Arc<dyn Device>],
     flow: &rehearse_flow::Flow,
@@ -701,7 +702,18 @@ pub fn choose_device(
         .collect();
     let mut platforms: Vec<&str> = fits.iter().map(|d| d.platform()).collect();
     platforms.dedup();
+    // Several phones or simulators of one platform: one of them may be a person's own.
+    let serials: Vec<&str> = fits.iter().filter_map(|d| d.serial()).collect();
     match (fits.first(), platforms.len()) {
+        (Some(d), 1) if serials.len() > 1 => Err(Choice::Ambiguous(format!(
+            "this flow can run on any of {}: {}, or name a device under the flow's `devices:` and give \
+             --device NAME=SERIAL",
+            serials.join(", "),
+            match d.chosen_by() {
+                Some(variable) => format!("set {variable} to one of them"),
+                None => "leave only one attached".into(),
+            }
+        ))),
         (Some(d), 1) => Ok((*d).clone()),
         (Some(_), _) => Err(Choice::Ambiguous(format!(
             "this flow can run on {} here: choose one with --platform, or with `platform:` in {}",
