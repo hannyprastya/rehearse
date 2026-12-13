@@ -294,7 +294,9 @@ async fn an_app_that_crashes_ends_the_flow_as_crashed() {
     });
     let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 1s\n  - see: { id: pin }\n"), &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Crashed], "{}", c.failure_message());
-    assert!(c.failure_message().contains("process ended"), "{}", c.failure_message());
+    let msg = c.failure_message();
+    // Caught while the wait went on (its connection gone), or at the next step (its process ended).
+    assert!(msg.contains("went while the step waited") || msg.contains("process ended"), "{msg}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1151,4 +1153,51 @@ async fn over_mcp_a_request_reaches_only_this_machine_and_hosts_the_files_name()
     );
     let c = run(&r, &named, &o).await;
     assert!(c.failure_message().starts_with("http_failed:"), "{}", c.failure_message());
+}
+
+// While a step waits, the apps are watched.
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_hangs_while_a_step_waits_is_told_at_once() {
+    let r = rig();
+    let drivers = r.drivers.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if let Some(d) = drivers.lock().unwrap().get("app") {
+            d.set_faults(Faults { hung: true, ..Default::default() });
+        }
+    });
+    let started = tokio::time::Instant::now();
+    let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 60s\n  - see: { id: pin }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Hung], "{}", c.failure_message());
+    assert!(c.failure_message().contains("while the step waited"), "{}", c.failure_message());
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "told within seconds, not after the minute: {:?}",
+        started.elapsed()
+    );
+    let steps = c.steps();
+    assert_eq!(steps[1].1, "wait");
+    assert_eq!(steps[1].3, Some(ErrorCode::AppHung), "the wait itself fails");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_whose_connection_goes_while_a_step_waits_is_crashed() {
+    let r = rig();
+    let drivers = r.drivers.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if let Some(d) = drivers.lock().unwrap().get("app") {
+            d.set_faults(Faults { crashed: true, ..Default::default() });
+        }
+    });
+    let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 60s\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Crashed], "{}", c.failure_message());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_with_healthy_apps_just_waits() {
+    let r = rig();
+    let c = run(&r, &flow("  - wait: 5s\n  - see: { id: pin }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
 }

@@ -175,6 +175,18 @@ impl FlowRun<'_> {
                 let budget = step.settle.unwrap_or(self.opts.workspace.timeouts.settle).0;
                 unsettled = !self.settle(&name, budget).await?;
             }
+            // A step that waits without touching an app (a pause, a command, a
+            // request asked again) watches the apps meanwhile, so one that hangs
+            // or ends is told at once, not at the next step that touches it.
+            if matches!(step.kind, StepKind::Wait(_) | StepKind::Run(_) | StepKind::Http(_)) {
+                let watched = self.watched();
+                if !watched.is_empty() {
+                    return tokio::select! {
+                        r = crate::steps::execute(self, step, &path) => r,
+                        f = watch(watched) => Err(f),
+                    };
+                }
+            }
             crate::steps::execute(self, step, &path).await
         }
         .await;
@@ -581,6 +593,48 @@ impl FlowRun<'_> {
         }
         if alive {
             self.take_screenshot(step, path, &format!("{dir}/screen.png")).await;
+        }
+    }
+}
+
+/// How often a step that waits pings the apps, and how long an app may take to answer.
+const PING_EVERY: Duration = Duration::from_secs(1);
+
+impl FlowRun<'_> {
+    /// The apps to watch while a step waits: running, connected, and not the device's own screens.
+    fn watched(&self) -> Vec<(String, Arc<dyn Driver>)> {
+        self.apps
+            .iter()
+            .filter(|(name, a)| name.as_str() != SYSTEM && a.stopped.is_none() && a.driver.is_connected())
+            .map(|(name, a)| (name.clone(), a.driver.clone()))
+            .collect()
+    }
+}
+
+/// Pings each app once a second, for as long as it is polled; ends only when
+/// one has hung (no answer in [`CALL_LIMIT`]) or its connection has gone.
+async fn watch(apps: Vec<(String, Arc<dyn Driver>)>) -> Failure {
+    loop {
+        tokio::time::sleep(PING_EVERY).await;
+        for (name, d) in &apps {
+            match tokio::time::timeout(CALL_LIMIT, d.ping()).await {
+                Err(_) => {
+                    return fail(
+                        ErrorCode::AppHung,
+                        format!(
+                            "app `{name}` stopped answering while the step waited: no reply in {}s",
+                            CALL_LIMIT.as_secs()
+                        ),
+                    );
+                }
+                Ok(Err(e)) if !d.is_connected() => {
+                    return fail(
+                        ErrorCode::AppCrashed,
+                        format!("app `{name}` went while the step waited: {}", e.message),
+                    );
+                }
+                Ok(_) => {}
+            }
         }
     }
 }
