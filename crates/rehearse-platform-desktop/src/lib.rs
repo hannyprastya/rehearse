@@ -127,15 +127,15 @@ fn protected(base: &Path) -> Vec<PathBuf> {
 }
 
 #[derive(Debug)]
-struct DesktopRunning {
-    pid: Option<u32>,
-    child: Mutex<Option<Child>>,
-    output: Arc<Mutex<VecDeque<String>>>,
+pub(crate) struct DesktopRunning {
+    pub(crate) pid: Option<u32>,
+    pub(crate) child: Mutex<Option<Child>>,
+    pub(crate) output: Arc<Mutex<VecDeque<String>>>,
 }
 
 const KEEP_LINES: usize = 5000;
 
-fn read_output(child: &mut Child, output: &Arc<Mutex<VecDeque<String>>>) {
+pub(crate) fn read_output(child: &mut Child, output: &Arc<Mutex<VecDeque<String>>>) {
     let push = |o: Arc<Mutex<VecDeque<String>>>, line: String| {
         let mut q = lock(&o);
         if q.len() == KEEP_LINES {
@@ -274,6 +274,8 @@ impl Device for Desktop {
         Ok(Box::new(DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output }))
     }
 }
+
+pub mod web;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

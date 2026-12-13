@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'errors.dart';
+import 'socket.dart';
 import 'protocol.dart' as p;
 
 /// Answers one request. Returns the result; throws [DriverException],
@@ -18,17 +18,13 @@ typedef Handler = Future<Object?> Function(String method, Object? params, int id
 final class Connection {
   Connection(this._socket);
 
-  final WebSocket _socket;
+  final DriverSocket _socket;
 
-  /// Opens the socket. [client] is the HTTP client to open it with: the
-  /// driver makes its own before the app starts, so no override the app
-  /// installs can touch the driver's connection.
-  static Future<Connection> open(Uri uri, {HttpClient? client}) async {
-    final socket = await WebSocket.connect(uri.toString(), customClient: client);
-    return Connection(socket);
-  }
+  /// Opens the socket. The driver opens it before the app starts, so no
+  /// override the app installs can touch the driver's connection.
+  static Future<Connection> open(Uri uri) async => Connection(await DriverSocket.connect(uri));
 
-  bool get isOpen => _socket.readyState == WebSocket.open;
+  bool get isOpen => _socket.isOpen;
 
   void notify(p.DriverEvent event) => _send(p.RpcMessage.notification(event.method, event.params));
 
@@ -36,18 +32,21 @@ final class Connection {
   /// the PNG. The request's answer must follow it.
   void picture(int id, Uint8List png) {
     final frame = Uint8List(p.screenshotIdBytes + png.length);
-    ByteData.sublistView(frame).setUint64(0, id);
+    // As two 32-bit halves: JavaScript, where a web app runs, has no 64-bit accessor.
+    ByteData.sublistView(frame)
+      ..setUint32(0, id ~/ 0x100000000)
+      ..setUint32(4, id % 0x100000000);
     frame.setRange(p.screenshotIdBytes, frame.length, png);
-    if (isOpen) _socket.add(frame);
+    if (isOpen) _socket.addBytes(frame);
   }
 
   void _send(p.RpcMessage message) {
-    if (isOpen) _socket.add(jsonEncode(message.toJson()));
+    if (isOpen) _socket.addText(jsonEncode(message.toJson()));
   }
 
   /// Answers requests until the runner closes the socket.
   Future<void> serve(Handler handle) async {
-    await for (final data in _socket) {
+    await for (final data in _socket.messages) {
       if (data is! String) continue;
       final p.RpcMessage message;
       try {

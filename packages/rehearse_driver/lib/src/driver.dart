@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +12,7 @@ import 'connection.dart';
 import 'errors.dart';
 import 'launch.dart';
 import 'network.dart';
+import 'platform.dart';
 import 'protocol.dart' as p;
 import 'surface.dart';
 
@@ -52,8 +52,8 @@ abstract final class RehearseDriver {
   /// The app's main must initialize Flutter's binding, if it does so itself,
   /// before its first `await`.
   static Future<void> run(Function main, {List<String> args = const [], TextsCallback? texts}) async {
-    var read = readLaunch(Platform.environment, args);
-    if (read.settings == null && read.problem == null && Platform.isAndroid) {
+    var read = readLaunch(launchValues(), args);
+    if (read.settings == null && read.problem == null && runsOnAndroid) {
       // On Android the settings come in the launching intent, through the
       // driver's Android part.
       final intent = await askAndroid();
@@ -103,10 +103,9 @@ final class _Driver with WidgetsBindingObserver {
   ui.ErrorCallback? _platformHook;
 
   Future<void> start(Function main, List<String> args) async {
-    // The driver's own client, made here, outside the gates and before the
-    // app runs, so nothing the app installs can touch its connection.
-    final client = HttpClient();
-    final connecting = _connect(client);
+    // The driver's own connection, opened here, outside the gates and before
+    // the app runs, so nothing the app installs can touch it.
+    final connecting = _connect();
 
     _network.runGated(
       () => runZoned(
@@ -151,11 +150,11 @@ final class _Driver with WidgetsBindingObserver {
     _semantics?.dispose();
   }
 
-  Future<Connection?> _connect(HttpClient client) async {
+  Future<Connection?> _connect() async {
     Object? last;
     for (var attempt = 0; attempt < 3; attempt++) {
       try {
-        return await Connection.open(_settings.dialUri, client: client);
+        return await Connection.open(_settings.dialUri);
       } catch (e) {
         last = e;
         await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -267,7 +266,7 @@ final class _Driver with WidgetsBindingObserver {
       driver: 'rehearse_driver',
       version: RehearseDriver.version,
       protocols: const [p.protocolVersion],
-      platform: Platform.operatingSystem,
+      platform: platformName,
       locale: _locale().toLanguageTag(),
       screen: p.Size(view.physicalSize.width, view.physicalSize.height, view.devicePixelRatio),
       abilities: [

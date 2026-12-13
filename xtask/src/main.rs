@@ -135,6 +135,12 @@ fn driver() -> Result<()> {
     flutter("the example's analysis", "flutter", EXAMPLE, &["analyze"])?;
     let build = ["build", desktop(), "-t", "lib/main_rehearse.dart"];
     flutter("the example, built with the driver", "flutter", EXAMPLE, &build)?;
+    flutter(
+        "the example, built for the web with the driver",
+        "flutter",
+        EXAMPLE,
+        &["build", "web", "-t", "lib/main_rehearse.dart"],
+    )?;
     let android = android_device();
     let mut tests = vec!["test", "-p", "rehearse-cli", "--test", "flutter", "--", "--ignored"];
     if android {

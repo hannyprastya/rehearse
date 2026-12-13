@@ -216,7 +216,7 @@ impl Workspace {
     }
 
     /// The platforms an app can have a build for.
-    pub const PLATFORMS: &'static [&'static str] = &["windows", "macos", "linux", "android"];
+    pub const PLATFORMS: &'static [&'static str] = &["windows", "macos", "linux", "android", "web"];
 }
 
 #[cfg(test)]

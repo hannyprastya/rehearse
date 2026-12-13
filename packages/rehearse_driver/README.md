@@ -26,7 +26,7 @@ void main(List<String> args) => RehearseDriver.run(app.main, args: args);
 Build from it, and point a flow at the build:
 
 ```sh
-flutter build windows -t lib/main_rehearse.dart
+flutter build windows -t lib/main_rehearse.dart   # or linux, macos, apk; or web, which runs in headless Chrome
 ```
 
 ```yaml

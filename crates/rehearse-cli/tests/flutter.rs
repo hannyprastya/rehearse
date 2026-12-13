@@ -69,6 +69,17 @@ fn the_example_flows_pass() {
 }
 
 #[test]
+#[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
+fn web_the_example_flows_pass() {
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the web flows were not run");
+        return;
+    }
+    assert!(example().join("build/web/index.html").is_file(), "the web build is missing: run `cargo xtask driver`");
+    the_example_flows_pass_on("web");
+}
+
+#[test]
 #[ignore = "needs the example's APK and an Android device or emulator: cargo xtask driver"]
 fn android_the_example_flows_pass() {
     let _device = device();

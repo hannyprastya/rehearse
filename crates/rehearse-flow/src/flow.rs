@@ -168,6 +168,9 @@ pub struct AppSpec {
     pub linux: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub android: Option<AndroidBuild>,
+    /// A web build: the folder `flutter build web` made (with its `index.html`), or an address it is served at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<String>,
     /// The app's own arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<Text>,
@@ -216,6 +219,9 @@ impl AppSpec {
         }
         if self.android.is_some() {
             p.push("android");
+        }
+        if self.web.is_some() {
+            p.push("web");
         }
         p
     }
@@ -377,7 +383,7 @@ impl Flow {
         }
         for (name, app) in &apps {
             if app.platforms().is_empty() {
-                return Err(format!("app `{name}` has no build: give `windows`, `macos`, `linux` or `android`"));
+                return Err(format!("app `{name}` has no build: give `windows`, `macos`, `linux`, `android` or `web`"));
             }
             if let Some(d) = &app.device {
                 if !self.devices.contains_key(d) {

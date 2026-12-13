@@ -13,6 +13,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # The browser's WebSocket and page, for a web app (lib/src/*_web.dart).
+  web: ^1.1.0
 
 dev_dependencies:
   flutter_test:

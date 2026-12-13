@@ -111,6 +111,10 @@
           "description": "The app's translation files, as a pattern: lib/l10n/*.arb",
           "type": "string"
         },
+        "web": {
+          "description": "A web build: the folder `flutter build web` made, or the address it is served at",
+          "type": "string"
+        },
         "windows": {
           "description": "The executable",
           "type": "string"
@@ -146,7 +150,8 @@
                 "windows",
                 "macos",
                 "linux",
-                "android"
+                "android",
+                "web"
               ]
             },
             "see": {
@@ -5218,7 +5223,8 @@
         "windows",
         "macos",
         "linux",
-        "android"
+        "android",
+        "web"
       ]
     },
     "reverse": {

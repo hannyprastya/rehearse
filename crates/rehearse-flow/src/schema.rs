@@ -321,6 +321,7 @@ fn defs() -> Value {
             "macos": text("The executable"),
             "linux": text("The executable"),
             "android": android,
+            "web": text("A web build: the folder `flutter build web` made, or the address it is served at"),
             "args": strings(),
             "texts": text("The app's translation files, as a pattern: lib/l10n/*.arb"),
             "data": { "type": "object", "additionalProperties": strings() },

@@ -7,24 +7,19 @@
 // Android, two buttons make the system show its own screens over the app:
 // the camera permission's dialog, and the prompt for the device's PIN.
 
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+
+import 'backend.dart';
 
 /// The PIN that signs in.
 const pin = '1234';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final backend = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-  backend.listen((request) {
-    request.response
-      ..headers.contentType = ContentType.json
-      ..write('{"synced": true}')
-      ..close();
-  });
-  runApp(ExampleApp(backend: Uri.parse('http://127.0.0.1:${backend.port}/sync')));
+  runApp(ExampleApp(backend: await startBackend()));
 }
 
 class ExampleApp extends StatefulWidget {
@@ -161,17 +156,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> sync() async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final response = await (await client.getUrl(widget.backend)).close();
-      await response.drain<void>();
+      await http.get(widget.backend).timeout(const Duration(seconds: 5));
       debugPrint('synced');
       setState(() => syncState = 'Synced');
-    } on IOException catch (e) {
+    } catch (e) {
       debugPrint('sync failed: offline ($e)');
       setState(() => syncState = 'Offline');
-    } finally {
-      client.close();
     }
   }
 
@@ -233,7 +224,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
-              if (Platform.isAndroid)
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Wrap(

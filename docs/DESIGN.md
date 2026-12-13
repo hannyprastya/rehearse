@@ -143,6 +143,16 @@ void main(List<String> args) {
 - **Logs and errors.** What the app prints reaches the driver through its zone (while a runner listens, the driver sends it there instead of to the console, which the core also reads, so no line is counted twice), and uncaught errors through Flutter's error hooks, which the driver wraps without replacing whatever the app installs (Crashlytics, Sentry). The core also reads the app's own output (a desktop app's stdout and stderr; `logcat` for an Android app), which is where a native crash shows. All of it lands in the report beside the step it came during. An uncaught error is noted on its step; it fails the step only when the workspace sets `failOnAppError: true`.
 - **Words to keys.** See `t` under Selectors: the core reads the app's translation files, so the driver needs nothing for it. An app whose words come at run time passes `texts: (key) => …` to `RehearseDriver.run`, and the driver answers for it.
 
+### The Web
+
+A Flutter web build runs in a browser on this machine: `web: build/web` in the app's block (the folder `flutter build web --target lib/main_rehearse.dart` makes), or the address it is already served at. `--platform web` picks it when an app has other builds too.
+
+- **Where it runs.** Chrome, else Edge or Chromium (`REHEARSE_BROWSER` names another), headless unless `REHEARSE_HEADED` is set: a window loses the focus to whatever is clicked meanwhile, and a text field without it takes no typing. Each launch opens a profile of its own, so a flow starts as a first visit (`keepState: true` keeps one profile), and the profile is removed when the app stops. The app's origin is allowed the clipboard in it, as a person would allow it.
+- **Serving.** A folder is served from a free port of this machine's loopback, its files only, `.wasm` and modules with the types a browser asks for; a request for anything else is a 404.
+- **Dialling.** The run's address, token and the app's name come in the page's address (`?REHEARSE_URL=…&REHEARSE_TOKEN=…&REHEARSE_NAME=…`); the runner takes a browser's connection only from a page on this machine. The driver's differences live behind conditional imports, in its socket, its launch settings and its offline switch, so an app's own code needs none of `dart:io` for the driver's sake.
+- **Offline.** `network: offline` wraps the browser's `fetch` and `XMLHttpRequest` (what `package:http`, `dio` and Firebase's web SDK use): while offline, a request fails as a lost network makes it fail. WebSockets the app opens, service workers and requests already under way are not cut.
+- **Not on the web, yet:** `system:` steps (a browser outside driver), `window` (the page is 1280 by 900), video, and the device steps.
+
 ## The Protocol
 
 JSON-RPC 2.0 over a WebSocket, one connection per app, versioned (`rehearse/1`). The app opens the socket; the runner makes the calls; the driver sends notifications. The messages are kept as shared vectors (`crates/rehearse-protocol/vectors/*.json`) that the Rust crates and the Dart driver both test against, so the two ends can't drift.

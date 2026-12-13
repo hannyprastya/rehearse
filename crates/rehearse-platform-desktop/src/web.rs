@@ -1,0 +1,348 @@
+//! A web app, in a browser on this machine: its build served from a folder
+//! on a port of this machine's loopback, and opened in Chrome (or Edge,
+//! Chromium) with a profile of its own, the run's settings in the page's
+//! address for the driver to read.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use rehearse_flow::AppSpec;
+use rehearse_ports::{Device, DeviceError, Launch, Running};
+use rehearse_protocol::launch;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+use crate::DesktopRunning;
+
+/// The browser web apps open in, when this machine has one.
+pub fn find_browser() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("REHEARSE_BROWSER").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(base) = std::env::var_os(var).map(PathBuf::from) {
+                candidates.push(base.join("Google/Chrome/Application/chrome.exe"));
+                candidates.push(base.join("Chromium/Application/chrome.exe"));
+                candidates.push(base.join("Microsoft/Edge/Application/msedge.exe"));
+            }
+        }
+    } else if cfg!(target_os = "macos") {
+        candidates.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into());
+        candidates.push("/Applications/Chromium.app/Contents/MacOS/Chromium".into());
+        candidates.push("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge".into());
+    } else {
+        for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"] {
+            if let Ok(p) = rehearse_process::resolve(name, Path::new(".")) {
+                candidates.push(p);
+            }
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// A browser, for web apps.
+#[derive(Debug)]
+pub struct Web {
+    browser: PathBuf,
+}
+
+impl Web {
+    pub fn new(browser: PathBuf) -> Self {
+        Self { browser }
+    }
+
+    /// The profile an app's browser keeps: a new one each launch, so a flow
+    /// starts as a first visit; one that lasts for `keepState`.
+    fn profile(&self, name: &str, keep: bool) -> PathBuf {
+        let root = std::env::temp_dir().join("rehearse-browser");
+        if keep {
+            return root.join(format!("kept-{name}"));
+        }
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        root.join(format!("{name}-{stamp}"))
+    }
+}
+
+/// The page to open: the app's address, the run's settings added to its query.
+pub fn page_address(base: &str, l: &Launch) -> String {
+    let enc = |s: &str| {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect::<String>()
+    };
+    let mut query = vec![
+        format!("{}={}", launch::URL, enc(&l.endpoint.url)),
+        format!("{}={}", launch::TOKEN, enc(&l.endpoint.token)),
+        format!("{}={}", launch::NAME, enc(&l.name)),
+    ];
+    if let Some(locale) = &l.locale {
+        query.push(format!("REHEARSE_LOCALE={}", enc(locale)));
+    }
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}{}", query.join("&"))
+}
+
+/// The origin of an address: `http://127.0.0.1:5000`.
+pub fn origin_of(address: &str) -> String {
+    let (scheme, rest) = address.split_once("://").unwrap_or(("http", address));
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    format!("{scheme}://{host}")
+}
+
+/// Grants the app's origin what a person would allow by hand, in a new
+/// profile's preferences: reading and writing the clipboard. A profile kept
+/// from before keeps what it has.
+fn grant(profile: &Path, origin: &str) -> std::io::Result<()> {
+    let prefs = profile.join("Default").join("Preferences");
+    if prefs.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(prefs.parent().unwrap_or(profile))?;
+    let origin = origin.replace(['"', '\\'], "");
+    let text = format!(
+        r#"{{"profile":{{"content_settings":{{"exceptions":{{"clipboard":{{"{origin},*":{{"setting":1}}}}}}}}}}}}"#
+    );
+    std::fs::write(prefs, text)
+}
+
+/// The content type a file is served with: a browser refuses a `.wasm` or a
+/// module served as anything else.
+pub fn content_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "wasm" => "application/wasm",
+        "json" => "application/json",
+        "css" => "text/css",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "otf" => "font/otf",
+        "ttf" => "font/ttf",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The file a request's path names under `root`, if it names one there.
+pub fn file_for(root: &Path, request_path: &str) -> Option<PathBuf> {
+    let path = request_path.split(['?', '#']).next().unwrap_or("/");
+    let mut out = root.to_path_buf();
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        if part == "." || part == ".." || part.contains(['\\', ':']) {
+            return None;
+        }
+        out.push(part);
+    }
+    if out.is_dir() {
+        out.push("index.html");
+    }
+    out.is_file().then_some(out)
+}
+
+/// Serves `root` on a free port of this machine's loopback, until the task is aborted.
+async fn serve(root: PathBuf) -> std::io::Result<(u16, tokio::task::JoinHandle<()>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { return };
+            let root = root.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let mut first = head.lines().next().unwrap_or("").split_whitespace();
+                let (method, path) = (first.next().unwrap_or(""), first.next().unwrap_or("/"));
+                let reply = match (method, file_for(&root, path)) {
+                    ("GET" | "HEAD", Some(file)) => match tokio::fs::read(&file).await {
+                        Ok(body) => (200, content_type(&file), body),
+                        Err(_) => (500, "text/plain", b"can't read the file".to_vec()),
+                    },
+                    ("GET" | "HEAD", None) => (404, "text/plain", b"not found".to_vec()),
+                    _ => (405, "text/plain", b"only GET".to_vec()),
+                };
+                let (status, kind, body) = reply;
+                let reason = match status {
+                    200 => "OK",
+                    404 => "Not Found",
+                    405 => "Method Not Allowed",
+                    _ => "Internal Server Error",
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} {reason}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\ncache-control: no-store\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                if method != "HEAD" {
+                    let _ = stream.write_all(&body).await;
+                }
+            });
+        }
+    });
+    Ok((port, task))
+}
+
+/// A web app open in its browser: the browser's process, and the server of its build.
+#[derive(Debug)]
+struct WebRunning {
+    browser: DesktopRunning,
+    server: Option<tokio::task::JoinHandle<()>>,
+    /// A profile made for this launch alone, removed when it stops.
+    profile: Option<PathBuf>,
+}
+
+#[async_trait]
+impl Running for WebRunning {
+    fn pid(&self) -> Option<u32> {
+        self.browser.pid
+    }
+
+    async fn exited(&self) -> Option<String> {
+        self.browser.exited().await.map(|why| format!("the browser closed ({why})"))
+    }
+
+    async fn stop(&self) -> Result<(), DeviceError> {
+        let r = self.browser.stop().await;
+        if let Some(s) = &self.server {
+            s.abort();
+        }
+        if let Some(p) = &self.profile {
+            // The browser may hold its files a moment after it ends.
+            for _ in 0..10 {
+                if std::fs::remove_dir_all(p).is_ok() || !p.exists() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+        }
+        r
+    }
+
+    fn take_output(&self) -> Vec<String> {
+        self.browser.take_output()
+    }
+}
+
+#[async_trait]
+impl Device for Web {
+    fn platform(&self) -> &str {
+        "web"
+    }
+
+    fn can_run(&self, app: &AppSpec) -> bool {
+        app.web.is_some()
+    }
+
+    /// Nothing to clear: each launch opens a profile of its own, a first visit
+    /// (`keepState` keeps one profile instead).
+    async fn clear_state(&self, _app: &AppSpec, _base: &Path) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
+        let build = app.web.as_deref().ok_or_else(|| DeviceError("the app has no web build".into()))?;
+        let (base, server) = if build.starts_with("http://") || build.starts_with("https://") {
+            (build.to_string(), None)
+        } else {
+            let root = if Path::new(build).is_absolute() { PathBuf::from(build) } else { l.base.join(build) };
+            if !root.join("index.html").is_file() {
+                return Err(DeviceError(format!(
+                    "the app's web build is not at {}: build it with `flutter build web --target lib/main_rehearse.dart`",
+                    root.display()
+                )));
+            }
+            let (port, task) = serve(root).await.map_err(|e| DeviceError(format!("serving the web build: {e}")))?;
+            (format!("http://127.0.0.1:{port}/"), Some(task))
+        };
+        let page = page_address(&base, l);
+        let profile = self.profile(&l.name, app.keep_state);
+        grant(&profile, &origin_of(&base)).map_err(|e| DeviceError(format!("preparing the browser's profile: {e}")))?;
+        let mut args = vec![
+            format!("--user-data-dir={}", profile.display()),
+            "--no-first-run".into(),
+            "--no-default-browser-check".into(),
+            "--disable-extensions".into(),
+            "--disable-features=Translate,PasswordManagerOnboarding".into(),
+            "--window-size=1280,900".into(),
+            // A window behind another still draws, and its timers still run: else a
+            // Flutter frame waiting on the browser never comes, and nothing settles.
+            "--disable-backgrounding-occluded-windows".into(),
+            "--disable-renderer-backgrounding".into(),
+            "--disable-background-timer-throttling".into(),
+        ];
+        // Headless unless a person asks to watch: a window loses the focus to
+        // whatever is clicked meanwhile, and a field without it takes no typing.
+        if std::env::var_os("REHEARSE_HEADED").is_none() {
+            args.push("--headless=new".into());
+        }
+        args.push(format!("--app={page}"));
+        let mut child = rehearse_process::command(&self.browser, &args, &std::env::temp_dir())
+            .spawn()
+            .map_err(|e| DeviceError(format!("{} could not start: {e}", self.browser.display())))?;
+        let output: Arc<Mutex<VecDeque<String>>> = Default::default();
+        crate::read_output(&mut child, &output);
+        let browser = DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output };
+        Ok(Box::new(WebRunning { browser, server, profile: (!app.keep_state).then_some(profile) }))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_names_a_file_under_the_build_and_nothing_outside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+        std::fs::write(dir.path().join("index.html"), "x").unwrap();
+        std::fs::write(dir.path().join("assets/a.wasm"), "x").unwrap();
+        assert_eq!(file_for(dir.path(), "/").unwrap(), dir.path().join("index.html"));
+        assert_eq!(file_for(dir.path(), "/?REHEARSE_URL=x").unwrap(), dir.path().join("index.html"));
+        assert_eq!(file_for(dir.path(), "/assets/a.wasm").unwrap(), dir.path().join("assets/a.wasm"));
+        assert_eq!(file_for(dir.path(), "/../secret"), None);
+        assert_eq!(file_for(dir.path(), "/assets/..\\..\\x"), None);
+        assert_eq!(file_for(dir.path(), "/sync"), None, "missing: a 404");
+        assert_eq!(content_type(Path::new("a.wasm")), "application/wasm");
+    }
+
+    #[test]
+    fn the_runs_settings_go_in_the_page_address() {
+        let endpoint = rehearse_ports::Endpoint { url: "ws://127.0.0.1:4100/".into(), token: "t0 k&".into() };
+        let l =
+            Launch { name: "till".into(), endpoint, args: vec![], base: PathBuf::new(), locale: Some("de-DE".into()) };
+        assert_eq!(
+            page_address("http://127.0.0.1:5000/", &l),
+            "http://127.0.0.1:5000/?REHEARSE_URL=ws%3A%2F%2F127.0.0.1%3A4100%2F&REHEARSE_TOKEN=t0%20k%26&REHEARSE_NAME=till&REHEARSE_LOCALE=de-DE"
+        );
+        assert!(page_address("https://app.example/?x=1", &l).starts_with("https://app.example/?x=1&REHEARSE_URL="));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod grants {
+    use super::*;
+
+    #[test]
+    fn the_clipboard_allowed_for_the_apps_origin() {
+        assert_eq!(origin_of("http://127.0.0.1:5000/?x=1"), "http://127.0.0.1:5000");
+        assert_eq!(origin_of("https://app.example/path"), "https://app.example");
+        let dir = tempfile::tempdir().unwrap();
+        grant(dir.path(), "http://127.0.0.1:5000").unwrap();
+        let prefs = std::fs::read_to_string(dir.path().join("Default/Preferences")).unwrap();
+        assert_eq!(
+            prefs,
+            r#"{"profile":{"content_settings":{"exceptions":{"clipboard":{"http://127.0.0.1:5000,*":{"setting":1}}}}}}"#
+        );
+    }
+}
