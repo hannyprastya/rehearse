@@ -318,3 +318,29 @@ fn an_agent_over_mcp_explores_the_real_app_and_its_flow_replays() {
     let status = c.child.wait().unwrap();
     assert!(status.success(), "the server ends when its input does");
 }
+
+#[test]
+#[ignore = "needs the example's APK and two Android devices or emulators: cargo xtask driver"]
+fn android_two_people_on_two_phones() {
+    let _device = device();
+    let adb = rehearse_platform_android::Adb::find().expect("adb");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let serials = rt.block_on(adb.devices()).unwrap_or_default();
+    let [first, second, ..] = serials.as_slice() else {
+        eprintln!("note: one Android device attached, so the flow on two phones was not run");
+        return;
+    };
+    let out = tempfile::tempdir().unwrap();
+    let (cashier, manager) = (format!("cashier={first}"), format!("manager={second}"));
+    let output = out.path().to_str().unwrap();
+    let o = rehearse(
+        &example(),
+        &["test", "flows/two-devices", "--device", &cashier, "--device", &manager, "--output", output],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    // Without saying which phone is which, the run asks and starts nothing.
+    let o = rehearse(&example(), &["test", "flows/two-devices", "--output", output]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("could be any of"), "{}", text(&o));
+}

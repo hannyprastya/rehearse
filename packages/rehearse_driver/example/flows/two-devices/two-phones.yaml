@@ -1,0 +1,29 @@
+# Two people on one app, each on their own phone: the same package on two
+# devices, a code read on one and typed on the other. Run with two devices
+# attached, each matched to its name:
+#   rehearse test flows/two-devices --device cashier=emulator-5554 --device manager=emulator-5556
+name: two people on one app, two phones
+tags: [two-devices]
+devices: { cashier: {}, manager: {} }
+apps:
+  cashier:
+    android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+    device: cashier
+  manager:
+    android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+    device: manager
+steps:
+  - on: cashier
+    setText: { id: pin, to: "1234" }
+  - on: cashier
+    read: { id: pin, as: code }
+  - on: manager
+    setText: { id: pin, to: "${code}" }
+  - on: manager
+    see: { id: pin, value: "1234" }
+  - on: manager
+    tap: { id: signIn }
+  - on: manager
+    see: { text: Welcome back }
+  - on: cashier
+    see: { id: pin, value: "1234" }
