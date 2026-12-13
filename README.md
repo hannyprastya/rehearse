@@ -207,16 +207,6 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 
 `cargo xtask driver` runs the example's flows end to end on Windows and Linux, and on an Android emulator (API 35); CI is set up to do the same for every change, macOS included.
 
-## What's missing
-
-- Flutter apps only, and only their test builds. Apps not built with Flutter come later, through the same outside driver that answers Android's own screens.
-- No iOS yet, and macOS has never been run.
-- Two people on one app need two devices; one device with two Android users comes later.
-- `${…}` holds a variable or a path into one, not yet a JavaScript expression.
-- Rehearse is pre-1.0: the flow format can still change, and each release will list what did.
-
-The [roadmap](https://github.com/beemata/rehearse/issues/1) lists the rest, each with its own issue.
-
 ## Learn more
 
 - [DESIGN.md](docs/DESIGN.md): what Rehearse does, and why, as built.
