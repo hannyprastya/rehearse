@@ -495,10 +495,15 @@ fn holds_text(body: &str, secret: &str) -> bool {
     body.match_indices(secret).any(|(i, _)| {
         let before = &body[..i];
         let after = &body[i + secret.len()..];
-        let digit_before = before.chars().next_back().is_some_and(|c| c.is_ascii_digit() || c == '.');
-        let digit_after = after.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '.');
-        let number = before.ends_with("\":") || after.trim_start().starts_with("ms");
-        !(digit_before || digit_after || number)
+        let digit = |c: char| c.is_ascii_digit();
+        // A point counts only between digits: one after the secret can end a sentence.
+        let longer = before.ends_with(digit)
+            || after.starts_with(digit)
+            || before.strip_suffix('.').is_some_and(|b| b.ends_with(digit))
+            || after.strip_prefix('.').is_some_and(|a| a.starts_with(digit));
+        let time =
+            after.trim_start().strip_prefix("ms").is_some_and(|a| !a.starts_with(|c: char| c.is_ascii_alphanumeric()));
+        !(longer || time || before.ends_with("\":"))
     })
 }
 
@@ -506,6 +511,8 @@ fn holds_text(body: &str, secret: &str) -> bool {
 fn a_secret_is_found_as_text_and_not_as_a_duration() {
     assert!(holds_text("{\"message\":\"typed 2580\"}", "2580"));
     assert!(holds_text("value=\"2580\"", "2580"));
+    assert!(holds_text("typed 2580. Then Enter", "2580"), "at a sentence's end");
+    assert!(!holds_text("took 1.2580s, or 2580.5", "2580"));
     assert!(!holds_text("{\"durationMs\":2580,\"x\":1}", "2580"));
     assert!(!holds_text("took 2580ms", "2580"));
     assert!(!holds_text("took 2580 ms", "2580"));
