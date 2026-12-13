@@ -171,6 +171,7 @@ impl FlowRun<'_> {
             if needs_app(&step.kind) {
                 let name = self.app_name(step)?;
                 self.check_alive(&name).await?;
+                self.bring_forward(&name).await?;
                 self.check_abilities(&name, &step.kind)?;
                 let budget = step.settle.unwrap_or(self.opts.workspace.timeouts.settle).0;
                 unsettled = !self.settle(&name, budget).await?;
@@ -636,5 +637,24 @@ async fn watch(apps: Vec<(String, Arc<dyn Driver>)>) -> Failure {
                 Ok(_) => {}
             }
         }
+    }
+}
+
+impl FlowRun<'_> {
+    /// Brings the step's app to the front when another one is there: on a
+    /// phone only the app in front draws. A desktop's device does nothing.
+    async fn bring_forward(&mut self, app: &str) -> Result<(), Failure> {
+        let several = self.apps.keys().filter(|k| *k != SYSTEM).count() > 1;
+        if app == SYSTEM || !several || self.front.as_deref() == Some(app) {
+            return Ok(());
+        }
+        let spec = self.flow.all_apps().get(app).map(|s| (*s).clone());
+        let (Some(spec), Ok(device)) = (spec, self.device()) else { return Ok(()) };
+        device
+            .bring_forward(&spec)
+            .await
+            .map_err(|e| fail(ErrorCode::SetupFailed, format!("bringing app `{app}` forward: {e}")))?;
+        self.front = Some(app.to_string());
+        Ok(())
     }
 }

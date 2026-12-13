@@ -536,6 +536,29 @@ impl Device for AndroidDevice {
         }
     }
 
+    /// The launcher's own intent: Android brings the app's task forward, as it is, without starting it again.
+    async fn bring_forward(&self, app: &AppSpec) -> Result<(), DeviceError> {
+        let package = &Self::package(app)?.package;
+        let found = self
+            .shell(&format!(
+                "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {}",
+                shell_quote(package)
+            ))
+            .await?;
+        let activity = parse_activity(&found)
+            .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))?;
+        let out = self
+            .shell(&format!(
+                "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {}",
+                shell_quote(&activity)
+            ))
+            .await?;
+        if out.contains("Error") {
+            return Err(DeviceError(format!("bringing {package} forward: {}", out.trim())));
+        }
+        Ok(())
+    }
+
     async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError> {
         let package = &Self::package(app)?.package;
         let out = self

@@ -77,8 +77,8 @@ pub(super) async fn retry(run: &mut FlowRun<'_>, a: &Retry, path: &[usize]) -> S
     Err(last.unwrap_or_else(|| fail(ErrorCode::Internal, "retry ran nothing")))
 }
 
-pub(super) async fn flow(run: &mut FlowRun<'_>, a: &FlowStep, path: &[usize]) -> StepResult {
-    let (steps, file) = match &a.file {
+pub(super) async fn flow(run: &mut FlowRun<'_>, step: &Step, a: &FlowStep, path: &[usize]) -> StepResult {
+    let (mut steps, file) = match &a.file {
         Some(f) => {
             let loaded = run.load_steps(f)?;
             run.set_defaults(&loaded);
@@ -93,6 +93,13 @@ pub(super) async fn flow(run: &mut FlowRun<'_>, a: &FlowStep, path: &[usize]) ->
             other => crate::vars::from_yaml(other),
         };
         run.vars.set(name, value);
+    }
+    // The steps take the flow step's `on:`, unless they name an app themselves:
+    // one sign-in, called on either app.
+    if let Some(on) = &step.on {
+        for s in steps.iter_mut().filter(|s| s.on.is_none()) {
+            s.on = Some(on.clone());
+        }
     }
     run.called(file.as_deref(), &steps, path.to_vec()).await?;
     Ok(Done::default())

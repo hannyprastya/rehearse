@@ -671,6 +671,11 @@ impl Device for FakeDevice {
         }
     }
 
+    async fn bring_forward(&self, app: &AppSpec) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("front {}", app.desktop_build(&self.platform).unwrap_or("?")));
+        Ok(())
+    }
+
     async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
         lock(&self.log).push(format!("link {link}"));
         Ok(())

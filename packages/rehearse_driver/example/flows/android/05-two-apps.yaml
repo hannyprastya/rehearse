@@ -1,0 +1,27 @@
+# Two apps on one phone: each brought to the front before its steps, so the
+# one a step is on is the one drawing. A code read in one is typed in the
+# other, as two people pass it on. The second app is the same example built
+# under another package (`--android-project-arg=appId=…`).
+name: two apps on one phone, a code passed from one to the other
+apps:
+  first: { android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example } }
+  second: { android: { apk: build/app/outputs/flutter-apk/app-second.apk, package: dev.rehearse.rehearse_example.second } }
+steps:
+  - on: first
+    setText: { id: pin, to: "1234" }
+  - on: first
+    read: { id: pin, as: code }
+  - on: second
+    setText: { id: pin, to: "${code}" }
+  - on: second
+    tap: { id: signIn }
+  - on: second
+    see: { text: Welcome back }
+  - on: first
+    see: { id: pin }
+  - on: first
+    flow: flows/shared/sign-in.yaml
+  - on: second
+    tap: { id: signOut }
+  - on: second
+    see: { id: pin }

@@ -379,7 +379,9 @@ impl Flow {
         }
         let multi = apps.len() > 1;
         for (where_, steps) in [("steps", &self.steps), ("teardown", &self.teardown)] {
-            walk(steps, &mut |step: &Step, n: usize| check_step(step, n, where_, &apps, multi))?;
+            for (i, s) in steps.iter().enumerate() {
+                check_steps_under(s, i + 1, where_, &apps, multi, None)?;
+            }
         }
         if self.steps.is_empty() {
             return Err("a flow needs at least one step".into());
@@ -388,12 +390,31 @@ impl Flow {
     }
 }
 
+/// Checks a step and those it holds; steps a `flow:` step holds take its `on:`.
+fn check_steps_under(
+    step: &Step,
+    n: usize,
+    where_: &str,
+    apps: &BTreeMap<String, &AppSpec>,
+    multi: bool,
+    inherited: Option<&str>,
+) -> Result<(), String> {
+    check_step(step, n, where_, apps, multi, inherited)?;
+    let passes_on =
+        if matches!(step.kind, StepKind::FlowStep(_)) { step.on.as_deref().or(inherited) } else { inherited };
+    for inner in step.kind.inner_steps() {
+        check_steps_under(inner, n, where_, apps, multi, passes_on)?;
+    }
+    Ok(())
+}
+
 fn check_step(
     step: &Step,
     n: usize,
     where_: &str,
     apps: &BTreeMap<String, &AppSpec>,
     multi: bool,
+    inherited: Option<&str>,
 ) -> Result<(), String> {
     let needs_app = !matches!(
         step.kind,
@@ -414,7 +435,7 @@ fn check_step(
                 names.join(", ")
             ))
         }
-        None if multi && needs_app => Err(format!(
+        None if multi && needs_app && inherited.is_none() => Err(format!(
             "{where_} {n} ({}): this flow has several apps, so the step needs `on:` to say which",
             step.kind.verb()
         )),
@@ -423,21 +444,4 @@ fn check_step(
         }
         _ => Ok(()),
     }
-}
-
-/// Visits every step, those held by `repeat` and `retry` included. `n`
-/// counts top-level steps from 1.
-fn walk(steps: &[Step], f: &mut dyn FnMut(&Step, usize) -> Result<(), String>) -> Result<(), String> {
-    fn go(steps: &[Step], n: usize, f: &mut dyn FnMut(&Step, usize) -> Result<(), String>) -> Result<(), String> {
-        for s in steps {
-            f(s, n)?;
-            go(s.kind.inner_steps(), n, f)?;
-        }
-        Ok(())
-    }
-    for (i, s) in steps.iter().enumerate() {
-        f(s, i + 1)?;
-        go(s.kind.inner_steps(), i + 1, f)?;
-    }
-    Ok(())
 }

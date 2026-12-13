@@ -102,6 +102,12 @@ pub trait Device: Send + Sync + fmt::Debug {
     /// the screen lock, the network. Best effort, and harmless when nothing changed.
     async fn restore(&self) {}
 
+    /// Brings a running app to the front, where a phone draws only one app.
+    /// A desktop draws every window: nothing to do.
+    async fn bring_forward(&self, _app: &AppSpec) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
     /// Opens a link on the device, for the app (or the system) to handle: a deep link into the app.
     async fn open_link(&self, _app: &AppSpec, _link: &str) -> Result<(), DeviceError> {
         Err(DeviceError(format!("a {} device can't open links yet", self.platform())))

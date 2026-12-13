@@ -85,6 +85,8 @@ pub(crate) struct FlowRun<'r> {
     pub http: Option<reqwest::Client>,
     /// Accounts signed in this flow, by name.
     pub signed_in: BTreeMap<String, crate::steps::http::Auth>,
+    /// The app last brought to the front (or started).
+    pub front: Option<String>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -192,6 +194,7 @@ impl<'r> FlowRun<'r> {
             permissions: BTreeMap::new(),
             http: None,
             signed_in: BTreeMap::new(),
+            front: None,
         }
     }
 }
@@ -428,6 +431,8 @@ impl FlowRun<'_> {
         });
         let events = driver.events();
         self.apps.insert(name.to_string(), AppRun { driver, running, events, texts, last_tree: None, stopped: None });
+        // What started last is in front.
+        self.front = Some(name.to_string());
         Ok(())
     }
 

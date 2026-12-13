@@ -1201,3 +1201,14 @@ async fn a_wait_with_healthy_apps_just_waits() {
     let c = run(&r, &flow("  - wait: 5s\n  - see: { id: pin }\n"), &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
 }
+
+#[tokio::test]
+async fn the_steps_app_is_brought_forward_only_when_another_is_in_front() {
+    let r = rig();
+    let yaml = "name: Two\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n  - on: b\n    see: { id: pin }\n  - on: a\n    see: { id: pin }\n  - on: a\n    tap: { id: signIn }\n  - on: b\n    see: { id: pin }\n  - system: { key: home }\n    optional: true\n";
+    let c = run(&r, yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let fronts: Vec<String> = r.device.log().into_iter().filter(|l| l.starts_with("front")).collect();
+    // b started last, so it was in front: a comes forward once, then b once.
+    assert_eq!(fronts, ["front a.exe", "front b.exe"]);
+}

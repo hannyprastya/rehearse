@@ -446,3 +446,13 @@ fn what_http_checks() {
     let e = error("name: x\naccounts: { m: { post: a, header: X } }\napp: { windows: a.exe }\nsteps:\n  - wait: 1ms\n");
     assert!(e.contains("give `token` too"), "{e}");
 }
+
+#[test]
+fn steps_a_flow_step_holds_take_its_app() {
+    let base = "name: x\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n";
+    Flow::from_yaml(&format!("{base}  - on: a\n    flow: {{ steps: [ {{ tap: {{ id: x }} }}, {{ repeat: {{ times: 2, steps: [ {{ see: {{ id: y }} }} ] }} }} ] }}\n")).unwrap();
+    let e = error(&format!("{base}  - flow: {{ steps: [ {{ tap: {{ id: x }} }} ] }}\n"));
+    assert!(e.contains("needs `on:`"), "{e}");
+    let e = error(&format!("{base}  - on: a\n    flow: {{ steps: [ {{ on: c, tap: {{ id: x }} }} ] }}\n"));
+    assert!(e.contains("`on: c` names no app"), "an app named inside is still checked: {e}");
+}

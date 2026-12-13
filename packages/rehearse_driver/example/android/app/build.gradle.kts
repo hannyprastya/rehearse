@@ -16,7 +16,9 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "dev.rehearse.rehearse_example"
+        // `flutter build apk --android-project-arg=appId=…` builds the same app
+        // under another package, so two of it can run on one device side by side.
+        applicationId = (project.findProperty("appId") as String?) ?: "dev.rehearse.rehearse_example"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

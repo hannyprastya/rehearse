@@ -138,6 +138,18 @@ fn driver() -> Result<()> {
     let android = android_device();
     let mut tests = vec!["test", "-p", "rehearse-cli", "--test", "flutter", "--", "--ignored"];
     if android {
+        // The same app under another package, for the flow with two apps on one phone.
+        let second = [
+            "build",
+            "apk",
+            "--release",
+            "-t",
+            "lib/main_rehearse.dart",
+            "--android-project-arg=appId=dev.rehearse.rehearse_example.second",
+        ];
+        flutter("the example's second APK, under another package", "flutter", EXAMPLE, &second)?;
+        let apks = root().join(EXAMPLE).join("build/app/outputs/flutter-apk");
+        std::fs::copy(apks.join("app-release.apk"), apks.join("app-second.apk"))?;
         let apk = ["build", "apk", "--release", "-t", "lib/main_rehearse.dart"];
         flutter("the example's APK, built with the driver", "flutter", EXAMPLE, &apk)?;
     } else {
