@@ -22,8 +22,8 @@ If adding one of these means editing a second place by hand, the architecture ha
 The core knows how to run a flow, and knows nothing about Flutter, `adb`, WebSockets or JUnit. Where it needs the outside world it names a contract (a port: a Rust trait), and each piece of the outside world is an adapter that fulfils it. This is the pattern usually called ports and adapters, or hexagonal architecture, and it fits because Rehearse grows by more adapters around one unchanging idea: take a step, on an app, and say what happened.
 
 ```
-                     client (it calls the core)
-                           rehearse-cli
+                     clients (they call the core)
+            rehearse-cli      rehearse-mcp      rehearse-host
                                 │
                                 ▼
                     ┌───────────────────────┐
@@ -60,6 +60,8 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | `rehearse-platform-desktop` | Adapter. This machine as a `Device`: starting an app with its environment, its data folders, its processes | ports, flow, protocol, process |
 | `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, permissions, starting with the run's settings, opening ports, its log, its animations off and back, its screen lock); and, in `system.rs`, UIAutomator as its outside `Driver` | ports, flow, protocol, process |
 | `rehearse-results` | Adapter. `Sink`s that turn the core's events into `run.json`, `events.jsonl`, `junit.xml`, `report.html` and failure bundles | ports, protocol |
+| `rehearse-host` | Client. The session host: a session served on a local socket only its user can open, the client that reaches it, and the `session.json` files that let commands find it | core, flow, ports, protocol |
+| `rehearse-mcp` | Client. The MCP server over stdio: its tools, each a call into a session or a run; the binary hands it a `Workbench` (flows, devices, sinks) | core, flow, ports, protocol |
 | `rehearse-cli` | The `rehearse` binary: reads the command, builds the core with its adapters, prints | everything |
 | `rehearse-fake-app` | For tests, never shipped: a program that reads its launch settings and dials in exactly as an app with the driver does, serving the contract app, and can crash, hang or speak another version on cue | protocol, ports |
 | `xtask` | The repo's own chores, in Rust so they run the same on every OS: `cargo xtask check`, `deps` and `driver` | — |
@@ -100,6 +102,8 @@ docs/
 ```
 rehearse-core/src/
   api.rs          # the one way in: Engine, RunOptions, RunSummary
+  session.rs      # a session: the run held open, taking steps one at a time
+  view.rs         # the compact tree, refs, and the selector written for a ref
   run.rs          # a flow's lifecycle: variables, device, setup, launch, dial-in, steps, teardown, the end
   pipeline.rs     # what happens around every step; waiting for a selector; the failure bundle
   steps/          # how each verb is carried out, a file per family (gesture, input, look, other, system), as in rehearse-flow
@@ -114,14 +118,21 @@ The event types are in `rehearse-ports` (`events.rs`), since sinks are adapters 
 
 ### One Way In
 
-Every client uses the same call, and nothing else of the core is public:
+Every client uses the same calls, and nothing else of the core is public:
 
 ```rust
 let engine = Engine::new(hub, devices);                    // built once, in the binary
 let summary = engine.run_flows(&flows, &options, &mut bus).await;
+
+let session = engine.start_session(source, options, bus).await?;   // rehearse session start, start_app
+session.step(step).await?;                                      // rehearse do, the step tool
+session.tree(app).await?;                                       // compact lines, each element with its ref
+session.screenshot(app, device).await?;
+session.steps().await?;                                         // the record, as a flow
+session.stop().await;
 ```
 
-What it takes and gives is plain data that can be written as JSON, so another client passes the same requests and answers without adding a meaning of its own, and the clients cannot drift apart.
+What it takes and gives is plain data that can be written as JSON, so another client passes the same requests and answers without adding a meaning of its own, and the clients cannot drift apart. A session is the run `run_flows` makes, held by a task that owns it and takes commands over a channel: stopped before its steps, then taking them one at a time through the same pipeline, and ending through the same `finish`. Dropping every handle to it ends it as `stop` would. `view.rs` gives a session its compact tree, its refs, and the selector a ref is written as.
 
 ### A Run Is a Line of Phases
 
@@ -344,7 +355,7 @@ Left out, on purpose:
 3. *The example's flows*, on this desktop and an Android emulator: few, slow, and the proof that the pieces meet.
 
 **Code.**
-- `unsafe` is forbidden except in platform crates, where each use says why.
+- `unsafe` is denied everywhere by the workspace's lints. Code that must call the operating system directly allows it in one module, saying why at each use: today one call, in `rehearse-process`, which stops Windows passing a caller's pipes to a session host it starts.
 - Public items are few: a crate's `lib.rs` re-exports what it offers, and the rest is private. What is not public can be changed freely.
 - Formatting and lints are the workspace's, and warnings fail `cargo xtask check`.
 - Dependencies are added with care: each is code to audit and a licence to check. Their versions are named once, in the root `Cargo.toml`; `Cargo.lock` is committed.
@@ -355,6 +366,8 @@ Left out, on purpose:
 - *Paths a flow names* stay inside the results folder: a screenshot's name is checked when the flow is read, and `ArtifactSink` refuses any path with `..`, a root or a drive. Folders to delete pass `refuse_to_clear` in `rehearse-platform-desktop` first.
 - *Secrets* are masked in one place: the bus, before any subscriber sees an event. A sink cannot forget to.
 - *The run's token* is made and compared in one place, `rehearse-remote`'s hub, in constant time.
+- *Whether a step may start a program* is one stage of the step pipeline, before the verb, reading `RunOptions::allow_commands`; `rehearse-mcp` sets it from `--allow-commands`, and refuses flows written in a call that would start one. No verb checks for itself.
+- *The host's socket* is made in one place per OS, `rehearse-host`'s `endpoint.rs`: on Unix inside a folder created with its permissions, never given them after.
 
 **Changes.**
 - A change touches one crate where it can. A change to a contract (a port, the protocol, the flow format) is its own pull request, with the reason written down.
@@ -381,7 +394,7 @@ Left out, on purpose:
 
 **A driver inside another framework.** A package that dials the socket and speaks the protocol, tested with the vectors. No change in this repo beyond listing it.
 
-**A client.** A crate that depends on `rehearse-core` and calls `api.rs`.
+**A client.** A crate that depends on `rehearse-core` and calls `api.rs`, as `rehearse-mcp` and `rehearse-host` do; what only the binary knows (devices, sinks, the workspace) it is handed, as `rehearse-mcp` is handed its `Workbench`.
 
 **A report.** A `Sink` in `rehearse-results`, and a line where sinks are chosen.
 

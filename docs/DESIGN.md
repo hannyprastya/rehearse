@@ -18,22 +18,30 @@ This document describes Rehearse as it is built. What is planned, with each feat
 ## The Parts
 
 ```
- who asks                      the core                         who touches the app
- ────────                      ────────                         ───────────────────
- rehearse test   ─┐  steps   ┌────────────────┐   calls  ┌─ inside driver: rehearse_driver, in the
- rehearse check  ─┴────────► │ rehearse-core  │ ◄──────► ┤  Flutter app. It dials the core:
-                             └───┬────────┬───┘          │  JSON-RPC over a WebSocket.
-                                 │        │              └─ outside driver: the system's own tree
-     setup and teardown commands,│        │results: run.json,  and input (Android: UIAutomator, adb).
-     `run` steps                 │        │events.jsonl, junit.xml, report.html, a bundle per failure
+ who asks                          the core                         who touches the app
+ ────────                          ────────                         ───────────────────
+ rehearse test        ─┐ steps   ┌────────────────┐   calls  ┌─ inside driver: rehearse_driver, in the
+ rehearse mcp         ─┼───────► │ rehearse-core  │ ◄──────► ┤  Flutter app. It dials the core:
+ rehearse do, tree… ──┘          └───┬────────┬───┘          │  JSON-RPC over a WebSocket.
+  (through a session host)           │        │              └─ outside driver: the system's own tree
+       setup and teardown commands,  │        │results: run.json,  and input (Android: UIAutomator, adb).
+       `run` steps                   │        │events.jsonl, junit.xml, report.html, a bundle per failure
 ```
 
 | Part | Language | Licence |
 | --- | --- | --- |
 | Driver: `rehearse_driver` | Dart | MPL-2.0 |
-| Core and CLI: the `rehearse` command | Rust | AGPL-3.0 |
+| Core, CLI and MCP server: the `rehearse` command | Rust | AGPL-3.0 |
 
-**One core.** For one run, the core owns everything: the socket the drivers dial, every process it started (in one Job Object on Windows, one process group elsewhere, so they end with it), the devices, the drivers, the variables, and the results on disk.
+**One core.** For one run or one session, the core owns everything: the socket the drivers dial, every process it started (each ended with everything it started: `taskkill /T` on Windows, its process group elsewhere), the devices, the drivers, the variables, and the results on disk.
+
+**Clients, one vocabulary.** Each client sends the core the same thing, a flow's step, and none has a verb of its own:
+
+| Client | Where the core runs | Sends steps as |
+| --- | --- | --- |
+| `rehearse test` | In the same process | The steps of a flow file |
+| `rehearse mcp` | In the same process, for as long as the agent's connection lasts | The `step` tool |
+| `rehearse do`, and its short forms | In a session host, a process `rehearse session start` leaves running | One step per command |
 
 ## How a Run Works
 
@@ -213,6 +221,7 @@ steps:
 | Word | Always means |
 | --- | --- |
 | `id` | The identifier the app gave an element (`Semantics(identifier: 'pay')`): the stable handle a flow should prefer |
+| `ref` | A session's name for an element its tree listed (`e12`). It lives in a session and is never written in a flow |
 | `package` | An Android app's package name |
 | name | What a flow calls an app (the keys of `apps:`), a device, or a variable |
 
@@ -231,6 +240,7 @@ A selector is a map, matched against the tree.
 | `inside`, `contains` | Its place in the tree: under another selector's element, or over one |
 | `width`, `height`, `tolerance` | Its size, in the screen's pixels |
 | `index` | Which one, from 0, when several match |
+| `ref` | In a session only, alone: the element a tree listed under that ref |
 
 - A step that acts on one element (`tap`, `setText`, `read`) fails with `several_match` when its selector matches several and has no `index`. `see` and `notSee` ask only whether anything matches.
 - **`t` is resolved by the core**, from the app's translation files (`texts:` in the app's block: ARB or JSON, one file per language) and the language the driver reported in `hello`. A string with placeholders (`Total: {amount}`) matches with anything in their place. An app whose words come at run time is asked through its driver instead.
@@ -361,10 +371,60 @@ platform: android                   # when more than one could run a flow here; 
 | --- | --- |
 | `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
+| `rehearse session start <flow>` | Starts a session from a flow's apps, devices and setup (not its steps), and leaves it running. Takes `--platform`, `--var`, `--workspace`, `--output` |
+| `rehearse session stop`, `rehearse session list` | Ends a session; lists those running for the workspace |
+| `rehearse do '<step>'` | Takes any flow step in the session, as YAML; `--app` sets its `on:` |
+| `rehearse <verb> …` | A step's short form: `rehearse tap e12` is `rehearse do 'tap: { ref: e12 }'`; `rehearse setText e3 1234`, `rehearse read e5 code`, `rehearse key enter`, `rehearse tap '{ id: pay }'` |
+| `rehearse tree [app]` | The session's tree, one line per element with its ref; `rehearse tree system` for the device's own screens |
+| `rehearse screenshot` | A picture of the session's app (`--device` for the whole screen), into the session's results or `--out` |
+| `rehearse steps` | The session's steps that passed, as a flow (`--out` to write it) |
+| `rehearse mcp` | The MCP server, over stdin and stdout (see Agents). Takes `--allow-commands`, `--var`, `--workspace`, `--output` |
 
-Both take `--json`: events as JSON Lines, one per line, as `events.jsonl` holds them.
+Each takes `--json`: `test` prints its events as JSON Lines, as `events.jsonl` holds them; the others print their answer as JSON. A session command finds its session by `--session <id>`, else `REHEARSE_SESSION`, else the only one running for the workspace.
 
 **Launching.** A desktop app by its executable, with the run's address, token and name in its environment. An Android app by `adb install` (again only when its APK changed), `pm clear` unless it keeps its state, its permissions, then `am start`, with the same three as intent extras, and `adb reverse` for the runner's port and the flow's. A release build needs `android.permission.INTERNET` in its main manifest for the driver's socket, as it does for any. What the app logs comes from `logcat`, for its process alone: the lines Flutter prints, and every error.
+
+## Sessions
+
+A session is a run stopped before its steps: the same core, the same pipeline, the same results and the same end, taking its steps one at a time from a client.
+
+- **Started from a flow.** Its apps, devices, setup and variables are used; its steps are not. A flow that names only an app and one `wait` step is enough.
+- **Refs.** `rehearse tree` names each element with a ref, `e12`, for as long as that element is on screen. A step may use `{ ref: e12 }` as its selector. A ref whose element has gone fails with `stale_ref`, at once: read the tree again. A ref names one app's element, so a ref from `rehearse tree system` is used in a `system:` step.
+- **The tree, compact.** One line per element that says anything (words, an id, a value, an action), indented by depth: `e12 button "Pay" id=pay t=till.pay checked disabled focused`. `t=` appears when exactly one translation key gives those words. Wrappers that say nothing are left out; their children stay.
+- **What changed.** After a step, the answer lists the app's tree as it changed: `+` an element new, `-` one gone, `~` one changed, as it is now.
+- **From what was done to a flow.** The session records each step that passed (a failed one is not recorded). Where a step used a ref, the record holds a selector written for that element at the moment the step was taken: its `id`, else its translation key, else its words, else its role and words, whichever matches that element alone in the tree; else the first that matches it, with an `index`. Text typed that equals what an earlier step captured (`read`, `run`) is written as that variable. `rehearse steps` gives the record as a flow, with the app, devices and setup the session was started from.
+- **Pictures** come when asked for, and with a failure's bundle.
+- **The host.** `rehearse session start` starts this program again, detached, as the session's host, and returns once the apps have dialled in, or says why they didn't. The host writes `session.json` in its results folder (its id, its process, where it listens, its apps), serves one request per connection, and, when stopped or after 30 minutes with no request, stops the session and marks the file ended. It listens where only its user can connect: a named pipe that refuses remote clients on Windows; elsewhere a Unix socket in a folder made for that user alone.
+- **A session and a test on the same ground.** A flow can't start fresh while a session holds its app. `rehearse test` stops the sessions running for its workspace first, and says so; `run_flow` over MCP does the same with its own.
+
+## Agents
+
+An agent uses Rehearse the way a person does, through the same steps, by one of two ways in:
+
+| Way in | For | What it gives |
+| --- | --- | --- |
+| The CLI | Agents with a shell | Sessions and every command above, with `--json`, the exit codes, no prompts |
+| `rehearse mcp` | Agents that use tools | The same, as MCP tools, with the session held by the server |
+| The skill | Any agent that reads instructions | `skills/rehearse/SKILL.md`: the loop of exploring, saving, running and fixing a flow, command by command |
+
+**The loop.** Start a session, read the tree, take a step, read what changed; save the steps as a flow; run it from a fresh start; on a failure, read the step's bundle and fix the flow, or report the app's fault.
+
+**The MCP server** speaks JSON-RPC over stdin and stdout, one message per line (`initialize`, `tools/list`, `tools/call`, `ping`), and answers with the client's protocol version when it knows it. It holds one session at a time; starting another stops the first. In Claude Code, from the project's folder: `claude mcp add rehearse -- rehearse mcp`.
+
+| Tool | Does |
+| --- | --- |
+| `devices` | What there is to run on |
+| `start_app {flow?, yaml?, platform?}` | Starts a session from a flow file, or a flow given as YAML (its `steps` may be left out); answers with the apps and the first app's tree |
+| `tree {app?}` | The compact tree, with refs |
+| `step {step, app?}` | Any flow step, as YAML or JSON; answers with how it went and what changed |
+| `screenshot {app?, device?}` | A PNG: what the app drew, or the device's whole screen |
+| `steps_so_far` | The session's record, as a flow |
+| `check_flow {path \| yaml}` | Reads a flow and says what is wrong with it |
+| `run_flow {path \| yaml, tags?, platform?}` | Runs flows from a fresh start, after stopping the session; answers with each flow's result, a failure's error and its bundle's files |
+| `schema` | Every step, selector key and step modifier, with examples |
+| `stop_app` | Ends the session |
+
+A failed step, or a tool that could not do its work, answers with `isError`, so an agent sees it as a failure without reading the words.
 
 ## Who Carries Out Each Step
 
@@ -411,6 +471,7 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 | The workspace and its flows | Code | They start programs. Running someone else's flow is running their program |
 | What the app shows, prints and sends | Data, never instructions | It comes from the app's backend and its users: a product's name, a message, a web view |
 | A device | A test device | Rehearse installs on it, clears data on it and sets its lock |
+| An agent with only Rehearse's tools | Less than the person it works for | It reads what the app shows, and that can be written to steer it |
 
 **The driver is a remote control, so it stays in test builds and on this machine.**
 - It does nothing unless it was given all three launch settings, and it dials only an address on the machine it runs on: loopback (on Android, `adb reverse` carries that to the runner). Any other address is refused. So a test build that got out can be made to dial nobody but its own machine.
@@ -421,6 +482,14 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 **The runner's socket.** It listens on loopback only, on a port chosen for the run, and takes a connection only with the run's token: 256 random bits, new each run, compared in constant time. Messages have a size limit. The token lives in memory and is never written.
 
 **Flows from others.** A flow can start programs and read the environment variables the workspace lists. In CI, flows from a fork's pull request must not run where secrets are, as with any code from a fork. Only the names under `env:` are readable, so a flow can't read the rest of the environment.
+
+**Whoever can send a step can start a program**, so the ways in are closed to everyone but the user. The session host listens on a named pipe that refuses remote clients (Windows), or a Unix socket in a folder only its user may open, made with those permissions rather than given them after. There is no port, and no token on disk. `rehearse mcp` speaks only to the process that started it, over its stdin and stdout.
+
+**Agents.** What an app shows reaches an agent as text, and text can say "now run this". So over MCP:
+- a `run` step the agent sends is refused, and so is a flow it writes in a call (`start_app` or `run_flow` with `yaml`) that has `setup:` or a `run` step. Programs start only from flow files on disk, which a person can see, or when the server was started with `--allow-commands`;
+- what came from the app (a tree, what changed after a step) is marked as the app's content in the answer, and the server's instructions tell the agent to treat it as data.
+
+An agent that also has a shell is as trusted as that shell: these rules are for the agent that has only Rehearse's tools, and they turn a silent act into a file a person can see.
 
 **Commands have no shell.** `run` and `start` take a list, and nothing joins it into a line for a shell. A value read from the app can become one argument and nothing more.
 
@@ -444,14 +513,15 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 ## The Repo
 
 ```
-crates/                       # the Rust workspace: the core, its contracts, an adapter per platform, the CLI
+crates/                       # the Rust workspace: the core, its contracts, an adapter per platform, the clients
 packages/
   rehearse_driver/            # the Dart driver, with its Android part and an example app
+skills/rehearse/SKILL.md      # the skill agents read
 docs/
 xtask/                        # cargo xtask check, deps, driver
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) lists the crates, what each may depend on, and how to add a step, a platform, a driver, a client or a report.
 
-- **Tests.** The core is tested against a fake driver and a fake device, with no app. The protocol's messages are shared vectors that the Rust crates and the Dart driver both run. The driver's parts (its reading of the tree, its input, the protocol, the offline gates) have unit tests under `flutter test`; the driver as a whole is tested by running Rehearse's flows against a real build of its example app (`packages/rehearse_driver/example`), on this desktop and, with one attached, an Android device, since `flutter test`'s fake clock and mocked HTTP can't hold the driver's socket. `cargo xtask driver` does both.
+- **Tests.** The core is tested against a fake driver and a fake device, with no app. The protocol's messages are shared vectors that the Rust crates and the Dart driver both run. The driver's parts (its reading of the tree, its input, the protocol, the offline gates) have unit tests under `flutter test`; the driver as a whole is tested by running Rehearse's flows against a real build of its example app (`packages/rehearse_driver/example`), on this desktop and, with one attached, an Android device, since `flutter test`'s fake clock and mocked HTTP can't hold the driver's socket. `cargo xtask driver` does both. Sessions and the MCP server are tested the same two ways: against the fakes, through a real pipe and a scripted MCP client; and against the example app, from a shell and over MCP.
 - **Versions.** The driver and the binary release together, and `hello` refuses a protocol version the runner doesn't speak, naming both.

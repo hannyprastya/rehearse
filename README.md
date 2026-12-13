@@ -13,8 +13,20 @@ A run of a real Flutter app, end to end, tested on Windows and on an Android emu
 - Variables: `vars`, `--var`, `${env.NAME}` for names the workspace allows, captures from `read` and `run`; secrets masked in every result.
 - Android: the app installed, cleared and given its permissions (`allow`, `deny`, `ask`); `system:` steps on the system's own screens; the device's PIN set, typed and taken off; the whole device taken offline.
 - Crashes, hangs, apps that never connect and drivers of another version are each reported as such.
+- Sessions: an app kept running to explore one step at a time (`rehearse session start`, `rehearse tree`, `rehearse do`, `rehearse tap e12`), and the steps that worked written back as a flow (`rehearse steps`).
+- Agents: `rehearse mcp` serves the same over MCP, and [`skills/rehearse/SKILL.md`](skills/rehearse/SKILL.md) teaches an agent the loop.
 
 It has been run on Windows and on an Android emulator; macOS and Linux are built for, and not yet run.
+
+## With Claude Code
+
+Build `rehearse` (below) and put it on the PATH, then, from your app's folder (where `rehearse.yaml` and `flows/` are):
+
+```sh
+claude mcp add rehearse -- rehearse mcp
+```
+
+Claude Code can then start your app, read its screen, take steps, and save what worked as a flow. For agents that work through a shell instead, copy [`skills/rehearse`](skills/rehearse) into your project's `.claude/skills/`. Over MCP, an agent's steps can't start programs (`run`, a `setup:` it writes itself) unless the server is started with `rehearse mcp --allow-commands`; flows saved as files start what they name.
 
 ## Building
 
