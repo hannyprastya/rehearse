@@ -62,7 +62,7 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | `rehearse-core` | The engine: a run's lifecycle, the step pipeline, matching selectors, waiting, variables, setup commands; later `http` and accounts, sessions, the record of steps | ports, flow, protocol, process | Yes |
 | `rehearse-remote` | Adapter. The socket that drivers in apps dial, the JSON-RPC over it, and a `Driver` that stands for each connected app | ports, protocol | Yes |
 | `rehearse-platform-desktop` | Adapter. This machine as a `Device`: starting an app with its environment, its data folders, its processes | ports, flow, protocol, process | Yes |
-| `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, starting with the run's settings, opening ports, its log, its animations off and back); later UIAutomator as its outside `Driver` | ports, flow, protocol, process | The device: yes, tested on an emulator. The outside driver: not yet |
+| `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, starting with the run's settings, opening ports, its log, its animations off and back); its screen lock and the permissions an app's block lists; and, in `system.rs`, UIAutomator as its outside `Driver` | ports, flow, protocol, process | The device: yes, tested on an emulator. The outside driver: not yet |
 | `rehearse-script` | Adapter. The JavaScript engine as a `ScriptEngine`, and what scripts are given (`output`, `http`, `json`, `console`) | ports | Not yet |
 | `rehearse-results` | Adapter. `Sink`s that turn the core's events into `run.json`, `events.jsonl`, `junit.xml`, `report.html` and failure bundles | ports, protocol | Yes |
 | `rehearse-host` | Client. The session host: the core's API served on a local socket, and the small client the CLI uses to reach it | core | Not yet |
@@ -228,7 +228,7 @@ pub trait Hub: Send + Sync + Debug {
 }
 ```
 
-`Device` today has what a desktop needs (`platform`, `can_run`, `clear_state`, `launch`, and a `Running` that reports how it ended, hands over what it printed and stops its whole process tree). It grows to this sketch with Android:
+`Device` today has what a desktop needs (`platform`, `can_run`, `clear_state`, `launch`, and a `Running` that reports how it ended, hands over what it printed and stops its whole process tree) and what Android added: `open_ports` and `close_ports` (`adb reverse`), `prepare` (the screen lock `devices:` declares), `system_driver` (the outside driver, for `system:` steps), `enter_pin`, and `restore`, which puts back what `prepare` and the outside driver changed. Each has a default that a desktop keeps: no ports to open, and `system:` steps refused as `unsupported`, by name. It grows toward this sketch:
 
 ```rust
 /// Where apps run: this desktop, an Android device, later a simulator, a browser.
@@ -268,7 +268,7 @@ steps! {
 }
 ```
 
-`check`, `eval` and `script` join with the script engine; `http` with accounts; `launch`, `stop`, `kill`, `clearState`, `openLink`, `back`, `permissions` and `system` with Android; `flow` with sub-flows.
+`check`, `eval` and `script` join with the script engine; `http` with accounts; `system` came with Android, as a step that holds `pin` or one other step, run on the app the core calls `system`, whose driver is the device's outside one; `launch`, `stop`, `kill`, `clearState`, `openLink`, `back` and `permissions` follow; `flow` with sub-flows.
 
 Each name is a struct holding the verb's arguments, in a file per family (`rehearse-flow/src/steps/gesture.rs`, `input.rs`, `look.rs`, `other.rs`), with how it is read from YAML and written back:
 
@@ -360,7 +360,7 @@ Strict where people write (flows), lenient where programs read (results, the pro
 | Capability negotiation | Abilities | No platform checks in the core; partial drivers are welcome |
 | Event stream, with subscribers | Results, live views, the recorder | Outputs are added without touching the engine, and can't disagree |
 | Facade | `api.rs` | Clients can't reach past it, so they can't drift |
-| Undo stack | The run | Every way of ending cleans up the same way. Today the end stops the apps, then what setup started, in reverse; device changes join it with Android |
+| Undo stack | The run | Every way of ending cleans up the same way. Today the end stops the apps, then what setup started, in reverse, then closes the ports it opened and has the device put back what it changed (its lock, airplane mode) |
 | Tasks that own their state | Connections, processes | No locks to get wrong |
 
 Left out, on purpose:

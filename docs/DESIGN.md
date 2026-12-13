@@ -62,8 +62,8 @@ What `rehearse test flows/sale.yaml` does, in order. A session does the same up 
 
 1. **Read.** The workspace file (`rehearse.yaml`), then the flow, are read and checked against their schemas. A flow that fails says which line and why, and nothing starts.
 2. **Choose where.** The platform is `--platform`, else the workspace's `platform:`, else the one the flow's apps all have a build for on this machine and its devices; when that leaves more than one (a desktop build, and a phone attached), the run stops before anything starts, names the flows and the platforms, and asks for one: exit 2. It never guesses. Each device a flow names (`device: phone`) is matched to a real one: by `--device phone=emulator-5554`, else the only one of that kind.
-3. **Prepare the device** (Android): animations off (built), the keyboard's suggestions off, and the screen lock the flow declares. The core writes down what it changed and puts it back at the end. A device that already has a lock is left alone, and the run stops unless the flow's PIN is that lock's.
-4. **Install, clear, permit.** Each app is installed, its stored data cleared, and the permissions its block lists granted.
+3. **Prepare the device** (Android): animations off, the screen lock the flow declares (`devices: { phone: { pin: "2580" } }`), and later the keyboard's suggestions off. The core writes down what it changed and puts it back at the end, however the flow ended: the lock taken off, airplane mode off if a step turned it on. A device that already has a lock is left alone, and the run stops unless the flow's PIN is that lock's. Today a flow's apps share one device.
+4. **Install, clear, permit.** Each app is installed, its stored data cleared, and the permissions its block lists given their answer: `allow` (granted, so the app is never asked), `deny` (refused as a person's final no, so asking shows nothing) or `ask` (not granted, so the system's dialog shows). Names are short (`camera`, `microphone`, `location`, `notifications`, `contacts`, `calendar`, `photos`, `phone`, `sms`, `bluetooth`, `backgroundLocation`) or Android's own (`android.permission.CAMERA`).
 5. **Setup.** The flow's `setup:` commands run in order: `run` to its end, `start` until its `ready` check passes with the process still alive. On Android, the ports that `ready` checks and `reverse:` name are forwarded from the device to this machine (`adb reverse`), so `localhost:8080` inside the app reaches the server started here.
 6. **Listen and launch.** The core opens a WebSocket on a free local port and makes a token for this run, then starts each app, handing it the address, the token and the app's name as it starts (see The Flutter Driver).
 7. **Dial in.** Each app's driver connects, giving the token and its name in the request that opens the socket. The core refuses a wrong token, an unknown name, or a name already connected. It then calls `hello`, and learns the driver's version, the protocol versions it speaks, the platform, the language the app is showing, the screen's size, and what this driver can do. An app that hasn't dialled in within 30 seconds fails the flow, saying: the app started but did not connect; is this the build whose entry is `main_rehearse.dart`?
@@ -97,7 +97,9 @@ A driver is what touches an app: it gives the tree of what is on screen, acts on
 There are two kinds:
 
 - **Inside drivers** are compiled into the app and dial the core. They see what the framework knows: when a frame is due, which translation key a label came from, the app's own HTTP. `rehearse_driver` for Flutter is the first.
-- **Outside drivers** run in the core and use what the operating system offers every app: its accessibility tree and its input. The Android one (UIAutomator's tree, `input`, through `adb`) is in v0.1, where it drives the system's own screens. Later come Windows UI Automation, macOS AX, iOS XCUITest and a browser.
+- **Outside drivers** run in the core and use what the operating system offers every app: its accessibility tree and its input. The Android one is in v0.1, where it drives the system's own screens: the tree from `uiautomator dump`, taps, presses, swipes, keys and text through `input`, the picture from `screencap`, all through `adb`. Later come Windows UI Automation, macOS AX, iOS XCUITest and a browser.
+
+The Android outside driver is slower than an app's own (a tree takes about two seconds) and does less: it can't double-tap, since `input` makes two taps too far apart to be one; it types ASCII only; and a screen the system keeps out of pictures (the PIN prompt, a password field) is black in its screenshot, though its tree is read as usual.
 
 `system:` in a flow means: send this step to the device's outside driver. An app not built with Flutter will later be an app whose only driver is the outside one (`driver: android` in its block): the same flows, the same selectors, fewer abilities. That is all it takes to add a framework, and it is why the design keeps the two kinds behind one contract from the start.
 
@@ -119,12 +121,12 @@ A `role` is one word from a list every driver keeps to: `button`, `textField`, `
 | Ability | Inside (Flutter) | Outside |
 | --- | --- | --- |
 | `tree`, `act` | Yes | Yes |
-| `settle` | From the framework: no frame due | By watching: the tree unchanged for the still period |
+| `settle` | From the framework: no frame due | No: the core looks at the tree again until the step's selector holds, or its time is up |
 | `screenshot` | What the app drew | The whole screen, the system's parts included |
-| `network` | The app's own HTTP | The whole device (Android: airplane mode) |
-| `logs` | What the app prints, and its errors | The system's log for the app |
+| `network` | The app's own HTTP | The whole device (Android: airplane mode; `adb`, and so the app's line to the core, stays up) |
+| `logs` | What the app prints, and its errors | No: an Android app's log comes from `logcat` with the app itself |
 | `texts` | Asked of the app, where the app offers it | No: only from translation files |
-| `lifecycle` | Reports resumed, paused | From the system |
+| `lifecycle` | Reports resumed, paused | Later, from the system |
 
 ### The Flutter Driver
 
@@ -388,13 +390,18 @@ steps:
 
 What the operating system draws over the app (the PIN pad, a credential prompt, a permission dialog, Google's location dialog, "app isn't responding") is out of the inside driver's sight. `system:` steps go to the device's outside driver instead: on Android in v0.1, on desktops later. A `system:` step is an ordinary step under another driver, so it takes the same verbs and selectors:
 
-- `system: { tap: { id: "com.android.permissioncontroller:id/permission_allow_button" } }` taps what the system shows. Prefer the system's ids to its words (`{ text: Allow }`), which change with the device's language;
-- `system: pin` answers the device's PIN pad or credential prompt with the PIN the flow's `devices:` declares; `system: { pin: "0000" }` types another, to test a wrong one;
-- `system: { key: home }`, and `lock`, `power`, `volumeUp`, `volumeDown`, press the device's keys;
+- `system: { tap: { id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button" } }` taps what the system shows. Prefer the system's ids to its words (`{ text: While using the app }`), which change with the device's language and its Android version;
+- `system: { see: … }`, `notSee`, `read`, `longPress`, `swipe`, `scroll`, `setText`, `type`, `erase` and `screenshot` work as they do on an app;
+- `system: pin` answers the device's PIN pad or credential prompt with the PIN the flow's `devices:` declares: the core wakes the device, brings up the lock screen's PIN pad if the screen is locked, types the PIN and presses Enter. `system: { pin: "0000" }` types another, to test a wrong one. Neither checks what came of it; the next step does, as a person would look;
+- `system: { key: lock }` presses a device's key: `back`, `home`, `power`, `lock`, `wake`, `volumeUp`, `volumeDown`, `menu`, `recents`, as well as the keys an app's `key` takes. The device's own keys go only in `system:` steps;
 - `system: { network: offline }` takes the whole device offline;
-- `system: { dismiss: anr }` closes an app-not-responding dialog. The runner also looks for one itself whenever an app stops answering its pings.
+- later, `system: { dismiss: anr }` closes an app-not-responding dialog, and the runner looks for one itself whenever an app stops answering its pings.
 
-Permissions are better granted up front (`permissions:` in the app's block, applied after install), keeping `system:` for what a flow means to test. A failed `system:` step's bundle holds the outside driver's tree and the device's own screenshot.
+`on:`, `timeout:`, `when:` and the rest go beside `system:`, not inside it. The core calls the device's screens `system` in results, so no app may take that name.
+
+Permissions are better given up front (`permissions:` in the app's block, applied after install), keeping `system:` for what a flow means to test. A failed `system:` step's bundle holds the outside driver's tree and the device's own screenshot.
+
+The example app's `flows/android/` holds one flow of each: a permission dialog answered, a permission refused up front, and a request approved through the PIN prompt, with the phone locked and unlocked again.
 
 ## The Workspace
 
