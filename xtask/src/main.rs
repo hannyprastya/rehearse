@@ -327,9 +327,8 @@ fn check() -> Result<()> {
 fn schemas(write: bool) -> Result<()> {
     println!("==> the schemas");
     let exe = root().join("target").join("debug").join(format!("rehearse{}", std::env::consts::EXE_SUFFIX));
-    if !exe.is_file() {
-        run("build", &["build", "-p", "rehearse-cli", "--quiet"])?;
-    }
+    // Always: a binary from before the last change would write the schemas the code made then.
+    run("build", &["build", "-p", "rehearse-cli", "--quiet"])?;
     let dir = root().join("schema");
     std::fs::create_dir_all(&dir)?;
     let mut stale = Vec::new();
