@@ -257,6 +257,9 @@ pub struct Flow {
     pub devices: BTreeMap<String, DeviceSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setup: Vec<SetupCommand>,
+    /// Accounts `http` steps sign in as, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub accounts: BTreeMap<String, crate::steps::Account>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, Value>,
     /// Ports of this machine an Android device should reach.
@@ -399,6 +402,7 @@ fn check_step(
             | StepKind::Repeat(_)
             | StepKind::Retry(_)
             | StepKind::FlowStep(_)
+            | StepKind::Http(_)
             | StepKind::System(_)
     );
     match &step.on {

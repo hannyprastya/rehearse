@@ -4,6 +4,7 @@
 
 mod app;
 mod gesture;
+mod http;
 mod input;
 mod look;
 mod other;
@@ -13,6 +14,7 @@ mod system;
 
 pub use app::{Back, ClearState, Kill, Launch, OpenLink, Permissions, Stop};
 pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};
+pub use http::{Account, Expect, Http, METHODS};
 pub use input::{Erase, Key, SetText, Type};
 pub use look::{NotSee, Read, See};
 pub use other::{Network, Repeat, Retry, Run, Screenshot, Wait};

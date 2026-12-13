@@ -81,6 +81,10 @@ pub(crate) struct FlowRun<'r> {
     pub calling: Vec<String>,
     /// Permissions `permissions` steps answered, per app: a later `launch` keeps them.
     pub permissions: BTreeMap<String, BTreeMap<String, rehearse_flow::Permission>>,
+    /// The HTTP client, made on the first `http` step.
+    pub http: Option<reqwest::Client>,
+    /// Accounts signed in this flow, by name.
+    pub signed_in: BTreeMap<String, crate::steps::http::Auth>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -186,6 +190,8 @@ impl<'r> FlowRun<'r> {
             captured: Vec::new(),
             calling: Vec::new(),
             permissions: BTreeMap::new(),
+            http: None,
+            signed_in: BTreeMap::new(),
         }
     }
 }

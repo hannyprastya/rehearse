@@ -67,6 +67,7 @@ pub(crate) fn needs_app(kind: &StepKind) -> bool {
             | StepKind::Repeat(_)
             | StepKind::Retry(_)
             | StepKind::FlowStep(_)
+            | StepKind::Http(_)
             | StepKind::Launch(_)
             | StepKind::Stop(_)
             | StepKind::Kill(_)

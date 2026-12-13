@@ -71,6 +71,7 @@ What `rehearse test flows/sale.yaml` does, in order.
 | An app dialling in | 30 s | `timeouts.launch` |
 | A `ready` check | 30 s | `timeout:` in the check, or `timeouts.ready` |
 | A `run` command, in setup or as a step | 5 min | `timeout:` beside the step, or `timeouts.command` |
+| One `http` request | 30 s | `timeout:` in the step |
 
 ## Drivers
 
@@ -178,7 +179,7 @@ Each element in a `tree` carries a node, a handle good for as long as the elemen
 | `unsupported` | This driver, or this platform, can't do the step; or the app's driver speaks a protocol version the runner doesn't |
 | `check_failed` | Something the step checks did not hold: `notSee` still sees it, a `run` command failed |
 | `script_error` | A `${…}` could not be resolved |
-| `http_failed` | Kept for checks on an HTTP answer |
+| `http_failed` | An `http` request got no answer, or its answer failed a check: each one that failed is named, with the answer |
 | `app_crashed`, `app_hung`, `not_connected` | The app's process ended, stopped answering, or never dialled in |
 | `setup_failed`, `bad_flow` | A setup command failed; the flow could not be read |
 | `app_error` | The app threw an uncaught error during the step, and the workspace sets `failOnAppError` |
@@ -282,12 +283,15 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `openLink` | Opens a link on the device, for the app to handle: `openLink: "myapp://orders/42"` (Android: an intent to the app's package; a desktop: the system's opener) |
 | `back` | The device's back button (Android) |
 | `permissions` | Gives the app's permissions new answers mid-flow: `{ camera: deny }` (Android). Android ends an app whose permission is taken away; a later `launch` keeps the answers |
+| `http` | A request, with checks on its answer (see below) |
 | `run` | A command; its output into a variable (`as:`), parsed when it is JSON |
 | `repeat` | Steps `times:` over, or `while:` a condition holds |
 | `retry` | Steps (`steps:`), or a steps file's (`file:`), tried again when they fail, up to `times:` |
 | `flow` | A steps file's steps (`flow: flows/shared/sign-in.yaml`), or steps written in place (`steps:`), with `vars:` set first |
 
 - **Conditions.** `when:` beside a step, and `while:` in a `repeat`, take `{ see: selector }`, `{ notSee: selector }`, `{ platform: android }`, a `${…}` value that must be true, or several of these, which must all hold. A condition's selector is looked at once, not waited for.
+- **`http`.** `get:`, `post:`, `put:`, `patch:`, `delete:` or `head:` with the address; `headers:`; `body:` (JSON when a map or a list, text otherwise; `${…}` resolved, and a value that is only `${…}` keeps its type); `account:`; `timeout:` (one request, 30 s). `expect:` is a list of checks: `status`, or a `path` (JSONPath, RFC 9535) with `equals`, `matches` (a regular expression, whole), `count` (a list's length, or how many values the path finds) or `exists`. `save:` copies values into variables (`save: { saleId: $.items[0].id }`). Without `within:` the request is made once; with it, again a second apart until every check holds or the time is up, which is how a flow waits for something the app does in the background. A failure names each check that failed, with the answer's status and the start of its body. Each request is a line in the step's log.
+- **Accounts.** `accounts:` in a flow or the workspace (the flow's win) describe signing in: a request (`post: ${server}/login`, `body:`, `headers:`), and `token:`, a JSONPath to the token in its answer, sent as `Authorization: Bearer <token>`, or under the header `header:` names, as it is. With no `token`, the answer's cookies are sent instead. An account signs in the first time a step uses it, once per flow. So checks read the backend as a person would. TLS certificates are checked against the operating system's own store, so a company's own certificate authority works.
 - **Setup and teardown.** `setup:` holds `run` (a command, to its end) and `start` (a command left running, after its `ready` check: an HTTP status, a port, a line in its output). `teardown:` holds steps that run at the end, pass or fail. Whatever a flow started is stopped at the end, however it ends. `reverse: [9000]` names further ports of this machine an Android device should reach, beyond those the `ready` checks name.
 - **Commands** (`run`, `start`) are a list: the program, then its arguments, with no shell between. The program is looked for in `cwd` first, then on the `PATH`, with `.exe` tried on Windows, so one line serves every OS. For a shell's features, name the shell: `[sh, -c, "…"]`. Where the OSes must differ: `run: { windows: […], unix: […] }`.
 - **Paths** are relative to the workspace file's folder; with no workspace file, to the folder `rehearse` was run in.
@@ -298,7 +302,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 
 `${…}` in a flow's text is replaced by a value: a variable (`${server}`), a path into one (`${order.id}`, `${items.0}`), an environment variable the workspace allows (`${env.NAME}`), or a given value (`${rehearse.platform}`). Anything else is refused, by name. A value that is only `${…}` keeps its type; inside a longer string it becomes text.
 
-- **Where variables come from:** `vars:` in the workspace and the flow, `--var name=value` on the command line, the environment (`${env.NAME}`, for the names the workspace lists under `env:`), and what a step captured (`as:` on `read` and `run`).
+- **Where variables come from:** `vars:` in the workspace and the flow, `--var name=value` on the command line, the environment (`${env.NAME}`, for the names the workspace lists under `env:`), and what a step captured (`as:` on `read` and `run`, `save:` on `http`).
 - **Given:** `rehearse.platform` (`windows`, `macos`, `linux`, `android`), `rehearse.app` (the app being started), `rehearse.flow` (the file).
 - **Secrets.** Variables the workspace lists under `secrets:` are replaced by `***` wherever the results and logs would show their values.
 
@@ -367,6 +371,8 @@ setup:                              # before every flow's own setup
 reverse: [9000]                     # ports of this machine every Android flow reaches
 flows: ["flows/**/*.yaml"]          # what `rehearse test` runs when given no paths
 order: [sign-in, sale]              # these first, in this order, by file name
+accounts:                           # `http` steps sign in as them
+  manager: { post: "${server}/login", body: { user: manager, password: "${env.MANAGER_PASSWORD}" }, token: $.token }
 vars: { server: http://localhost:8080 }
 env: [MANAGER_PASSWORD]             # the only environment variables flows may read
 secrets: [env.MANAGER_PASSWORD]     # shown as *** in results and logs
@@ -459,7 +465,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | `screenshot` | The app's driver, or the outside driver | `screenshot` |
 | `network` | The app's driver | `network` |
 | `system` | The device's outside driver | The same calls, made in the core |
-| `run`, `wait` | The core | — |
+| `http`, `run`, `wait` | The core | — |
 | `launch`, `stop`, `kill`, `clearState`, `openLink`, `permissions` | The core, on the device | The device, or `adb` |
 | `back` | The device's outside driver | `act` with the back key |
 | `repeat`, `retry`, `flow`, and `when` | The core | They hold other steps |
@@ -512,6 +518,7 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 
 **Agents.** What an app shows reaches an agent as text, and text can say "now run this". So over MCP:
 - a `run` step the agent sends is refused, and so is a flow it writes in a call (`start_app` or `run_flow` with `yaml`) that has `setup:` or a `run` step. Programs start only from flow files on disk, which a person can see, or when the server was started with `--allow-commands`;
+- an `http` request reaches only this machine and the hosts the workspace's and the flow's files name (in `vars:` or `accounts:`), unless the server was started with `--allow-commands`;
 - what came from the app (a tree, what changed after a step) is marked as the app's content in the answer, and the server's instructions tell the agent to treat it as data.
 
 An agent that also has a shell is as trusted as that shell: these rules are for the agent that has only Rehearse's tools, and they turn a silent act into a file a person can see.
@@ -520,7 +527,7 @@ An agent that also has a shell is as trusted as that shell: these rules are for 
 
 **Secrets.**
 - They come from the environment, not from a flow. `--var` on a command line stays in the shell's history: use the environment for these.
-- In results and logs, `secrets:` values are `***`; so, always, is the device's PIN.
+- In results and logs, `secrets:` values are `***`; so, always, are the device's PIN, an account's sign-in body, its token and its cookies. No request's headers are written down.
 - A screenshot can't be masked. The results folder is as private as the data the test used: use made-up data, and treat `rehearse-results/` (which a project should keep out of git) as something to share with care.
 
 **What can destroy.**

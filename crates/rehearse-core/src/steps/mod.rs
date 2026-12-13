@@ -4,6 +4,7 @@
 
 mod app;
 mod gesture;
+pub(crate) mod http;
 mod input;
 mod look;
 mod other;
@@ -35,6 +36,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::Repeat(a) => other::repeat(run, step, a, path).await,
         StepKind::Retry(a) => other::retry(run, a, path).await,
         StepKind::FlowStep(a) => other::flow(run, a, path).await,
+        StepKind::Http(a) => http::http(run, a, path).await,
         StepKind::Launch(a) => app::launch(run, step, a).await,
         StepKind::Stop(_) => app::stop(run, step).await,
         StepKind::Kill(_) => app::kill(run, step).await,

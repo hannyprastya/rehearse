@@ -1002,3 +1002,153 @@ async fn back_needs_a_device_with_its_own_screens() {
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(system.actions().iter().any(|a| matches!(a, Action::Key { key } if key == "back")));
 }
+
+// The `http` step, against a small backend on this machine.
+
+/// A backend: `POST /login` answers a token, `POST /cookie-login` sets a cookie,
+/// `GET /sales` and `GET /me` need them, and `GET /later` is done on the third ask.
+async fn backend() -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else { return };
+            let asked = asked.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let mut got = 0;
+                // Read the head, then as much body as it says.
+                loop {
+                    let n = s.read(&mut buf[got..]).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    got += n;
+                    let text = String::from_utf8_lossy(&buf[..got]).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text
+                            .lines()
+                            .find_map(|l| {
+                                l.to_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
+                        if got >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let req = String::from_utf8_lossy(&buf[..got]).to_string();
+                let first = req.lines().next().unwrap_or_default().to_string();
+                let lower = req.to_lowercase();
+                let (status, extra, body) = if first.starts_with("POST /login") {
+                    if req.contains("\"password\":\"s3cret-pw\"") {
+                        ("200 OK", "", r#"{"token":"tok-123456"}"#.to_string())
+                    } else {
+                        ("403 Forbidden", "", r#"{"error":"bad password"}"#.to_string())
+                    }
+                } else if first.starts_with("POST /cookie-login") {
+                    ("200 OK", "set-cookie: sid=cookie-987; Path=/; HttpOnly\r\n", "{}".to_string())
+                } else if first.starts_with("GET /sales") {
+                    if lower.contains("authorization: bearer tok-123456") {
+                        (
+                            "200 OK",
+                            "",
+                            r#"{"items":[{"id":7,"by":"manager","total":12.5},{"id":8,"by":"staff"}]}"#.to_string(),
+                        )
+                    } else {
+                        ("401 Unauthorized", "", r#"{"error":"sign in"}"#.to_string())
+                    }
+                } else if first.starts_with("GET /me") {
+                    if lower.contains("cookie: sid=cookie-987") {
+                        ("200 OK", "", r#"{"name":"Ann"}"#.to_string())
+                    } else {
+                        ("401 Unauthorized", "", "{}".to_string())
+                    }
+                } else if first.starts_with("GET /later") {
+                    let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    ("200 OK", "", format!(r#"{{"done":{}}}"#, n >= 3))
+                } else {
+                    ("404 Not Found", "", "nothing here".to_string())
+                };
+                let out = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(out.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+fn http_flow(port: u16, steps: &str) -> String {
+    format!(
+        "{HEAD}vars:\n  server: http://127.0.0.1:{port}\naccounts:\n  manager: {{ post: \"${{server}}/login\", body: {{ user: manager, password: s3cret-pw }}, token: $.token }}\n  ann: {{ post: \"${{server}}/cookie-login\" }}\nsteps:\n{steps}"
+    )
+}
+
+#[tokio::test]
+async fn http_checks_the_backend_signed_in_and_saves_what_it_found() {
+    let port = backend().await;
+    let r = rig();
+    let yaml = http_flow(
+        port,
+        "  - http:\n      get: \"${server}/sales\"\n      account: manager\n      expect:\n        - status: 200\n        - { path: $.items, count: 2 }\n        - { path: \"$.items[0].by\", equals: manager }\n        - { path: \"$.items[0].total\", equals: 12.5 }\n        - { path: \"$.items[1].id\", matches: \"[0-9]+\" }\n        - { path: $.missing, exists: false }\n      save: { saleId: \"$.items[0].id\" }\n  - http: { get: \"${server}/sales?id=${saleId}\", account: manager, expect: [ { status: 200 } ] }\n  - http: { get: \"${server}/me\", account: ann, expect: [ { path: $.name, equals: Ann } ] }\n  - http: { get: \"${server}/later\", within: 5s, expect: [ { path: $.done, equals: true } ] }\n",
+    );
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let all = serde_json::to_string(&c.events()).unwrap();
+    for secret in ["tok-123456", "s3cret-pw", "cookie-987"] {
+        assert!(!all.contains(secret), "`{secret}` reached an event");
+    }
+    assert!(all.contains("/sales?id=7"), "the saved id was used: a log line names the request");
+    assert_eq!(all.matches("/later → 200").count(), 3, "asked until done: twice not, then done");
+}
+
+#[tokio::test]
+async fn a_failed_http_check_says_what_was_wanted_and_what_came() {
+    let port = backend().await;
+    let r = rig();
+    let yaml = http_flow(
+        port,
+        "  - http: { get: \"${server}/sales\", expect: [ { status: 200 }, { path: $.items, count: 3 } ] }\n",
+    );
+    let c = run(&r, &yaml, &options()).await;
+    let msg = c.failure_message();
+    assert!(msg.starts_with("http_failed: GET http://127.0.0.1"), "{msg}");
+    assert!(
+        msg.contains("status: wanted 200, got 401") && msg.contains("the answer: 401 {\"error\":\"sign in\"}"),
+        "{msg}"
+    );
+
+    let bad = http_flow(port, "  - http: { get: \"${server}/sales\", account: nobody }\n");
+    let c = run(&r, &bad, &options()).await;
+    assert!(c.failure_message().contains("no account is called `nobody`"), "{}", c.failure_message());
+
+    let wrong_pw = format!(
+        "{HEAD}accounts:\n  m: {{ post: \"http://127.0.0.1:{port}/login\", body: {{ password: nope-nope }}, token: $.token }}\nsteps:\n  - http: {{ get: \"http://127.0.0.1:{port}/sales\", account: m }}\n"
+    );
+    let c = run(&r, &wrong_pw, &options()).await;
+    let msg = c.failure_message();
+    assert!(msg.contains("could not sign in") && msg.contains("403") && !msg.contains("nope-nope"), "{msg}");
+}
+
+#[tokio::test]
+async fn over_mcp_a_request_reaches_only_this_machine_and_hosts_the_files_name() {
+    let r = rig();
+    let mut o = options();
+    o.allow_commands = false;
+    let c = run(&r, &flow("  - http: { get: \"https://example.invalid/x\" }\n"), &o).await;
+    let msg = c.failure_message();
+    assert!(msg.starts_with("unsupported:") && msg.contains("example.invalid"), "{msg}");
+    // Named in the flow's file: let through (and then fails to connect, which is another matter).
+    let named = format!(
+        "{HEAD}vars:\n  api: https://example.invalid\nsteps:\n  - http: {{ get: \"${{api}}/x\", timeout: 2s }}\n"
+    );
+    let c = run(&r, &named, &o).await;
+    assert!(c.failure_message().starts_with("http_failed:"), "{}", c.failure_message());
+}

@@ -120,6 +120,9 @@ pub struct Workspace {
     /// Flows that run first, in this order, by their file's name without `.yaml`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<String>,
+    /// Accounts `http` steps sign in as, by name; a flow's own win.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub accounts: BTreeMap<String, crate::steps::Account>,
 }
 
 impl Default for Workspace {
@@ -141,6 +144,7 @@ impl Default for Workspace {
             setup: Vec::new(),
             reverse: Vec::new(),
             order: Vec::new(),
+            accounts: BTreeMap::new(),
         }
     }
 }

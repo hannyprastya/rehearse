@@ -419,3 +419,30 @@ fn steps_on_the_app_itself() {
     assert!(one_step("permissions: { camera: maybe }").contains("unknown variant"));
     assert!(one_step("launch: { clear: true }").contains("unknown field"));
 }
+
+#[test]
+fn http_steps_and_accounts_read_and_write_back() {
+    let flow = Flow::from_yaml(
+        "name: x\naccounts:\n  m: { post: http://h/login, body: { user: m }, token: $.token }\n  c: { post: http://h/c }\n  k: { get: http://h/k, token: $.key, header: X-Api-Key }\nsteps:\n  - http:\n      post: http://h/sales\n      account: m\n      headers: { X-Trace: t }\n      body: { item: tea }\n      within: 10s\n      timeout: 5s\n      expect: [ { status: 201 }, { path: $.id, exists: true } ]\n      save: { id: $.id }\n",
+    )
+    .unwrap();
+    assert_eq!(flow.accounts.len(), 3);
+    let yaml = flow.to_yaml().unwrap();
+    assert_eq!(Flow::from_yaml(&yaml).unwrap_or_else(|e| panic!("{e}\n{yaml}")), flow);
+}
+
+#[test]
+fn what_http_checks() {
+    assert!(one_step("http: { expect: [] }").contains("needs a method"));
+    assert!(one_step("http: { get: a, post: b }").contains("has one method"));
+    assert!(
+        one_step("http: { get: a, expect: [ { path: $.x } ] }")
+            .contains("needs `equals`, `matches`, `count` or `exists`")
+    );
+    assert!(one_step("http: { get: a, expect: [ { count: 2 } ] }").contains("need a `path`"));
+    assert!(one_step("http: { get: a, expect: [ { path: \"$[\", exists: true } ] }").contains("not a JSONPath"));
+    assert!(one_step("http: { get: a, save: { x: \"$$\" } }").contains("not a JSONPath"));
+    assert!(one_step("http: { get: a, wat: 1 }").contains("unknown field `wat`"));
+    let e = error("name: x\naccounts: { m: { post: a, header: X } }\napp: { windows: a.exe }\nsteps:\n  - wait: 1ms\n");
+    assert!(e.contains("give `token` too"), "{e}");
+}

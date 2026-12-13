@@ -58,7 +58,7 @@ steps:
 - **Android's own screens:** `system: { tap: { id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button" } }`; prefer the system's ids to its words. `system: pin` types the PIN `devices: { phone: { pin: "2580" } }` declares. Better still, answer permissions up front: `permissions: { camera: allow }` in the app's block.
 - **The app itself:** `launch:` (again, `clearState: true` to start clean), `stop:`, `kill:` (ended in the background, to test what it restores), `clearState:`, `openLink: "myapp://orders/42"`, `back:`, and `permissions: { camera: deny }` mid-flow.
 - **Several apps:** `apps:` names each; every step then needs `on:`.
-- **The backend:** `setup:` starts it (`start: [server]` with `ready: { http: "http://localhost:8080/health" }`), and it is stopped at the end, pass or fail.
+- **The backend:** `setup:` starts it (`start: [server]` with `ready: { http: "http://localhost:8080/health" }`), and it is stopped at the end, pass or fail. Check what it recorded with `http: { get: "${server}/api/orders", account: manager, within: 10s, expect: [ { status: 200 }, { path: $.items, count: 2 } ] }`, the account described under `accounts:` (`{ post: "${server}/login", body: {…}, token: $.token }`).
 
 ## Through MCP instead
 

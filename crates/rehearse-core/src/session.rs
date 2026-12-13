@@ -275,7 +275,12 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
 fn touches_app(kind: &StepKind) -> bool {
     !matches!(
         kind,
-        StepKind::Wait(_) | StepKind::Run(_) | StepKind::Repeat(_) | StepKind::Retry(_) | StepKind::FlowStep(_)
+        StepKind::Wait(_)
+            | StepKind::Run(_)
+            | StepKind::Repeat(_)
+            | StepKind::Retry(_)
+            | StepKind::FlowStep(_)
+            | StepKind::Http(_)
     )
 }
 
