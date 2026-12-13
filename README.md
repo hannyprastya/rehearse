@@ -233,4 +233,4 @@ Changes to Rehearse stay open:
 - **The Dart driver** (`packages/rehearse_driver`), which is compiled into the apps it tests, is under the [Mozilla Public License 2.0](packages/rehearse_driver/LICENSE) (`MPL-2.0`). Changes to its own files must be published; the app it is compiled into stays its owner's, under any licence.
 - **Your flows** (the YAML files you write) and your apps are yours: running Rehearse on them places no licence on them.
 
-Contributions are accepted under the Developer Certificate of Origin: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions come in under the same licences: see [CONTRIBUTING.md](CONTRIBUTING.md).
