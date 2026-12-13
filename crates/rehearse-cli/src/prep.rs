@@ -146,10 +146,15 @@ pub async fn devices_for(flows: &[FlowSource]) -> Vec<Arc<dyn Device>> {
 }
 
 /// The flows that could run on more than one platform here, with none chosen: never a guess.
-pub fn unclear(devices: &[Arc<dyn Device>], flows: &[FlowSource], platform: Option<&str>) -> Vec<String> {
+pub fn unclear(
+    devices: &[Arc<dyn Device>],
+    flows: &[FlowSource],
+    platform: Option<&str>,
+    serials: &BTreeMap<String, String>,
+) -> Vec<String> {
     flows
         .iter()
-        .filter_map(|f| match rehearse_core::choose_device(devices, &f.flow, platform) {
+        .filter_map(|f| match rehearse_core::place_apps(devices, &f.flow, platform, serials) {
             Err(e @ rehearse_core::Choice::Ambiguous(_)) => Some(format!("{}: {e}", f.file)),
             _ => None,
         })
@@ -221,15 +226,15 @@ pub fn output(given: Option<&Path>, ws: &Workspace, base: &Path) -> PathBuf {
     given.map(Path::to_path_buf).unwrap_or_else(|| base.join(&ws.output))
 }
 
+/// The devices kept, and which serial each name in `devices:` is.
+pub type Picked = (Vec<Arc<dyn Device>>, BTreeMap<String, String>);
+
 /// `--device name=serial`: of the Android devices attached, only those named
 /// (this machine is always kept). Each name must be one a flow's `devices:`
 /// gives, and each serial one that is attached.
-pub fn pick_devices(
-    devices: Vec<Arc<dyn Device>>,
-    given: &[String],
-    flows: &[FlowSource],
-) -> Result<Vec<Arc<dyn Device>>, String> {
+pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[FlowSource]) -> Result<Picked, String> {
     let mut serials = Vec::new();
+    let mut named = BTreeMap::new();
     for g in given {
         let Some((name, serial)) = g.split_once('=') else {
             return Err(format!("--device {g}: write it as name=serial, such as phone=emulator-5554"));
@@ -238,6 +243,7 @@ pub fn pick_devices(
             return Err(format!("--device {g}: no flow names a device `{name}` under `devices:`"));
         }
         serials.push(serial.to_string());
+        named.insert(name.to_string(), serial.to_string());
     }
     let attached: Vec<String> = devices.iter().filter_map(|d| d.serial().map(String::from)).collect();
     if let Some(missing) = serials.iter().find(|s| !attached.contains(s)) {
@@ -246,5 +252,6 @@ pub fn pick_devices(
             if attached.is_empty() { "none".to_string() } else { attached.join(", ") }
         ));
     }
-    Ok(devices.into_iter().filter(|d| d.serial().is_none_or(|s| serials.iter().any(|x| x == s))).collect())
+    let kept = devices.into_iter().filter(|d| d.serial().is_none_or(|s| serials.iter().any(|x| x == s))).collect();
+    Ok((kept, named))
 }

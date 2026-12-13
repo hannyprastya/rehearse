@@ -67,12 +67,14 @@ pub(crate) struct FlowRun<'r> {
     pub step_logs: Vec<String>,
     /// An uncaught error in an app during the step now running.
     pub app_error: Option<String>,
-    /// Ports of this machine opened to the device, to close at the end.
-    pub opened: Option<(Arc<dyn Device>, Vec<u16>)>,
-    /// The device the flow runs on, once chosen.
+    /// Ports of this machine opened to each device, to close at the end.
+    pub opened: Vec<(Arc<dyn Device>, Vec<u16>)>,
+    /// The flow's own device (its first app's), once chosen.
     pub device: Option<Arc<dyn Device>>,
-    /// The device's PIN, as `devices:` declares it.
-    pub pin: Option<String>,
+    /// Where each app runs, once chosen.
+    pub placement: Option<Placement>,
+    /// Each device's PIN, by its name in `devices:`.
+    pub pins: BTreeMap<String, String>,
     /// In a session: the names the session gave elements (`e12`).
     pub refs: crate::view::Refs,
     /// The variables steps captured, by name, in order: a recorded step types `${name}` for their values.
@@ -85,8 +87,8 @@ pub(crate) struct FlowRun<'r> {
     pub http: Option<reqwest::Client>,
     /// Accounts signed in this flow, by name.
     pub signed_in: BTreeMap<String, crate::steps::http::Auth>,
-    /// The app last brought to the front (or started).
-    pub front: Option<String>,
+    /// The app last brought to the front (or started) on each device, by the device's name.
+    pub front: BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -185,9 +187,10 @@ impl<'r> FlowRun<'r> {
             flow,
             slug: slug(index, &flow.name),
             platform: String::new(),
-            opened: None,
+            opened: Vec::new(),
             device: None,
-            pin: None,
+            placement: None,
+            pins: BTreeMap::new(),
             apps: BTreeMap::new(),
             vars,
             started: Vec::new(),
@@ -200,59 +203,121 @@ impl<'r> FlowRun<'r> {
             permissions: BTreeMap::new(),
             http: None,
             signed_in: BTreeMap::new(),
-            front: None,
+            front: BTreeMap::new(),
         }
     }
 }
 
 impl FlowRun<'_> {
-    /// Everything before the first step: variables, the device, setup, the apps.
+    /// Everything before the first step: variables, the devices, setup, the apps.
     pub(crate) async fn prepare(&mut self, file: &str) -> Result<(), Failure> {
         self.set_variables(file)?;
-        let device = self.choose_device()?;
+        let placement = self.place()?;
+        // The flow's own device: its first app's, which `${rehearse.platform}` names.
+        let first = self.flow.all_apps().into_keys().next().unwrap_or_default();
+        let device = placement
+            .of(&first)
+            .or_else(|| placement.devices.values().next())
+            .cloned()
+            .ok_or_else(|| fail(ErrorCode::Internal, "no device was placed"))?;
         self.platform = device.platform().to_string();
         self.vars.set_given("platform", &self.platform);
-        self.device = Some(device.clone());
-        self.prepare_device(&device).await?;
+        self.device = Some(device);
+        self.placement = Some(placement);
+        self.prepare_devices().await?;
         self.run_setup().await?;
-        self.open_ports(&device).await?;
-        self.launch_apps(&device).await
+        self.open_ports().await?;
+        self.launch_apps().await
     }
 
-    /// Readies the device as the flow's `devices:` says: its screen lock.
-    async fn prepare_device(&mut self, device: &Arc<dyn Device>) -> Result<(), Failure> {
-        let mut specs = self.flow.devices.iter();
-        let spec = match (specs.next(), specs.next()) {
-            (None, _) => return Ok(()),
-            (Some((_, spec)), None) => spec.clone(),
-            (Some(_), Some(_)) => {
-                return Err(fail(
-                    ErrorCode::BadFlow,
-                    "a flow on several devices comes later: today one flow's apps share one device",
-                ));
+    /// Readies each device as the flow's `devices:` says: its screen lock.
+    async fn prepare_devices(&mut self) -> Result<(), Failure> {
+        for (name, spec) in &self.flow.devices {
+            let Some(device) = self.named_device(name) else { continue };
+            if let Some(pin) = &spec.pin {
+                self.bus.add_secret(pin);
+                self.pins.insert(name.clone(), pin.clone());
             }
-        };
-        if let Some(pin) = &spec.pin {
-            self.bus.add_secret(pin);
-            self.pin = Some(pin.clone());
+            device
+                .prepare(spec)
+                .await
+                .map_err(|e| fail(ErrorCode::SetupFailed, format!("preparing device `{name}`: {e}")))?;
         }
-        device.prepare(&spec).await.map_err(|e| fail(ErrorCode::SetupFailed, format!("preparing the device: {e}")))
+        Ok(())
     }
 
+    /// A device by its name in `devices:`: the one apps naming it run on; for a
+    /// name no app gives, the flow's own device.
+    fn named_device(&self, name: &str) -> Option<Arc<dyn Device>> {
+        self.placement.as_ref().and_then(|p| p.devices.get(name)).cloned().or_else(|| self.device.clone())
+    }
+
+    /// The flow's own device.
     pub(crate) fn device(&self) -> Result<Arc<dyn Device>, Failure> {
         self.device.clone().ok_or_else(|| fail(ErrorCode::Internal, "the flow has no device yet"))
     }
 
-    /// Makes the device's outside driver ready for `system:` steps, as the
-    /// app named `system`, the first time a step needs it.
-    pub(crate) async fn ensure_system(&mut self) -> Result<(), Failure> {
-        if self.apps.contains_key(SYSTEM) {
+    /// An app's device.
+    pub(crate) fn device_of(&self, app: &str) -> Result<Arc<dyn Device>, Failure> {
+        match self.placement.as_ref().and_then(|p| p.of(app)) {
+            Some(d) => Ok(d.clone()),
+            None => self.device(),
+        }
+    }
+
+    /// The name of an app's device in `devices:` (`""` when it names none).
+    pub(crate) fn device_name_of(&self, app: &str) -> String {
+        self.placement.as_ref().and_then(|p| p.apps.get(app)).cloned().unwrap_or_default()
+    }
+
+    /// The PIN of the device an app runs on (the flow's own when no app is named).
+    pub(crate) fn pin_for(&self, app: Option<&str>) -> Option<String> {
+        match app {
+            Some(a) => self.pins.get(&self.device_name_of(a)).cloned(),
+            // One device: the one PIN the flow declares, whatever it named the device.
+            None if self.pins.len() == 1 => self.pins.values().next().cloned(),
+            None => None,
+        }
+    }
+
+    /// What a `system:` step goes to: `system`, the flow's own device's screens;
+    /// `system:<name>` another device's, when its `on:` names an app there.
+    /// With no `on:` in a flow on several devices, it asks rather than guess.
+    pub(crate) fn system_for(&self, on: Option<&str>) -> Result<String, Failure> {
+        let Some(app) = on.filter(|a| !is_system(a)) else {
+            if self.placement.as_ref().is_some_and(|p| p.distinct().len() > 1) {
+                return Err(fail(
+                    ErrorCode::BadFlow,
+                    "this flow's apps are on several devices, so a `system:` step needs `on:` naming an app on the one it is for",
+                ));
+            }
+            return Ok(SYSTEM.to_string());
+        };
+        let theirs = self.device_of(app)?;
+        let ours = self.device()?;
+        Ok(if Arc::ptr_eq(&theirs, &ours) {
+            SYSTEM.to_string()
+        } else {
+            format!("{SYSTEM}:{}", self.device_name_of(app))
+        })
+    }
+
+    /// Makes a device's outside driver ready for `system:` steps, as the app
+    /// named `system` (or `system:<device>`), the first time a step needs it.
+    pub(crate) async fn ensure_system(&mut self, key: &str) -> Result<(), Failure> {
+        if self.apps.contains_key(key) {
             return Ok(());
         }
-        let driver = self.device()?.system_driver().await.map_err(|e| fail(ErrorCode::Unsupported, e.0))?;
+        let device = match key.strip_prefix(&format!("{SYSTEM}:")) {
+            Some(name) => {
+                self.named_device(name).ok_or_else(|| fail(ErrorCode::BadFlow, format!("no device `{name}`")))?
+            }
+            None => self.device()?,
+        };
+        let driver = device.system_driver().await.map_err(|e| fail(ErrorCode::Unsupported, e.0))?;
         let events = driver.events();
         self.apps.insert(
-            SYSTEM.into(),
+            key.to_string(),
             AppRun { driver, running: Box::new(SystemScreens), events, texts: None, last_tree: None, stopped: None },
         );
         Ok(())
@@ -260,7 +325,7 @@ impl FlowRun<'_> {
 
     /// The ports the flow names under `reverse:`, and those its setup waits on,
     /// opened to the device so its apps reach them as their own `localhost`.
-    async fn open_ports(&mut self, device: &Arc<dyn Device>) -> Result<(), Failure> {
+    async fn open_ports(&mut self) -> Result<(), Failure> {
         let ws = &self.opts.workspace;
         let mut ports: Vec<u16> = ws.reverse.iter().chain(&self.flow.reverse).copied().collect();
         ports.extend(ws.setup.iter().chain(&self.flow.setup).filter_map(|s| s.ready.as_ref().and_then(|r| r.port)));
@@ -269,11 +334,14 @@ impl FlowRun<'_> {
         if ports.is_empty() {
             return Ok(());
         }
-        device
-            .open_ports(&ports)
-            .await
-            .map_err(|e| fail(ErrorCode::SetupFailed, format!("opening ports {ports:?} to the device: {e}")))?;
-        self.opened = Some((device.clone(), ports));
+        let devices = self.placement.as_ref().map(Placement::distinct).unwrap_or_default();
+        for device in devices {
+            device
+                .open_ports(&ports)
+                .await
+                .map_err(|e| fail(ErrorCode::SetupFailed, format!("opening ports {ports:?} to the device: {e}")))?;
+            self.opened.push((device, ports.clone()));
+        }
         Ok(())
     }
 
@@ -316,10 +384,12 @@ impl FlowRun<'_> {
         self.vars.set(name, value);
     }
 
-    fn choose_device(&self) -> Result<Arc<dyn Device>, Failure> {
-        choose_device(&self.engine.devices, self.flow, self.opts.platform.as_deref()).map_err(|e| match e {
-            Choice::Ambiguous(m) => fail(ErrorCode::BadFlow, m),
-            Choice::Nothing(m) => fail(ErrorCode::SetupFailed, m),
+    fn place(&self) -> Result<Placement, Failure> {
+        place_apps(&self.engine.devices, self.flow, self.opts.platform.as_deref(), &self.opts.devices).map_err(|e| {
+            match e {
+                Choice::Ambiguous(m) => fail(ErrorCode::BadFlow, m),
+                Choice::Nothing(m) => fail(ErrorCode::SetupFailed, m),
+            }
         })
     }
 
@@ -380,11 +450,12 @@ impl FlowRun<'_> {
         Ok(())
     }
 
-    async fn launch_apps(&mut self, device: &Arc<dyn Device>) -> Result<(), Failure> {
+    async fn launch_apps(&mut self) -> Result<(), Failure> {
         let apps: Vec<(String, AppSpec)> = self.flow.all_apps().into_iter().map(|(k, v)| (k, v.clone())).collect();
         for (name, spec) in apps {
             let args = self.resolve_all(&spec.args)?;
-            self.launch_one(device, &name, &spec, !spec.keep_state, args).await?;
+            let device = self.device_of(&name)?;
+            self.launch_one(&device, &name, &spec, !spec.keep_state, args).await?;
         }
         Ok(())
     }
@@ -437,8 +508,8 @@ impl FlowRun<'_> {
         });
         let events = driver.events();
         self.apps.insert(name.to_string(), AppRun { driver, running, events, texts, last_tree: None, stopped: None });
-        // What started last is in front.
-        self.front = Some(name.to_string());
+        // What started last is in front, on its device.
+        self.front.insert(self.device_name_of(name), name.to_string());
         Ok(())
     }
 
@@ -480,10 +551,14 @@ impl FlowRun<'_> {
         while let Some(mut s) = self.started.pop() {
             s.stop().await;
         }
-        if let Some((device, ports)) = self.opened.take() {
+        for (device, ports) in std::mem::take(&mut self.opened) {
             device.close_ports(&ports).await;
         }
-        if let Some(device) = &self.device {
+        let devices = match &self.placement {
+            Some(p) => p.distinct(),
+            None => self.device.iter().cloned().collect(),
+        };
+        for device in devices {
             device.restore().await;
         }
     }
@@ -587,6 +662,114 @@ pub fn choose_device(
     }
 }
 
+/// Where a flow's apps run.
+#[derive(Debug, Clone)]
+pub struct Placement {
+    /// The devices, by their names in the flow; apps that name none are under `""`.
+    pub devices: BTreeMap<String, Arc<dyn Device>>,
+    /// Each app's device, by the device's name.
+    pub apps: BTreeMap<String, String>,
+}
+
+impl Placement {
+    /// An app's device.
+    pub fn of(&self, app: &str) -> Option<&Arc<dyn Device>> {
+        self.apps.get(app).and_then(|d| self.devices.get(d))
+    }
+
+    /// Each device once, however many names it goes by.
+    pub fn distinct(&self) -> Vec<Arc<dyn Device>> {
+        let mut out: Vec<Arc<dyn Device>> = Vec::new();
+        for d in self.devices.values() {
+            if !out.iter().any(|o| Arc::ptr_eq(o, d)) {
+                out.push(d.clone());
+            }
+        }
+        out
+    }
+}
+
+/// Where each of a flow's apps runs. Apps grouped by the device they name
+/// (`device: phone`); each group on one device: of the platform its
+/// `devices:` entry gives (else `--platform`'s), with the serial `--device`
+/// gives, that can run every app in it. A flow that names no devices runs as
+/// [`choose_device`] says. Never a guess: when several devices could be one,
+/// the run stops and asks.
+pub fn place_apps(
+    devices: &[Arc<dyn Device>],
+    flow: &rehearse_flow::Flow,
+    asked: Option<&str>,
+    serials: &BTreeMap<String, String>,
+) -> Result<Placement, Choice> {
+    let apps = flow.all_apps();
+    let mut groups: BTreeMap<String, Vec<(String, &AppSpec)>> = BTreeMap::new();
+    for (name, spec) in &apps {
+        groups.entry(spec.device.clone().unwrap_or_default()).or_default().push((name.clone(), *spec));
+    }
+    let placed_by_name = |devices: BTreeMap<String, Arc<dyn Device>>| {
+        let apps = groups.iter().flat_map(|(d, members)| members.iter().map(|(a, _)| (a.clone(), d.clone()))).collect();
+        Placement { devices, apps }
+    };
+    // One device, nothing said of where: as it always was.
+    if groups.len() == 1 {
+        let name = groups.keys().next().cloned().unwrap_or_default();
+        let platform = flow.devices.get(&name).and_then(|s| s.platform.as_deref());
+        if platform.is_none() && !serials.contains_key(&name) {
+            let d = choose_device(devices, flow, asked)?;
+            return Ok(placed_by_name(BTreeMap::from([(name, d)])));
+        }
+    }
+    let mut chosen = BTreeMap::new();
+    for (name, members) in &groups {
+        let shown =
+            if name.is_empty() { "the apps that name no device".to_string() } else { format!("device `{name}`") };
+        let platform = flow.devices.get(name).and_then(|s| s.platform.as_deref()).or(asked);
+        let serial = serials.get(name);
+        let fits: Vec<&Arc<dyn Device>> = devices
+            .iter()
+            .filter(|d| platform.is_none_or(|p| p == d.platform()))
+            .filter(|d| serial.is_none_or(|s| d.serial() == Some(s.as_str())))
+            .filter(|d| members.iter().all(|(_, a)| d.can_run(a)))
+            .collect();
+        let mut platforms: Vec<&str> = fits.iter().map(|d| d.platform()).collect();
+        platforms.dedup();
+        match fits.as_slice() {
+            [one] => {
+                chosen.insert(name.clone(), (*one).clone());
+            }
+            [] => {
+                let names: Vec<&str> = members.iter().map(|(a, _)| a.as_str()).collect();
+                let on = platform.map(|p| format!(" on {p}")).unwrap_or_default();
+                let serial = serial.map(|s| format!(" with the serial {s}")).unwrap_or_default();
+                return Err(Choice::Nothing(format!(
+                    "nothing here{on}{serial} can be {shown}, for {}",
+                    names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                )));
+            }
+            _ if platforms.len() > 1 => {
+                return Err(Choice::Ambiguous(format!(
+                    "{shown} could be on {}: say which with `platform:` under its name in `devices:`, or --platform",
+                    platforms.join(" and ")
+                )));
+            }
+            many => {
+                // Several of one platform: this machine is one device, so only phones get here.
+                let serials: Vec<&str> = many.iter().filter_map(|d| d.serial()).collect();
+                if serials.len() < 2 {
+                    chosen.insert(name.clone(), many[0].clone());
+                    continue;
+                }
+                return Err(Choice::Ambiguous(format!(
+                    "{shown} could be any of {}: choose with --device {}=SERIAL",
+                    serials.join(", "),
+                    if name.is_empty() { "NAME" } else { name }
+                )));
+            }
+        }
+    }
+    Ok(placed_by_name(chosen))
+}
+
 /// The hosts the workspace's and the flow's files name, in `vars:` and `accounts:`.
 pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
     let ws = &opts.workspace;
@@ -600,4 +783,9 @@ pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
         named.push(a.url.0.clone());
     }
     named
+}
+
+/// Whether an app name is a device's own screens: `system`, or `system:<device>`.
+pub(crate) fn is_system(app: &str) -> bool {
+    app == SYSTEM || app.strip_prefix(SYSTEM).is_some_and(|r| r.starts_with(':'))
 }

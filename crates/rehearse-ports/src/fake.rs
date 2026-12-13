@@ -535,6 +535,8 @@ pub struct FakeDevice {
     pub running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Its outside driver, when a test gives it one.
     system: Option<Arc<FakeDriver>>,
+    /// Its serial, when a test gives it one.
+    serial: Option<String>,
     /// A screen lock was set, so `restore` has something to put back.
     locked: AtomicBool,
 }
@@ -560,8 +562,15 @@ impl FakeDevice {
             log: Default::default(),
             running: Default::default(),
             system: None,
+            serial: None,
             locked: AtomicBool::new(false),
         }
+    }
+
+    /// Gives it a serial, as an attached phone has.
+    pub fn with_serial(mut self, serial: &str) -> Self {
+        self.serial = Some(serial.into());
+        self
     }
 
     /// Gives it an outside driver, for `system:` steps.
@@ -609,6 +618,10 @@ impl Running for FakeRunning {
 impl Device for FakeDevice {
     fn platform(&self) -> &str {
         &self.platform
+    }
+
+    fn serial(&self) -> Option<&str> {
+        self.serial.as_deref()
     }
 
     fn can_run(&self, app: &AppSpec) -> bool {

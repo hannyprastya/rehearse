@@ -24,6 +24,8 @@ pub struct RunOptions {
     pub base: PathBuf,
     /// `--platform`, if given.
     pub platform: Option<String>,
+    /// `--device name=serial`: which attached device each of `devices:` names is.
+    pub devices: BTreeMap<String, String>,
     /// `--var name=value`.
     pub vars: BTreeMap<String, String>,
     /// The environment variables the workspace allows, with their values.
@@ -43,6 +45,7 @@ impl RunOptions {
             workspace,
             base,
             platform: None,
+            devices: BTreeMap::new(),
             vars: BTreeMap::new(),
             env: BTreeMap::new(),
             run_id: "run".into(),

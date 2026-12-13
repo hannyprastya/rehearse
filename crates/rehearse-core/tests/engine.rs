@@ -1265,3 +1265,120 @@ async fn a_script_past_its_limit_fails_its_step() {
     assert!(c.failure_message().contains("past its limit"), "{}", c.failure_message());
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+/// A till on the desktop and a team app on a phone, in one flow.
+const TWO_DEVICES: &str = "name: Till and phone
+devices:
+  desk: {}
+  phone: { pin: \"1111\" }
+apps:
+  till: { windows: till.exe, device: desk }
+  team: { android: { apk: team.apk, package: dev.team }, device: phone }
+reverse: [8080]
+steps:
+  - { on: till, setText: { id: pin, to: \"1234\" } }
+  - { on: till, tap: { id: signIn } }
+  - { on: team, setText: { id: pin, to: \"1234\" } }
+  - { on: team, tap: { id: signIn } }
+  - { on: team, see: { text: Welcome back } }
+";
+
+#[tokio::test]
+async fn apps_on_two_devices_each_run_on_their_own() {
+    let (engine, desktop, phone) = desktop_and_phone();
+    let c = run_on(&engine, TWO_DEVICES, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let (d, p) = (desktop.log(), phone.log());
+    assert!(d.iter().any(|l| l == "launch till") && !d.iter().any(|l| l == "launch team"), "{d:?}");
+    assert!(p.iter().any(|l| l == "launch team") && !p.iter().any(|l| l == "launch till"), "{p:?}");
+    // Each device readied as its own entry says, its ports opened, and all put back.
+    assert!(p.contains(&"lock 1111".to_string()) && p.contains(&"unlock".to_string()), "{p:?}");
+    assert!(!d.iter().any(|l| l.starts_with("lock")), "{d:?}");
+    for log in [&d, &p] {
+        assert!(log.contains(&"open [8080]".to_string()) && log.contains(&"close [8080]".to_string()), "{log:?}");
+        // One app on each: neither is brought forward.
+        assert!(!log.iter().any(|l| l.starts_with("front")), "{log:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_system_step_goes_to_the_device_its_app_is_on() {
+    let hub = FakeHub::new();
+    let make = |_: &str| Some(FakeDriver::new(ContractApp::new()));
+    let desk_screens = FakeDriver::new(ContractApp::new());
+    let phone_screens = FakeDriver::new(ContractApp::new());
+    let desktop = Arc::new(FakeDevice::new("windows", hub.clone(), make).with_system(desk_screens.clone()));
+    let phone = Arc::new(FakeDevice::new("android", hub.clone(), make).with_system(phone_screens.clone()));
+    let engine = Engine::new(hub, vec![desktop.clone(), phone.clone()]);
+    let yaml = TWO_DEVICES.replace(
+        "steps:\n",
+        "steps:\n  - { on: team, system: pin }\n  - { on: team, system: { tap: { id: signIn } } }\n  - { on: till, system: { key: escape } }\n",
+    );
+    let c = run_on(&engine, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(phone.log().contains(&"pin 1111".to_string()), "the PIN of the phone's entry, typed on the phone");
+    let taps = |d: &FakeDriver| d.actions().iter().filter(|a| matches!(a, Action::Tap { .. })).count();
+    assert_eq!(taps(&phone_screens), 1, "`on: team` sends it to the phone's screens");
+    assert_eq!(taps(&desk_screens), 0);
+    // `on: till` sends it to the desktop.
+    assert!(desk_screens.actions().iter().any(|a| matches!(a, Action::Key { key } if key == "escape")));
+}
+
+#[tokio::test]
+async fn two_phones_that_could_each_be_one_device_are_never_guessed_between() {
+    let hub = FakeHub::new();
+    let make = |_: &str| Some(FakeDriver::new(ContractApp::new()));
+    let a = Arc::new(FakeDevice::new("android", hub.clone(), make).with_serial("emulator-5554"));
+    let b = Arc::new(FakeDevice::new("android", hub.clone(), make).with_serial("emulator-5556"));
+    let engine = Engine::new(hub, vec![a.clone(), b.clone()]);
+    let yaml = "name: Two phones
+devices: { cashier: {}, manager: {} }
+apps:
+  till: { android: { apk: t.apk, package: dev.till }, device: cashier }
+  team: { android: { apk: m.apk, package: dev.team }, device: manager }
+steps:
+  - { on: till, tap: { id: signIn } }
+  - { on: team, tap: { id: signIn } }
+";
+    let c = run_on(&engine, yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    let m = c.failure_message();
+    assert!(m.contains("could be any of emulator-5554, emulator-5556: choose with --device cashier=SERIAL"), "{m}");
+    assert!(a.log().is_empty() && b.log().is_empty(), "nothing started");
+
+    let mut opts = options();
+    opts.devices.insert("cashier".into(), "emulator-5556".into());
+    opts.devices.insert("manager".into(), "emulator-5554".into());
+    let c = run_on(&engine, yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(b.log().iter().any(|l| l == "launch till") && a.log().iter().any(|l| l == "launch team"));
+}
+
+#[tokio::test]
+async fn a_device_entrys_platform_chooses_between_builds() {
+    let (engine, desktop, phone) = desktop_and_phone();
+    // The till has builds for both; its entry says the phone, the team app is on the desktop.
+    let yaml = "name: Both
+devices: { pos: { platform: android }, office: {} }
+apps:
+  till: { windows: till.exe, android: { apk: t.apk, package: dev.till }, device: pos }
+  team: { windows: team.exe, device: office }
+steps:
+  - { on: till, tap: { id: signIn } }
+  - { on: team, tap: { id: signIn } }
+";
+    let c = run_on(&engine, yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(phone.log().iter().any(|l| l == "launch till"), "{:?}", phone.log());
+    assert!(desktop.log().iter().any(|l| l == "launch team"), "{:?}", desktop.log());
+}
+
+#[tokio::test]
+async fn a_system_step_with_no_on_in_a_flow_on_two_devices_asks_which() {
+    let (engine, _, _) = desktop_and_phone();
+    let yaml = TWO_DEVICES.replace("steps:\n", "steps:\n  - { system: { key: escape } }\n");
+    let c = run_on(&engine, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let m = c.failure_message();
+    assert!(m.contains("a `system:` step needs `on:`"), "{m}");
+}

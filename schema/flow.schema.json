@@ -3522,6 +3522,14 @@
           "pin": {
             "pattern": "^[0-9]{4,16}$",
             "type": "string"
+          },
+          "platform": {
+            "enum": [
+              "windows",
+              "macos",
+              "linux",
+              "android"
+            ]
           }
         },
         "type": "object"

@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use rehearse_flow::{Condition, SYSTEM, Screenshots, Selector, Step, StepKind};
+use rehearse_flow::{Condition, Screenshots, Selector, Step, StepKind};
 use rehearse_ports::events::{Artifact, ArtifactKind, Failure, StepPath, StepStatus};
 use rehearse_ports::{Driver, DriverError, Event};
 use rehearse_protocol::{Ability, DriverEvent, Element, ErrorCode, Tree};
 
-use crate::run::{FlowRun, fail};
+use crate::run::{FlowRun, fail, is_system};
 use crate::select::{self, MatchCx};
 
 /// How long a driver may take to answer one call before the app counts as hung.
@@ -140,7 +140,7 @@ impl FlowRun<'_> {
         );
         let app =
             if needs_app(&step.kind) || on_the_app || step.on.is_some() { self.app_name(step).ok() } else { None };
-        let system = matches!(step.kind, StepKind::System(_));
+        let system = matches!(step.kind, StepKind::System(_)) || app.as_deref().is_some_and(is_system);
         self.bus.emit(Event::StepStarted {
             flow: self.index,
             step: path.clone(),
@@ -163,8 +163,8 @@ impl FlowRun<'_> {
                      `rehearse test`, or start `rehearse mcp` with --allow-commands",
                 ));
             }
-            if system {
-                self.ensure_system().await?;
+            if let Some(key) = app.as_deref().filter(|_| system) {
+                self.ensure_system(key).await?;
             }
             if let Some(c) = &step.when {
                 if !self.condition(c, step).await? {
@@ -234,7 +234,7 @@ impl FlowRun<'_> {
     /// Which app a step is for.
     pub(crate) fn app_name(&self, step: &Step) -> Result<String, Failure> {
         if matches!(step.kind, StepKind::System(_)) {
-            return Ok(SYSTEM.into());
+            return self.system_for(step.on.as_deref());
         }
         if let Some(on) = &step.on {
             return Ok(on.clone());
@@ -321,9 +321,9 @@ impl FlowRun<'_> {
     ) -> Result<T, Failure> {
         // The device's screens can't hang as an app does, and reading them is
         // slow: UIAutomator waits for an animation to end before it answers.
-        let limit = if app == SYSTEM { limit.max(SYSTEM_LIMIT) } else { limit };
+        let limit = if is_system(app) { limit.max(SYSTEM_LIMIT) } else { limit };
         match tokio::time::timeout(limit, fut).await {
-            Err(_) if app == SYSTEM => Err(fail(
+            Err(_) if is_system(app) => Err(fail(
                 ErrorCode::Internal,
                 format!("the device's screens gave no answer in {}s: is the device still attached?", limit.as_secs()),
             )),
@@ -609,7 +609,7 @@ impl FlowRun<'_> {
     fn watched(&self) -> Vec<(String, Arc<dyn Driver>)> {
         self.apps
             .iter()
-            .filter(|(name, a)| name.as_str() != SYSTEM && a.stopped.is_none() && a.driver.is_connected())
+            .filter(|(name, a)| !is_system(name) && a.stopped.is_none() && a.driver.is_connected())
             .map(|(name, a)| (name.clone(), a.driver.clone()))
             .collect()
     }
@@ -647,17 +647,23 @@ impl FlowRun<'_> {
     /// Brings the step's app to the front when another one is there: on a
     /// phone only the app in front draws. A desktop's device does nothing.
     async fn bring_forward(&mut self, app: &str) -> Result<(), Failure> {
-        let several = self.apps.keys().filter(|k| *k != SYSTEM).count() > 1;
-        if app == SYSTEM || !several || self.front.as_deref() == Some(app) {
+        if is_system(app) {
             return Ok(());
         }
-        let spec = self.flow.all_apps().get(app).map(|s| (*s).clone());
-        let (Some(spec), Ok(device)) = (spec, self.device()) else { return Ok(()) };
+        let Ok(device) = self.device_of(app) else { return Ok(()) };
+        // Only the apps on this app's device take turns in front.
+        let on_it = |k: &String| !is_system(k) && self.device_of(k).is_ok_and(|d| Arc::ptr_eq(&d, &device));
+        let several = self.apps.keys().filter(|k| on_it(k)).count() > 1;
+        let place = self.device_name_of(app);
+        if !several || self.front.get(&place).map(String::as_str) == Some(app) {
+            return Ok(());
+        }
+        let Some(spec) = self.flow.all_apps().get(app).map(|s| (*s).clone()) else { return Ok(()) };
         device
             .bring_forward(&spec)
             .await
             .map_err(|e| fail(ErrorCode::SetupFailed, format!("bringing app `{app}` forward: {e}")))?;
-        self.front = Some(app.to_string());
+        self.front.insert(place, app.to_string());
         Ok(())
     }
 }

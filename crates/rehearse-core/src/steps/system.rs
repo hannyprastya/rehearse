@@ -5,8 +5,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use rehearse_flow::Step;
 use rehearse_flow::steps::System;
-use rehearse_flow::{SYSTEM, Step};
 use rehearse_protocol::ErrorCode;
 
 use crate::pipeline::{CALL_LIMIT, Done, StepResult};
@@ -21,9 +21,11 @@ pub(super) fn system<'a>(
     Box::pin(async move {
         match s {
             System::Pin(given) => {
+                // Which device: refused, as any `system:` step is, when it can't be told.
+                run.system_for(step.on.as_deref())?;
                 let pin = match given {
                     Some(t) => run.resolve(t)?,
-                    None => run.pin.clone().ok_or_else(|| {
+                    None => run.pin_for(step.on.as_deref()).ok_or_else(|| {
                         fail(
                             ErrorCode::BadFlow,
                             "`system: pin` types the PIN the flow's `devices:` declares, and it declares none: \
@@ -31,7 +33,10 @@ pub(super) fn system<'a>(
                         )
                     })?,
                 };
-                let device = run.device()?;
+                let device = match step.on.as_deref() {
+                    Some(app) => run.device_of(app)?,
+                    None => run.device()?,
+                };
                 let limit = run.timeout(step) + CALL_LIMIT;
                 match tokio::time::timeout(limit, device.enter_pin(&pin)).await {
                     Err(_) => {
@@ -43,7 +48,7 @@ pub(super) fn system<'a>(
             }
             System::Step(inner) => {
                 let mut inner = (**inner).clone();
-                inner.on = Some(SYSTEM.into());
+                inner.on = Some(run.system_for(step.on.as_deref())?);
                 inner.timeout = step.timeout;
                 super::execute(run, &inner, path).await
             }

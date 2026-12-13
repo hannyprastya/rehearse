@@ -238,6 +238,10 @@ pub struct DeviceSpec {
     /// The screen lock the runner sets, and puts back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Where the device is: `windows`, `macos`, `linux` or `android`, so apps on
+    /// different devices can share a flow (a desktop and a phone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 /// A flow, as read from its file.
@@ -345,6 +349,14 @@ impl Flow {
         }
         let apps = self.all_apps();
         for (name, d) in &self.devices {
+            if let Some(p) = &d.platform {
+                if !crate::Workspace::PLATFORMS.contains(&p.as_str()) {
+                    return Err(format!(
+                        "device `{name}`: `platform: {p}` is not a platform: {}",
+                        crate::Workspace::PLATFORMS.join(", ")
+                    ));
+                }
+            }
             if let Some(pin) = &d.pin {
                 if !(4..=16).contains(&pin.len()) || !pin.chars().all(|c| c.is_ascii_digit()) {
                     return Err(format!("device `{name}`: a PIN is 4 to 16 digits, in quotes: `pin: \"1234\"`"));

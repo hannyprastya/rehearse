@@ -325,8 +325,8 @@ fn write_captured(run: &FlowRun<'_>, step: &mut Step) {
 
 async fn tree(run: &mut FlowRun<'_>, state: &mut State, app: Option<String>) -> Result<Vec<String>, Failure> {
     let app = which_app(run, app)?;
-    if app == SYSTEM {
-        run.ensure_system().await?;
+    if crate::run::is_system(&app) {
+        run.ensure_system(&app).await?;
     }
     let t = run.tree(&app).await?;
     let (texts, locale) = run.match_cx(&app);
@@ -338,7 +338,7 @@ async fn tree(run: &mut FlowRun<'_>, state: &mut State, app: Option<String>) -> 
 
 async fn screenshot(run: &mut FlowRun<'_>, app: Option<String>, device: bool) -> Result<Vec<u8>, Failure> {
     let app = if device {
-        run.ensure_system().await?;
+        run.ensure_system(SYSTEM).await?;
         SYSTEM.to_string()
     } else {
         which_app(run, app)?

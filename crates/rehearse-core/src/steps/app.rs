@@ -2,7 +2,7 @@
 //! a link into it, the back button, its permissions.
 
 use rehearse_flow::steps::{Launch, OpenLink, Permissions};
-use rehearse_flow::{AppSpec, SYSTEM, Step};
+use rehearse_flow::{AppSpec, Step};
 use rehearse_ports::events::Failure;
 use rehearse_protocol::{Action, ErrorCode};
 
@@ -49,7 +49,7 @@ pub(super) async fn launch(run: &mut FlowRun<'_>, step: &Step, a: &Launch) -> St
         Some(given) => run.resolve_all(given)?,
         None => run.resolve_all(&spec.args)?,
     };
-    let device = run.device()?;
+    let device = run.device_of(&name)?;
     run.launch_one(&device, &name, &spec, a.clear_state, args).await?;
     Ok(Done::default())
 }
@@ -62,7 +62,7 @@ pub(super) async fn stop(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
 
 pub(super) async fn kill(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
     let (name, spec) = spec_of(run, step)?;
-    let device = run.device()?;
+    let device = run.device_of(&name)?;
     if let Some(app) = run.apps.get_mut(&name) {
         if app.stopped.is_none() {
             device.kill_app(&spec, app.running.as_ref()).await.map_err(device_failed("ending", &name))?;
@@ -76,7 +76,7 @@ pub(super) async fn kill(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
 pub(super) async fn clear_state(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
     let (name, spec) = spec_of(run, step)?;
     stop_app(run, &name, "was stopped to clear its data").await?;
-    let device = run.device()?;
+    let device = run.device_of(&name)?;
     device.clear_state(&spec, &run.opts.base).await.map_err(device_failed("clearing the data of", &name))?;
     Ok(Done::default())
 }
@@ -84,22 +84,24 @@ pub(super) async fn clear_state(run: &mut FlowRun<'_>, step: &Step) -> StepResul
 pub(super) async fn open_link(run: &mut FlowRun<'_>, step: &Step, a: &OpenLink) -> StepResult {
     let (name, spec) = spec_of(run, step)?;
     let link = run.resolve(&a.link)?;
-    let device = run.device()?;
+    let device = run.device_of(&name)?;
     device.open_link(&spec, &link).await.map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
-    let _ = name;
     Ok(Done::default())
 }
 
-pub(super) async fn back(run: &mut FlowRun<'_>) -> StepResult {
-    run.ensure_system().await?;
-    let d = run.driver(SYSTEM)?;
-    run.call(SYSTEM, CALL_LIMIT * 2, d.act(Action::Key { key: "back".into() })).await?;
+pub(super) async fn back(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
+    // The back key of the device the step's app is on.
+    let app = run.app_name(step).ok();
+    let key = run.system_for(app.as_deref())?;
+    run.ensure_system(&key).await?;
+    let d = run.driver(&key)?;
+    run.call(&key, CALL_LIMIT * 2, d.act(Action::Key { key: "back".into() })).await?;
     Ok(Done::default())
 }
 
 pub(super) async fn permissions(run: &mut FlowRun<'_>, step: &Step, a: &Permissions) -> StepResult {
     let (name, spec) = spec_of(run, step)?;
-    let device = run.device()?;
+    let device = run.device_of(&name)?;
     device
         .set_permissions(&spec, &a.answers)
         .await

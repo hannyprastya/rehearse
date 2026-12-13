@@ -230,13 +230,14 @@ async fn test(a: TestArgs) -> ExitCode {
         };
     }
     let mut devices = prep::devices_for(&flows).await;
+    let mut named = std::collections::BTreeMap::new();
     if !a.devices.is_empty() {
         match prep::pick_devices(devices, &a.devices, &flows) {
-            Ok(d) => devices = d,
+            Ok((d, n)) => (devices, named) = (d, n),
             Err(e) => return bad(e),
         }
     }
-    let unclear = prep::unclear(&devices, &flows, platform.as_deref());
+    let unclear = prep::unclear(&devices, &flows, platform.as_deref(), &named);
     if !unclear.is_empty() {
         return bad(unclear.join("\n"));
     }
@@ -279,6 +280,7 @@ async fn test(a: TestArgs) -> ExitCode {
     });
 
     let mut options = prep::options(ws, base, platform, vars, run);
+    options.devices = named;
     options.cancel = Some(cancel);
     let summary = engine.run_flows(&flows, &options, &mut bus).await;
     for e in bus.finish() {

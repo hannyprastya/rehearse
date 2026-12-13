@@ -316,7 +316,7 @@ pub fn flow() -> Value {
             "apps": { "type": "object", "additionalProperties": { "$ref": "#/$defs/appOrName" } },
             "devices": { "type": "object", "additionalProperties": {
                 "type": "object",
-                "properties": { "pin": { "type": "string", "pattern": "^[0-9]{4,16}$" } },
+                "properties": { "pin": { "type": "string", "pattern": "^[0-9]{4,16}$" }, "platform": { "enum": Workspace::PLATFORMS } },
                 "additionalProperties": false
             } },
             "setup": { "type": "array", "items": { "$ref": "#/$defs/setup" } },

@@ -33,7 +33,7 @@ impl Workbench for Bench {
     async fn open_run(&self, flows: &[FlowSource], platform: Option<String>) -> Result<Opened, String> {
         let platform = prep::platform(platform.as_deref(), &self.ws)?;
         let devices = prep::devices_for(flows).await;
-        let unclear = prep::unclear(&devices, flows, platform.as_deref());
+        let unclear = prep::unclear(&devices, flows, platform.as_deref(), &BTreeMap::new());
         if !unclear.is_empty() {
             return Err(unclear.join("\n"));
         }

@@ -20,5 +20,5 @@ pub mod view;
 
 pub use api::{Engine, FlowSource, RunOptions, RunSummary};
 pub use bus::Bus;
-pub use run::{Choice, choose_device};
+pub use run::{Choice, Placement, choose_device, place_apps};
 pub use session::{Session, SessionInfo, StepReport};
