@@ -44,6 +44,10 @@ pub trait Workbench: Send + Sync {
     async fn open_run(&self, flows: &[FlowSource], platform: Option<String>) -> Result<Opened, String>;
     /// What there is to run on, one line each.
     async fn devices(&self) -> Vec<String>;
+    /// A flow given as YAML in a call, read as the workspace reads flows (its named apps).
+    fn read_yaml(&self, yaml: &str) -> Result<rehearse_flow::Flow, String> {
+        rehearse_flow::Flow::from_yaml(yaml).map_err(|e| e.to_string())
+    }
 }
 
 /// The protocol versions this server knows; it answers with the client's when it is one of them.

@@ -927,3 +927,24 @@ async fn a_missing_steps_file_says_which() {
     let msg = c.failure_message();
     assert!(msg.starts_with("bad_flow:") && msg.contains("nowhere.yaml"), "{msg}");
 }
+
+#[tokio::test]
+async fn the_workspaces_setup_and_ports_come_before_the_flows_own() {
+    let r = rig();
+    let mut o = options();
+    o.workspace.reverse = vec![7000];
+    // The workspace's setup fails: it ran first, as entry 1, and the flow's never ran.
+    let fail = if cfg!(windows) { "[cmd, /c, exit 3]" } else { "[sh, -c, \"exit 3\"]" };
+    o.workspace.setup = serde_yaml_ng::from_str(&format!("- run: {fail}\n")).unwrap();
+    let ok = if cfg!(windows) { "[cmd, /c, exit 0]" } else { "[sh, -c, \"exit 0\"]" };
+    let c = run(&r, &format!("{HEAD}setup:\n  - run: {ok}\nsteps:\n  - see: {{ id: pin }}\n"), &o).await;
+    let msg = c.failure_message();
+    assert!(msg.starts_with("setup_failed: setup entry 1"), "{msg}");
+    let setups = c.events().into_iter().filter(|e| matches!(e, Event::SetupStarted { .. })).count();
+    assert_eq!(setups, 1, "the flow's own setup did not start");
+
+    o.workspace.setup.clear();
+    let c = run(&r, &format!("{HEAD}reverse: [9000]\nsteps:\n  - see: {{ id: pin }}\n"), &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(r.device.log().contains(&"open [7000, 9000]".to_string()), "{:?}", r.device.log());
+}

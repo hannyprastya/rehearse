@@ -347,7 +347,19 @@ The example app's `flows/android/` holds one flow of each: a permission dialog a
 `rehearse.yaml`, at the root of a project's flows, holds what its flows share, so a flow holds only what is its own.
 
 ```yaml
+apps:                               # flows name them: `app: till`
+  till:
+    windows: till/build/windows/x64/runner/Release/till.exe
+    android: { apk: till/build/app/outputs/flutter-apk/app-release.apk, package: com.example.till }
+    args: ["--server=${server}"]
+    texts: till/lib/l10n/*.arb
+setup:                              # before every flow's own setup
+  - start: [server]
+    cwd: server
+    ready: { http: "${server}/health" }
+reverse: [9000]                     # ports of this machine every Android flow reaches
 flows: ["flows/**/*.yaml"]          # what `rehearse test` runs when given no paths
+order: [sign-in, sale]              # these first, in this order, by file name
 vars: { server: http://localhost:8080 }
 env: [MANAGER_PASSWORD]             # the only environment variables flows may read
 secrets: [env.MANAGER_PASSWORD]     # shown as *** in results and logs
@@ -361,6 +373,8 @@ excludeTags: [slow]
 platform: android                   # when more than one could run a flow here; `--platform` wins
 ```
 
+- A flow names a workspace app (`app: till`, or `apps: { manager: till, staff: staff }`), or describes its own. A name the workspace doesn't have is refused, with the names it has.
+- The workspace's `setup:` runs before each flow's own, and is stopped at each flow's end with it, since each flow starts fresh. Its `reverse:` ports join the flow's.
 - A flow's `vars` add to the workspace's; where both name the same variable, the flow's wins.
 - **Tags.** A flow's `tags:` choose what runs: `rehearse test --include-tags smoke --exclude-tags slow`, over the workspace's `includeTags:` and `excludeTags:`.
 - With no workspace file, a flow that describes everything itself still runs. Unknown keys are refused, by name.

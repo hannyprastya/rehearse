@@ -241,8 +241,9 @@ impl FlowRun<'_> {
     /// The ports the flow names under `reverse:`, and those its setup waits on,
     /// opened to the device so its apps reach them as their own `localhost`.
     async fn open_ports(&mut self, device: &Arc<dyn Device>) -> Result<(), Failure> {
-        let mut ports: Vec<u16> = self.flow.reverse.clone();
-        ports.extend(self.flow.setup.iter().filter_map(|s| s.ready.as_ref().and_then(|r| r.port)));
+        let ws = &self.opts.workspace;
+        let mut ports: Vec<u16> = ws.reverse.iter().chain(&self.flow.reverse).copied().collect();
+        ports.extend(ws.setup.iter().chain(&self.flow.setup).filter_map(|s| s.ready.as_ref().and_then(|r| r.port)));
         ports.sort_unstable();
         ports.dedup();
         if ports.is_empty() {
@@ -318,7 +319,8 @@ impl FlowRun<'_> {
 
     async fn run_setup(&mut self) -> Result<(), Failure> {
         let ws = &self.opts.workspace;
-        for (i, entry) in self.flow.setup.iter().enumerate() {
+        // The workspace's setup first, then the flow's own.
+        for (i, entry) in ws.setup.iter().chain(&self.flow.setup).enumerate() {
             let cmd = match (&entry.run, &entry.start) {
                 (Some(c), _) | (None, Some(c)) => self.command_list(c)?,
                 (None, None) => continue,

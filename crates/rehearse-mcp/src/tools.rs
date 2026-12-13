@@ -90,7 +90,7 @@ fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// A flow given as YAML in a call, with a placeholder step when it has none.
-fn flow_from_yaml(yaml: &str) -> Result<Flow, String> {
+fn flow_from_yaml(bench: &dyn Workbench, yaml: &str) -> Result<Flow, String> {
     let mut v: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
     if let serde_yaml_ng::Value::Mapping(m) = &mut v {
         if !m.contains_key("steps") {
@@ -99,7 +99,7 @@ fn flow_from_yaml(yaml: &str) -> Result<Flow, String> {
         }
     }
     let text = serde_yaml_ng::to_string(&v).map_err(|e| e.to_string())?;
-    Flow::from_yaml(&text).map_err(|e| e.to_string())
+    bench.read_yaml(&text)
 }
 
 /// Whether a flow written in a call would start a program.
@@ -166,7 +166,7 @@ impl Server {
                 Ok(f) => return failed(format!("`{path}` holds {} flows: name one file", f.len())),
                 Err(e) => return failed(e),
             },
-            (None, Some(yaml)) => match flow_from_yaml(yaml) {
+            (None, Some(yaml)) => match flow_from_yaml(&*self.bench, yaml) {
                 Err(e) => return failed(e),
                 Ok(flow) if starts_programs(&flow) && !self.allow_commands => return failed(REFUSED),
                 Ok(flow) => FlowSource { file: "(given in the call)".into(), flow },
@@ -291,7 +291,7 @@ impl Server {
             .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect())
             .unwrap_or_default();
         let flows = match arg(args, "yaml") {
-            Some(y) => match flow_from_yaml(y) {
+            Some(y) => match flow_from_yaml(&*self.bench, y) {
                 Err(e) => return failed(e),
                 Ok(flow) if starts_programs(&flow) && !self.allow_commands => return failed(REFUSED),
                 Ok(flow) => vec![FlowSource { file: "(given in the call)".into(), flow }],

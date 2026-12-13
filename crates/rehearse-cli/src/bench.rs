@@ -45,6 +45,10 @@ impl Workbench for Bench {
         Ok(Opened { engine, options, bus, results: dir })
     }
 
+    fn read_yaml(&self, yaml: &str) -> Result<rehearse_flow::Flow, String> {
+        rehearse_flow::Flow::from_yaml_in(yaml, &self.ws).map_err(|e| e.to_string())
+    }
+
     async fn devices(&self) -> Vec<String> {
         let mut out = vec![format!("{}: this machine", std::env::consts::OS)];
         for d in rehearse_platform_android::AndroidDevice::connected().await {

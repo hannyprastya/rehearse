@@ -367,3 +367,35 @@ fn a_steps_file_is_told_from_a_flow() {
     assert!(StepsFile::from_yaml("steps: []\n").unwrap_err().to_string().contains("at least one step"));
     assert!(StepsFile::from_yaml("steps:\n  - wait: 1ms\napp: x\n").is_err());
 }
+
+#[test]
+fn a_flow_names_a_workspace_app() {
+    let ws = rehearse_flow::Workspace::from_yaml(
+        "apps:\n  till: { windows: till.exe, android: { apk: t.apk, package: dev.t } }\n  back: { windows: back.exe }\norder: [sign-in]\nreverse: [9000]\nsetup:\n  - start: [server]\n    ready: { port: 8080 }\n",
+    )
+    .unwrap();
+    let f = Flow::from_yaml_in("name: x\napp: till\nsteps:\n  - wait: 1ms\n", &ws).unwrap();
+    assert_eq!(f.app.unwrap().windows.as_deref(), Some("till.exe"));
+    let f =
+        Flow::from_yaml_in("name: x\napps: { a: till, b: { linux: b } }\nsteps:\n  - on: a\n    tap: { id: x }\n", &ws)
+            .unwrap();
+    assert_eq!(f.apps["a"].android.as_ref().unwrap().package, "dev.t");
+    assert_eq!(f.apps["b"].linux.as_deref(), Some("b"));
+    let e = Flow::from_yaml_in("name: x\napp: tills\nsteps:\n  - wait: 1ms\n", &ws).unwrap_err().to_string();
+    assert!(e.contains("not in rehearse.yaml's `apps:`, which has: back, till"), "{e}");
+    let e = Flow::from_yaml_in("name: x\napp: till\nsteps:\n  - wait: 1ms\n", &rehearse_flow::Workspace::default())
+        .unwrap_err();
+    assert!(e.to_string().contains("has no `apps:`"), "{e}");
+    let e =
+        Flow::from_yaml_in("name: x\napp: { windows: a.exe }\nsteps:\n  - tapp: {}\n", &ws).unwrap_err().to_string();
+    assert!(e.contains("line 4"), "a flow that names nothing keeps its line numbers: {e}");
+}
+
+#[test]
+fn the_workspaces_apps_and_setup_are_checked() {
+    let e = rehearse_flow::Workspace::from_yaml("apps: { a: {} }\n").unwrap_err().to_string();
+    assert!(e.contains("app `a` has no build"), "{e}");
+    let e =
+        rehearse_flow::Workspace::from_yaml("setup:\n  - run: [a]\n    ready: { port: 1 }\n").unwrap_err().to_string();
+    assert!(e.contains("setup entry 1"), "{e}");
+}

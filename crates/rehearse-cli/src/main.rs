@@ -146,7 +146,7 @@ fn check(a: CheckArgs) -> ExitCode {
         Ok(f) => f,
         Err(e) => return bad(e),
     };
-    let (flows, errors) = prep::read_flows(&files, &base);
+    let (flows, errors) = prep::read_flows(&files, &ws, &base);
     if a.common.json {
         let out = serde_json::json!({ "ok": errors.is_empty(), "flows": flows.iter().map(|f| &f.file).collect::<Vec<_>>(), "errors": errors });
         println!("{out}");

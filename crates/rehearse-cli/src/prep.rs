@@ -30,7 +30,7 @@ pub fn load_workspace(given: Option<&Path>) -> Result<(Workspace, PathBuf), Stri
 }
 
 /// Reads every flow; returns the flows, and every error with its file.
-pub fn read_flows(files: &[PathBuf], base: &Path) -> (Vec<FlowSource>, Vec<String>) {
+pub fn read_flows(files: &[PathBuf], ws: &Workspace, base: &Path) -> (Vec<FlowSource>, Vec<String>) {
     let mut flows = Vec::new();
     let mut errors = Vec::new();
     for f in files {
@@ -42,7 +42,7 @@ pub fn read_flows(files: &[PathBuf], base: &Path) -> (Vec<FlowSource>, Vec<Strin
                 Ok(s) => errors.extend(check_called(&files_called(&s.steps), base, &mut vec![shown.clone()])),
                 Err(e) => errors.push(format!("{shown}: {e}")),
             },
-            Ok(text) => match rehearse_flow::Flow::from_yaml(&text) {
+            Ok(text) => match rehearse_flow::Flow::from_yaml_in(&text, ws) {
                 Ok(flow) => {
                     let mut called = files_called(&flow.steps);
                     called.extend(files_called(&flow.teardown));
@@ -93,15 +93,24 @@ fn check_called(files: &[String], base: &Path, chain: &mut Vec<String>) -> Vec<S
 /// checked, with the workspace's tags applied.
 pub fn flows(paths: &[PathBuf], ws: &Workspace, base: &Path) -> Result<Vec<FlowSource>, String> {
     let files = crate::find::flow_files(paths, ws, base)?;
-    let (flows, errors) = read_flows(&files, base);
+    let (flows, errors) = read_flows(&files, ws, base);
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    Ok(flows
+    let mut flows: Vec<FlowSource> = flows
         .into_iter()
         .filter(|f| ws.include_tags.is_empty() || f.flow.tags.iter().any(|t| ws.include_tags.contains(t)))
         .filter(|f| !f.flow.tags.iter().any(|t| ws.exclude_tags.contains(t)))
-        .collect())
+        .collect();
+    // `order:`'s flows first, as it lists them; the rest after, as found.
+    flows.sort_by_key(|f| ordered(&ws.order, &f.file));
+    Ok(flows)
+}
+
+/// Where a flow file comes in `order:`, by its name without `.yaml`; after all of them when it isn't listed.
+pub fn ordered(order: &[String], file: &str) -> usize {
+    let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    order.iter().position(|o| *o == stem).unwrap_or(order.len())
 }
 
 /// `--var name=value`, each checked.

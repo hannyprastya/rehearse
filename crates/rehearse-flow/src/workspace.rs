@@ -108,6 +108,18 @@ pub struct Workspace {
     /// `linux` or `android`. `--platform` wins over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// Apps flows name rather than describe: `app: till`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub apps: BTreeMap<String, crate::AppSpec>,
+    /// Setup every flow runs before its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup: Vec<crate::SetupCommand>,
+    /// Ports of this machine an Android device should reach, for every flow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reverse: Vec<u16>,
+    /// Flows that run first, in this order, by their file's name without `.yaml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
 }
 
 impl Default for Workspace {
@@ -125,6 +137,10 @@ impl Default for Workspace {
             include_tags: Vec::new(),
             exclude_tags: Vec::new(),
             platform: None,
+            apps: BTreeMap::new(),
+            setup: Vec::new(),
+            reverse: Vec::new(),
+            order: Vec::new(),
         }
     }
 }
@@ -167,6 +183,14 @@ impl Workspace {
         }
         if self.flows.is_empty() {
             return Err("`flows` needs at least one pattern".into());
+        }
+        for (name, app) in &self.apps {
+            if app.platforms().is_empty() {
+                return Err(format!("app `{name}` has no build: give `windows`, `macos`, `linux` or `android`"));
+            }
+        }
+        for (i, s) in self.setup.iter().enumerate() {
+            s.validate().map_err(|e| format!("setup entry {}: {e}", i + 1))?;
         }
         if let Some(p) = &self.platform {
             if !Self::PLATFORMS.contains(&p.as_str()) {

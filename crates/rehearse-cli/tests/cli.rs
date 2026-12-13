@@ -328,3 +328,18 @@ fn a_called_file_that_is_missing_or_loops_is_found_before_anything_runs() {
     assert_eq!(o.status.code(), Some(2), "nothing starts: {}", text(&o));
     assert!(text(&o).contains("loop: flows/a.yaml → one.yaml → two.yaml → one.yaml"), "{}", text(&o));
 }
+
+#[test]
+fn flows_name_the_workspaces_app_and_run_in_its_order() {
+    let app = fake_app().to_string_lossy().replace('\\', "/");
+    let ws = Ws::new(&format!("apps:\n  contract: {{ {}: \"{app}\" }}\norder: [zeta, alpha]\n", platform()));
+    for name in ["alpha", "mid", "zeta"] {
+        let yaml = format!("name: {name}\napp: contract\nsteps:\n{SIGN_IN}");
+        std::fs::write(ws.path().join("flows").join(format!("{name}.yaml")), yaml).unwrap();
+    }
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let names: Vec<String> =
+        ws.run_json()["flows"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, ["zeta", "alpha", "mid"], "`order:` first, then the rest as found");
+}

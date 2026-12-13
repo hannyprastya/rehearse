@@ -119,7 +119,7 @@ pub struct SetupCommand {
 }
 
 impl SetupCommand {
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         match (&self.run, &self.start) {
             (Some(c), None) => {
                 if self.ready.is_some() {
@@ -277,6 +277,43 @@ impl Flow {
     /// Reads and checks a flow.
     pub fn from_yaml(text: &str) -> Result<Flow, FlowError> {
         let flow: Flow = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
+        flow.validate().map_err(FlowError::new)?;
+        Ok(flow)
+    }
+
+    /// Reads and checks a flow whose apps may be named from the workspace:
+    /// `app: till` stands for the workspace's `apps: { till: … }`.
+    pub fn from_yaml_in(text: &str, ws: &crate::Workspace) -> Result<Flow, FlowError> {
+        let mut doc: Value = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
+        let named = |v: &mut Value| -> Result<bool, FlowError> {
+            let Value::String(name) = v else { return Ok(false) };
+            let Some(spec) = ws.apps.get(name.as_str()) else {
+                let known: Vec<&str> = ws.apps.keys().map(String::as_str).collect();
+                return Err(FlowError::new(if known.is_empty() {
+                    format!("app `{name}` names a workspace app, and rehearse.yaml has no `apps:`")
+                } else {
+                    format!("app `{name}` is not in rehearse.yaml's `apps:`, which has: {}", known.join(", "))
+                }));
+            };
+            *v = serde_yaml_ng::to_value(spec).map_err(|e| FlowError::new(e.to_string()))?;
+            Ok(true)
+        };
+        let mut used = false;
+        if let Value::Mapping(m) = &mut doc {
+            if let Some(app) = m.get_mut("app") {
+                used |= named(app)?;
+            }
+            if let Some(Value::Mapping(apps)) = m.get_mut("apps") {
+                for (_, app) in apps.iter_mut() {
+                    used |= named(app)?;
+                }
+            }
+        }
+        if !used {
+            // Read from the text itself, so errors keep their line numbers.
+            return Flow::from_yaml(text);
+        }
+        let flow: Flow = serde_yaml_ng::from_value(doc).map_err(|e| FlowError::new(e.to_string()))?;
         flow.validate().map_err(FlowError::new)?;
         Ok(flow)
     }
