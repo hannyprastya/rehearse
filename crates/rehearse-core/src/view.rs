@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use rehearse_flow::{SYSTEM, Selector, Text, TextMatch};
-use rehearse_protocol::{Element, NodeId, Tree};
+use rehearse_flow::steps::{DoubleTap, LongPress, NotSee, Read, Scroll, See, SetText, System, Tap};
+use rehearse_flow::{SYSTEM, Selector, Step, StepKind, Text, TextMatch};
+use rehearse_protocol::{Element, NodeId, Rect, States, Tree};
+use serde::Serialize;
 
 use crate::select::{self, MatchCx};
 use crate::texts::Texts;
@@ -128,8 +130,125 @@ fn short(s: &str) -> String {
     if one.chars().count() > 80 { format!("{}…", one.chars().take(79).collect::<String>()) } else { one }
 }
 
-/// The tree as lines, indented by depth among the elements shown, each with its ref.
-pub fn render(app: &str, tree: &Tree, refs: &mut Refs, texts: Option<&Texts>, locale: Option<&str>) -> Vec<String> {
+/// A screen as data, for a client that draws it (Studio): its picture's
+/// size, and each element worth showing, with where it is and the steps that fit it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenView {
+    pub app: String,
+    /// The picture's size in pixels, which the elements' rectangles are in.
+    pub width: f64,
+    pub height: f64,
+    pub elements: Vec<ElementView>,
+    /// What was seen, in short: two looks at an unchanged screen give the same.
+    pub seen: String,
+    /// A PNG; none when the driver takes no pictures.
+    #[serde(skip)]
+    pub picture: Option<Vec<u8>>,
+}
+
+/// An element of a [`ScreenView`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElementView {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// How deep it sits among the elements shown.
+    pub depth: usize,
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The translation key that gives its words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t: Option<String>,
+    pub states: States,
+    pub rect: Rect,
+    /// The selector a flow should use for it.
+    pub selector: Selector,
+    pub steps: Vec<FittingStep>,
+}
+
+/// A step that fits an element, with that element's selector.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FittingStep {
+    pub step: Step,
+    /// The verb's argument a person has yet to give: `to`, for `setText`; `as`, for `read`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<&'static str>,
+}
+
+/// The steps that fit an element, the likeliest first.
+fn fitting(app: &str, on: Option<&str>, e: &Element, selector: &Selector) -> Vec<FittingStep> {
+    let does = |a: &str| e.actions.iter().any(|x| x == a);
+    let role = e.role.as_deref().unwrap_or_default();
+    let selector = || selector.clone();
+    let mut kinds: Vec<(StepKind, Option<&'static str>)> = Vec::new();
+    if does("setText") || role == "textField" {
+        kinds.push((StepKind::SetText(SetText { selector: selector(), to: Text(String::new()) }), Some("to")));
+    }
+    if does("tap") {
+        kinds.push((StepKind::Tap(Tap { selector: selector(), point: None }), None));
+    }
+    kinds.push((StepKind::See(See { selector: selector() }), None));
+    kinds.push((StepKind::NotSee(NotSee { selector: selector() }), None));
+    kinds.push((StepKind::Read(Read { selector: selector(), into: "value".into() }), Some("as")));
+    if does("longPress") {
+        kinds.push((StepKind::LongPress(LongPress { selector: selector(), point: None, duration: None }), None));
+    }
+    if does("doubleTap") && !crate::run::is_system(app) {
+        kinds.push((StepKind::DoubleTap(DoubleTap { selector: selector(), point: None }), None));
+    }
+    if does("scroll") || role == "list" {
+        kinds.push((StepKind::Scroll(Scroll { area: selector(), ..Scroll::default() }), None));
+    }
+    kinds.into_iter().map(|(kind, needs)| FittingStep { step: on_app(app, on, kind), needs }).collect()
+}
+
+/// A step as a flow writes it for this app: with the `on:` it needs, and
+/// held in a `system:` step when it is the device's own screens.
+fn on_app(app: &str, on: Option<&str>, kind: StepKind) -> Step {
+    let mut s = Step::new(if crate::run::is_system(app) {
+        StepKind::System(System::Step(Box::new(Step::new(kind))))
+    } else {
+        kind
+    });
+    s.on = on.map(String::from);
+    s
+}
+
+/// The elements worth showing, as [`render`] chooses, orders and names them, but as data.
+/// `on` is what a step for this app needs beside its verb, if anything.
+pub(crate) fn elements(app: &str, on: Option<&str>, tree: &Tree, refs: &mut Refs, cx: MatchCx<'_>) -> Vec<ElementView> {
+    let mut out = Vec::new();
+    for (e, depth) in shown(tree) {
+        let selector = selector_for(e, tree, cx);
+        out.push(ElementView {
+            reference: refs.name(app, e),
+            depth,
+            role: e.role.clone().unwrap_or_else(|| "group".into()),
+            label: e.label.clone().filter(|l| !l.trim().is_empty()),
+            value: e.value.clone().filter(|v| !v.is_empty()),
+            hint: e.hint.clone(),
+            id: e.id.clone(),
+            t: cx.texts.and_then(|t| e.label.as_deref().and_then(|l| t.key_for(l, cx.locale))),
+            states: e.states,
+            rect: e.rect,
+            steps: fitting(app, on, e, &selector),
+            selector,
+        });
+    }
+    out
+}
+
+/// The elements worth showing, each with its depth among them.
+fn shown(tree: &Tree) -> Vec<(&Element, usize)> {
     let mut depth: BTreeMap<NodeId, usize> = BTreeMap::new();
     let mut out = Vec::new();
     for e in &tree.elements {
@@ -137,14 +256,24 @@ pub fn render(app: &str, tree: &Tree, refs: &mut Refs, texts: Option<&Texts>, lo
         if worth_showing(e) {
             let d = parent_depth.map_or(0, |d| d + 1);
             depth.insert(e.node, d);
-            let key = texts.and_then(|t| e.label.as_deref().and_then(|l| t.key_for(l, locale)));
-            out.push(format!("{}{}", "  ".repeat(d), line(&refs.name(app, e), e, key.as_deref())));
+            out.push((e, d));
         } else if let Some(d) = parent_depth {
             // Left out: its children sit one below its shown parent, as if they were that parent's own.
             depth.insert(e.node, d);
         }
     }
     out
+}
+
+/// The tree as lines, indented by depth among the elements shown, each with its ref.
+pub fn render(app: &str, tree: &Tree, refs: &mut Refs, texts: Option<&Texts>, locale: Option<&str>) -> Vec<String> {
+    shown(tree)
+        .into_iter()
+        .map(|(e, d)| {
+            let key = texts.and_then(|t| e.label.as_deref().and_then(|l| t.key_for(l, locale)));
+            format!("{}{}", "  ".repeat(d), line(&refs.name(app, e), e, key.as_deref()))
+        })
+        .collect()
 }
 
 /// What changed between two renderings: elements gone (`- …`), new (`+ …`),

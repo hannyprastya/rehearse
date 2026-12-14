@@ -64,6 +64,11 @@ impl Vars {
         self.values.get(name)
     }
 
+    /// Every variable and its value.
+    pub fn all(&self) -> &BTreeMap<String, Value> {
+        &self.values
+    }
+
     /// Looks up what `${…}` holds.
     pub fn lookup(&self, expr: &str) -> Result<Value, String> {
         let expr = expr.trim();

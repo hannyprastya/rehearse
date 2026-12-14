@@ -7,6 +7,7 @@
 
 mod ai;
 mod api;
+pub mod assist;
 mod bus;
 mod guide;
 mod joined;

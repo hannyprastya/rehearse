@@ -16,12 +16,15 @@ use rehearse_flow::steps::System;
 use rehearse_flow::{Flow, SYSTEM, Screenshots, Step, StepKind, Text};
 use rehearse_ports::Event;
 use rehearse_ports::events::{Failure, FlowStatus, RESULTS_VERSION, StepStatus};
-use rehearse_protocol::{Ability, ErrorCode};
+use rehearse_protocol::{Ability, ErrorCode, Tree};
+use serde_json::Value;
 
 use crate::api::{Engine, FlowSource, RunOptions, now};
+use crate::assist::ModelView;
 use crate::pipeline::CALL_LIMIT;
 use crate::run::{FlowRun, fail};
 use crate::select::MatchCx;
+use crate::view::ScreenView;
 use crate::{Bus, view};
 
 /// What a session is running.
@@ -50,6 +53,11 @@ pub struct StepReport {
     /// What changed in the app's tree: `- line` gone, `+ line` new.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<String>,
+    /// The step as a flow should hold it, once it passed: refs as selectors, what
+    /// was read before as its variable. For a client that writes the flow as it
+    /// goes; not in the answer's JSON, since `rehearse steps` gives them all.
+    #[serde(skip)]
+    pub written: Option<Step>,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, Failure>>;
@@ -59,6 +67,10 @@ enum Command {
     Tree(Option<String>, Reply<Vec<String>>),
     Screenshot(Option<String>, bool, Reply<Vec<u8>>),
     Steps(Reply<String>),
+    Inspect(Option<String>, Option<String>, Reply<Option<ScreenView>>),
+    Vars(Reply<BTreeMap<String, Value>>),
+    ForModel(Option<String>, Vec<String>, Reply<ModelView>),
+    Written(Box<Step>, Reply<Step>),
     Stop(oneshot::Sender<()>),
 }
 
@@ -108,6 +120,35 @@ impl Session {
     /// The steps that passed so far, as a flow, with refs written as selectors.
     pub async fn steps(&self) -> Result<String, Failure> {
         self.ask(Command::Steps).await
+    }
+
+    /// The app's screen as data, with its picture: both of the same moment, as
+    /// no step is taken between. `None` when it is still as `known`, the
+    /// [`seen`](ScreenView::seen) of an earlier look, says.
+    pub async fn inspect(&self, app: Option<String>, known: Option<String>) -> Result<Option<ScreenView>, Failure> {
+        self.ask(|r| Command::Inspect(app, known, r)).await
+    }
+
+    /// The variables and what they hold now, secrets masked.
+    pub async fn vars(&self) -> Result<BTreeMap<String, Value>, Failure> {
+        self.ask(Command::Vars).await
+    }
+
+    /// The app's screen as a model may see it, and `texts` (the flow, what was
+    /// said) masked as its words are.
+    pub async fn for_model(&self, app: Option<String>, texts: Vec<String>) -> Result<ModelView, Failure> {
+        self.ask(|r| Command::ForModel(app, texts, r)).await
+    }
+
+    /// A step as a flow should hold it, not taken: its refs as selectors.
+    pub async fn written(&self, step: Step) -> Result<Step, Failure> {
+        self.ask(|r| Command::Written(Box::new(step), r)).await
+    }
+
+    /// Takes a step a model chose by itself: only those [`allowed`](crate::assist::allowed).
+    pub async fn step_for_model(&self, step: Step) -> Result<StepReport, Failure> {
+        crate::assist::allowed(&step).map_err(|e| fail(ErrorCode::Unsupported, e))?;
+        self.step(step).await
     }
 
     /// Ends the session: the apps stop, what setup started stops, the device
@@ -211,6 +252,18 @@ async fn run_session(
                         Command::Screenshot(app, device, reply) => {
                             let _ = reply.send(screenshot(&mut run, app, device).await);
                         }
+                        Command::Inspect(app, known, reply) => {
+                            let _ = reply.send(inspect(&mut run, app, known).await);
+                        }
+                        Command::Vars(reply) => {
+                            let _ = reply.send(Ok(masked_vars(&run)));
+                        }
+                        Command::ForModel(app, texts, reply) => {
+                            let _ = reply.send(for_model(&mut run, app, texts).await);
+                        }
+                        Command::Written(step, reply) => {
+                            let _ = reply.send(written(&mut run, *step).await);
+                        }
                         Command::Steps(reply) => {
                             let _ = reply.send(recorded_flow(flow, &state.recorded));
                         }
@@ -269,15 +322,25 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
             }
         }
     }
+    let mut kept = None;
     match outcome.status {
         StepStatus::Passed | StepStatus::Warned => {
             write_captured(run, &mut written);
-            state.recorded.push(written);
+            state.recorded.push(written.clone());
+            kept = Some(written);
         }
         StepStatus::Failed => state.failed = true,
         StepStatus::Skipped => {}
     }
-    StepReport { step: n, status: outcome.status, app, element: outcome.element, failure: outcome.failure, changes }
+    StepReport {
+        step: n,
+        status: outcome.status,
+        app,
+        element: outcome.element,
+        failure: outcome.failure,
+        changes,
+        written: kept,
+    }
 }
 
 fn touches_app(kind: &StepKind) -> bool {
@@ -353,6 +416,111 @@ async fn screenshot(run: &mut FlowRun<'_>, app: Option<String>, device: bool) ->
     };
     let d = run.driver(&app)?;
     run.call(&app, CALL_LIMIT * 2, d.screenshot()).await
+}
+
+/// How many apps of its own the flow runs (not the device's screens).
+fn own_apps(run: &FlowRun<'_>) -> Vec<String> {
+    run.apps.keys().filter(|k| !crate::run::is_system(k)).cloned().collect()
+}
+
+/// The `on:` a step for this app needs: none when it could be for no other.
+fn on_for(run: &FlowRun<'_>, app: &str) -> Option<String> {
+    let own = own_apps(run);
+    if !crate::run::is_system(app) {
+        return (own.len() > 1).then(|| app.to_string());
+    }
+    if run.system_for(None).is_ok() {
+        return None;
+    }
+    // The system's screens of one device of several: named by an app that is on it.
+    own.into_iter().find(|a| run.system_for(Some(a)).is_ok_and(|s| s == app))
+}
+
+async fn inspect(
+    run: &mut FlowRun<'_>,
+    app: Option<String>,
+    known: Option<String>,
+) -> Result<Option<ScreenView>, Failure> {
+    let app = which_app(run, app)?;
+    if crate::run::is_system(&app) {
+        run.ensure_system(&app).await?;
+    }
+    let t = run.tree(&app).await?;
+    // What the apps said meanwhile goes out now, so a client's log is live between steps too.
+    run.report_events(None);
+    let on = on_for(run, &app);
+    let (texts, locale) = run.match_cx(&app);
+    let lines = view::render(&app, &t, &mut run.refs, texts.as_ref(), locale.as_deref());
+    let seen = seen(&app, &lines, &t);
+    if known.as_ref() == Some(&seen) {
+        return Ok(None);
+    }
+    let d = run.driver(&app)?;
+    let picture =
+        if d.can(Ability::Screenshot) { Some(run.call(&app, CALL_LIMIT * 2, d.screenshot()).await?) } else { None };
+    let size = picture.as_deref().and_then(crate::picture::size);
+    let screen = d.hello().screen;
+    let (width, height) = size.unwrap_or((screen.width, screen.height));
+    let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
+    let elements = view::elements(&app, on.as_deref(), &t, &mut run.refs, cx);
+    Ok(Some(ScreenView { app, width, height, elements, seen, picture }))
+}
+
+/// A look in short: its lines, and where each element is.
+fn seen(app: &str, lines: &[String], tree: &Tree) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    app.hash(&mut h);
+    lines.hash(&mut h);
+    for e in tree.elements.iter().filter(|e| !e.hidden) {
+        for n in [e.rect.x, e.rect.y, e.rect.width, e.rect.height] {
+            n.to_bits().hash(&mut h);
+        }
+    }
+    format!("{:016x}", h.finish())
+}
+
+async fn written(run: &mut FlowRun<'_>, mut step: Step) -> Result<Step, Failure> {
+    if step.kind.selectors_mut().iter().any(|s| s.reference.is_some()) {
+        let app = run.app_name(&step)?;
+        name_refs(run, &app, &mut step).await;
+        if let Some(r) = step.kind.selectors_mut().iter().find_map(|s| s.reference.clone()) {
+            return Err(fail(ErrorCode::StaleRef, format!("`{r}` names no element on the screen now")));
+        }
+    }
+    Ok(step)
+}
+
+fn masked_vars(run: &FlowRun<'_>) -> BTreeMap<String, Value> {
+    let secret = &run.opts.workspace.secrets;
+    let mut out = run.vars.all().clone();
+    for (name, v) in &mut out {
+        if secret.contains(name) {
+            *v = Value::String(crate::bus::MASK.into());
+        } else {
+            run.bus.mask_value(v);
+        }
+    }
+    out
+}
+
+async fn for_model(run: &mut FlowRun<'_>, app: Option<String>, texts: Vec<String>) -> Result<ModelView, Failure> {
+    let app = which_app(run, app)?;
+    if crate::run::is_system(&app) {
+        run.ensure_system(&app).await?;
+    }
+    let t = run.tree(&app).await?;
+    let png = crate::steps::ai::covered_picture(run, &app, &t).await?;
+    let (words, locale) = run.match_cx(&app);
+    let lines = view::render(&app, &t, &mut run.refs, words.as_ref(), locale.as_deref());
+    Ok(ModelView {
+        apps: own_apps(run),
+        png,
+        elements: run.bus.mask_text(&lines.join("\n")),
+        variables: run.vars.all().keys().cloned().collect(),
+        texts: texts.iter().map(|t| run.bus.mask_text(t)).collect(),
+        app,
+    })
 }
 
 /// The session's passed steps as a flow, with what it was started from.

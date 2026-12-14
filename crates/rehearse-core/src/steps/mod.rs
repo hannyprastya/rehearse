@@ -2,7 +2,7 @@
 //! The match below must name every verb: a verb added to the list with
 //! no arm here does not compile.
 
-mod ai;
+pub(crate) mod ai;
 mod app;
 mod device;
 mod gesture;

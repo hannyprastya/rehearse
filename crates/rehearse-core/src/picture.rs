@@ -11,6 +11,13 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
+/// A PNG's width and height, from its header alone.
+pub(crate) fn size(png: &[u8]) -> Option<(f64, f64)> {
+    let at = |i: usize| Some(f64::from(u32::from_be_bytes(png.get(i..i + 4)?.try_into().ok()?)));
+    (png.starts_with(b"\x89PNG")).then_some(())?;
+    Some((at(16)?, at(20)?))
+}
+
 impl Picture {
     /// From a PNG of any colour type.
     pub fn from_png(bytes: &[u8]) -> Result<Picture, String> {
