@@ -239,6 +239,29 @@ fn plain_android() -> Result<()> {
     gradle("the plain Android app, built", "examples/plain/android", "assembleDebug")
 }
 
+/// Studio's page, checked, tested and built from `studio/` into `studio/dist`,
+/// which is committed and goes into the binary: building Rehearse needs no Node.
+fn studio() -> Result<()> {
+    let pnpm = if cfg!(windows) { "pnpm.cmd" } else { "pnpm" };
+    for (what, args) in [
+        ("Studio's packages", &["install", "--frozen-lockfile"][..]),
+        ("Studio's types", &["typecheck"]),
+        ("Studio's tests", &["test"]),
+        ("Studio's page, built", &["build"]),
+    ] {
+        println!("==> {what}");
+        let status = Command::new(pnpm)
+            .args(args)
+            .current_dir(root().join("studio"))
+            .status()
+            .with_context(|| format!("running {pnpm}: is Node installed, with pnpm?"))?;
+        if !status.success() {
+            bail!("{what} failed");
+        }
+    }
+    Ok(())
+}
+
 /// The helper Rehearse carries for Android devices, built again from its
 /// source (`crates/rehearse-platform-android/helper`) into the `helper.apk`
 /// beside it, which is committed: building Rehearse needs no Java.
@@ -388,9 +411,10 @@ fn main() -> ExitCode {
         "schema" => schemas(true),
         "examples" => examples(),
         "helper" => helper(),
+        "studio" => studio(),
         _ => {
             eprintln!(
-                "usage: cargo xtask <check | deps | driver | examples | helper | schema>\n  check   formatting, the dependency rule, lints, build, tests, and that schema/ is up to date\n  deps    the dependency rule alone\n  driver    the Dart driver, and the example app's flows end to end (needs Flutter)\n  examples  the examples built, and their flows run (needs Flutter)\n  helper    the Android helper built again into helper.apk (needs a JDK and the Android SDK)\n  schema    writes schema/*.json from the code"
+                "usage: cargo xtask <check | deps | driver | examples | helper | schema | studio>\n  check   formatting, the dependency rule, lints, build, tests, and that schema/ is up to date\n  deps    the dependency rule alone\n  driver    the Dart driver, and the example app's flows end to end (needs Flutter)\n  examples  the examples built, and their flows run (needs Flutter)\n  helper    the Android helper built again into helper.apk (needs a JDK and the Android SDK)\n  schema    writes schema/*.json from the code\n  studio    Studio's page checked, and built again into studio/dist (needs Node and pnpm)"
             );
             return ExitCode::from(2);
         }

@@ -230,7 +230,11 @@ impl Running for WebRunning {
     }
 
     fn take_output(&self) -> Vec<String> {
-        self.browser.take_output()
+        // What the browser itself prints (its updater, its graphics, the address of its
+        // DevTools) is no word of the app's: the page's console comes through the driver.
+        // Read all the same, so its pipe never fills.
+        let _ = self.browser.take_output();
+        Vec::new()
     }
 
     fn driver(&self) -> Option<Arc<dyn rehearse_ports::Driver>> {

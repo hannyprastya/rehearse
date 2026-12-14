@@ -90,7 +90,7 @@ impl Bus {
         masked
     }
 
-    fn mask_value(&self, v: &mut Value) {
+    pub(crate) fn mask_value(&self, v: &mut Value) {
         match v {
             Value::String(s) => *s = self.mask_text(s),
             Value::Array(a) => a.iter_mut().for_each(|x| self.mask_value(x)),

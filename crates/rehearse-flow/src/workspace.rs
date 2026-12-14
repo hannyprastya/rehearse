@@ -204,6 +204,10 @@ impl Workspace {
                     return Err(format!("secret `{s}`: `{e}` is not listed under `env:`, so no flow can read it"));
                 }
                 Some(_) => {}
+                // Read as a variable's name, it would hide nothing: say so, and not in silence.
+                None if self.env.contains(s) && !self.vars.contains_key(s) => {
+                    return Err(format!("secret `{s}`: an environment variable is named with `env.` here: `env.{s}`"));
+                }
                 None => crate::steps::check_variable_name(s).map_err(|e| format!("secret: {e}"))?,
             }
         }

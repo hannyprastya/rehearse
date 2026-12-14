@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState } from "react";
+import { Bot, Play, Plus, Send, Square } from "lucide-react";
+import { writeStep } from "../flow/yaml";
+import { cn } from "../lib/utils";
+import type { Studio } from "../useStudio";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
+
+const QUESTIONS = ["What should I check on this screen?", "Suggest the next steps", "Is any step of this flow fragile?"];
+
+export function AiPanel({ studio }: { studio: Studio }) {
+  const [mode, setMode] = useState<"chat" | "agent">("chat");
+  const [input, setInput] = useState("");
+  const end = useRef<HTMLDivElement | null>(null);
+  const { messages, thinking, agentBusy } = studio;
+  const ai = studio.info?.ai;
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [messages.length, thinking]);
+
+  if (ai?.problem) {
+    return (
+      <div className="space-y-2 p-4 text-xs text-muted-foreground">
+        <div className="font-medium text-foreground">No model to ask yet</div>
+        <div className="break-words">{ai.problem}</div>
+        <div>
+          Set the key in the terminal, then start `rehearse studio` from there again. The workspace's{" "}
+          <code className="font-mono">ai:</code> in rehearse.yaml can name another provider, or a model on this machine.
+        </div>
+      </div>
+    );
+  }
+
+  const able = studio.running && !thinking && !studio.busy;
+
+  function submit(text: string) {
+    if (!text.trim() || !able) return;
+    setInput("");
+    if (mode === "agent") studio.setGoal(text.trim());
+    else studio.ask(text.trim());
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <Tabs value={mode} onValueChange={(v) => setMode(v as "chat" | "agent")}>
+          <TabsList className="h-7">
+            <TabsTrigger value="chat" className="h-6 px-2 text-xs">
+              Ask
+            </TabsTrigger>
+            <TabsTrigger value="agent" className="h-6 px-2 text-xs">
+              <Bot className="h-3 w-3" /> Agent
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <span className="truncate text-xs text-muted-foreground">{ai?.model}</span>
+      </div>
+
+      <div className="shrink-0 border-b border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+        Each message sends this screen and the flow to {ai?.provider}, with secrets covered.
+        {mode === "agent" && " The agent runs steps on the app by itself, and adds those that pass to the flow."}
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
+        {messages.length === 0 && (
+          <div className="text-muted-foreground">
+            {mode === "chat"
+              ? "Ask for steps, or about what is on the screen. Nothing runs until you click it."
+              : "Give the agent a goal, such as “Sign in and open the settings”."}
+          </div>
+        )}
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            className={cn(
+              "rounded-lg border border-border p-2.5",
+              m.from === "person" && "ml-6 border-transparent bg-primary text-primary-foreground",
+              m.from === "model" && "bg-card",
+              m.from === "agent" && "bg-muted/40",
+            )}
+          >
+            <div className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</div>
+            {m.turn && (
+              <div className="mt-1.5 space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <code className="whitespace-pre-wrap break-all font-mono text-xs">{m.turn.step}</code>
+                  <Badge variant={m.turn.status === "failed" ? "destructive" : "success"} className="shrink-0">
+                    {m.turn.status}
+                  </Badge>
+                </div>
+                {m.turn.failure && <div className="text-rose-600 dark:text-rose-400">{m.turn.failure.message}</div>}
+              </div>
+            )}
+            {m.proposals?.map((p, i) => (
+              <div key={i} className="mt-2 rounded-md border border-border bg-muted/40 p-2">
+                <code className="whitespace-pre-wrap break-all font-mono text-xs">
+                  {p.written ? writeStep(p.written) : p.text}
+                </code>
+                <div className="mt-0.5 text-muted-foreground">{p.why}</div>
+                {p.problem && <div className="mt-0.5 text-rose-600 dark:text-rose-400">{p.problem}</div>}
+                {p.written && (
+                  <div className="mt-2 flex items-center gap-1.5">
+                    {p.runs && (
+                      <Button size="xs" disabled={!able} onClick={() => p.written && studio.runAndAdd(p.written)}>
+                        <Play className="h-2.5 w-2.5" /> Run and add
+                      </Button>
+                    )}
+                    <Button variant="outline" size="xs" onClick={() => p.written && studio.add(p.written)}>
+                      <Plus className="h-2.5 w-2.5" /> Only add
+                    </Button>
+                    {!p.runs && (
+                      <span className="text-xs text-muted-foreground">Does more than use the screen: read it first.</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+        {(thinking || agentBusy) && <div className="animate-pulse text-muted-foreground">Thinking…</div>}
+        <div ref={end} />
+      </div>
+
+      {mode === "chat" && messages.length === 0 && (
+        <div className="flex shrink-0 flex-wrap gap-1.5 px-3 pb-2">
+          {QUESTIONS.map((q) => (
+            <Button key={q} variant="outline" size="xs" className="font-normal" disabled={!able} onClick={() => submit(q)}>
+              {q}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      <form
+        className="flex shrink-0 items-center gap-2 border-t border-border p-2.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit(input);
+        }}
+      >
+        <Input
+          value={input}
+          disabled={!studio.running || agentBusy}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder={!studio.running ? "Start the app first" : mode === "agent" ? "A goal for the agent" : "Ask about this screen"}
+        />
+        {agentBusy ? (
+          <Button type="button" variant="destructive" onClick={studio.stopAgent}>
+            <Square className="h-3 w-3" /> Stop
+          </Button>
+        ) : (
+          <Button type="submit" disabled={!able || !input.trim()}>
+            <Send className="h-3 w-3" /> {mode === "agent" ? "Start" : "Ask"}
+          </Button>
+        )}
+      </form>
+    </div>
+  );
+}

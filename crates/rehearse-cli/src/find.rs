@@ -6,7 +6,7 @@ use regex::Regex;
 use rehearse_flow::Workspace;
 
 /// Folders never looked in for flows.
-const SKIP: &[&str] = &[".git", "target", "node_modules", "build", ".dart_tool", "rehearse-results"];
+pub const SKIP: &[&str] = &[".git", "target", "node_modules", "build", ".dart_tool", "rehearse-results"];
 
 fn is_flow_file(p: &Path) -> bool {
     p.extension().is_some_and(|e| e == "yaml" || e == "yml") && p.file_name().is_none_or(|n| n != Workspace::FILE)

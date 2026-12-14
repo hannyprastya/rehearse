@@ -1,0 +1,433 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Studio over its real port: who it lets in, and a session of the fake app driven through it.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
+use rehearse_flow::{AiSpec, Flow, Workspace};
+use rehearse_host::studio::{Bench, Opened, Problem, Server};
+use rehearse_ports::Sink;
+use rehearse_ports::events::Failure;
+use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+
+const FLOW: &str = "name: Contract\napp: { windows: app.exe }\nsteps:\n  - wait: 1ms\n";
+
+struct Desk {
+    dir: tempfile::TempDir,
+    device: Mutex<Option<Arc<FakeDevice>>>,
+    ai: Option<AiSpec>,
+}
+
+#[async_trait]
+impl Bench for Desk {
+    fn flows(&self) -> Vec<String> {
+        vec!["a.yaml".into()]
+    }
+    fn read(&self, path: &str) -> Result<Option<String>, String> {
+        if path.contains("..") {
+            return Err("outside".into());
+        }
+        Ok(std::fs::read_to_string(self.dir.path().join(path)).ok())
+    }
+    fn write(&self, path: &str, text: &str) -> Result<(), String> {
+        std::fs::write(self.dir.path().join(path), text).map_err(|e| e.to_string())
+    }
+    fn check(&self, text: &str) -> Vec<Problem> {
+        Flow::from_yaml(text)
+            .err()
+            .map(|e| Problem { line: e.line, step: None, message: e.message })
+            .into_iter()
+            .collect()
+    }
+    fn workspace(&self) -> Result<(String, Option<String>), String> {
+        Ok(("rehearse.yaml".into(), self.read("rehearse.yaml")?))
+    }
+    fn check_workspace(&self, text: &str) -> Vec<Problem> {
+        let e = Workspace::from_yaml(text).err();
+        e.map(|e| Problem { line: e.line, step: None, message: e.message }).into_iter().collect()
+    }
+    fn write_workspace(&self, text: &str) -> Result<(), String> {
+        Workspace::from_yaml(text).map_err(|e| e.to_string())?;
+        self.write("rehearse.yaml", text)
+    }
+    async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure> {
+        let flow = Flow::from_yaml(text).map_err(|e| Failure {
+            code: rehearse_protocol::ErrorCode::BadFlow,
+            message: e.to_string(),
+            nearest: Vec::new(),
+        })?;
+        let hub = FakeHub::new();
+        let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))));
+        *self.device.lock().unwrap() = Some(device.clone());
+        let session = Engine::new(hub, vec![device])
+            .start_session(
+                FlowSource { file: path.into(), flow },
+                RunOptions::new(Workspace::default(), self.dir.path().into()),
+                Bus::new(vec![feed]),
+            )
+            .await?;
+        let results = tempfile::tempdir_in(self.dir.path()).unwrap().keep();
+        Ok(Opened { session, results })
+    }
+    fn past_runs(&self) -> Value {
+        json!([])
+    }
+    fn past_run(&self, _: &str) -> Option<Value> {
+        None
+    }
+    fn past_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+        None
+    }
+    fn flaky_steps(&self) -> Value {
+        json!([])
+    }
+    fn ai(&self) -> Option<AiSpec> {
+        self.ai.clone()
+    }
+}
+
+struct Page {
+    desk: Arc<Desk>,
+    host: String,
+    token: String,
+    stop: Option<oneshot::Sender<()>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+struct Got {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Got {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {}", self.body))
+    }
+}
+
+/// A request as bytes on the wire, with just these headers.
+async fn send(host: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Got {
+    let mut c = TcpStream::connect(host).await.unwrap();
+    let mut text = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    for (k, v) in headers {
+        text.push_str(&format!("{k}: {v}\r\n"));
+    }
+    text.push_str("\r\n");
+    text.push_str(body);
+    c.write_all(text.as_bytes()).await.unwrap();
+    let mut all = Vec::new();
+    c.read_to_end(&mut all).await.unwrap();
+    let all = String::from_utf8_lossy(&all).into_owned();
+    let (head, body) = all.split_once("\r\n\r\n").unwrap_or((&all, ""));
+    let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    Got { status, head: head.to_lowercase(), body: body.to_string() }
+}
+
+impl Page {
+    async fn open(ai: Option<AiSpec>) -> Page {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.yaml"), FLOW).unwrap();
+        let desk = Arc::new(Desk { dir, device: Mutex::new(None), ai });
+        let server = Server::bind(desk.clone()).await.unwrap();
+        let url = server.url();
+        let (host, token) = url.strip_prefix("http://").unwrap().split_once("/#token=").unwrap();
+        let (host, token) = (host.to_string(), token.to_string());
+        let (stop, stopped) = oneshot::channel::<()>();
+        let server = tokio::spawn(server.serve(None, async move {
+            let _ = stopped.await;
+        }));
+        Page { desk, host, token, stop: Some(stop), server }
+    }
+
+    /// As the page itself asks.
+    async fn ask(&self, method: &str, path: &str, body: Value) -> Got {
+        let origin = format!("http://{}", self.host);
+        let headers = [("Host", self.host.as_str()), ("Origin", &origin), ("X-Rehearse-Token", &self.token)];
+        let body = if body.is_null() { String::new() } else { body.to_string() };
+        send(&self.host, method, path, &headers, &body).await
+    }
+
+    async fn started(&self) {
+        let r = self.ask("POST", "/api/session", json!({ "path": "a.yaml", "yaml": FLOW })).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+
+    async fn close(mut self) -> Vec<String> {
+        self.stop.take().unwrap().send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), self.server).await.unwrap().unwrap();
+        let device = self.desk.device.lock().unwrap().clone();
+        device.map(|d| d.log()).unwrap_or_default()
+    }
+}
+
+#[tokio::test]
+async fn only_the_page_itself_is_let_in() {
+    let p = Page::open(None).await;
+    let (host, token) = (p.host.as_str(), p.token.as_str());
+    let origin = format!("http://{host}");
+    let port = host.rsplit_once(':').unwrap().1;
+    let get = |h: Vec<(&'static str, String)>| async move {
+        let h: Vec<(&str, &str)> = h.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        send(host, "GET", "/api/info", &h, "").await.status
+    };
+    let ok = |k: &'static str, v: &str| (k, v.to_string());
+    let t = || ok("X-Rehearse-Token", token);
+
+    assert_eq!(get(vec![ok("Host", host), t()]).await, 200);
+    assert_eq!(get(vec![ok("Host", host)]).await, 401, "no token");
+    assert_eq!(get(vec![ok("Host", host), ok("X-Rehearse-Token", &"0".repeat(64))]).await, 401, "another token");
+    assert_eq!(get(vec![ok("Host", host), ok("X-Rehearse-Token", &token[..63])]).await, 401, "part of it");
+    assert_eq!(get(vec![ok("Host", &format!("evil.example:{port}")), t()]).await, 421, "a name pointed here");
+    assert_eq!(get(vec![ok("Host", &format!("localhost:{port}")), t()]).await, 421);
+    assert_eq!(get(vec![ok("Host", "127.0.0.1"), t()]).await, 421, "another port");
+    for foreign in ["http://evil.example", "null", &format!("https://{host}"), &format!("http://localhost:{port}")] {
+        assert_eq!(get(vec![ok("Host", host), t(), ok("Origin", foreign)]).await, 403, "{foreign}");
+    }
+    assert_eq!(get(vec![ok("Host", host), t(), ok("Sec-Fetch-Site", "cross-site")]).await, 403);
+    assert_eq!(get(vec![ok("Host", host), t(), ok("Origin", &origin), ok("Origin", "http://x")]).await, 403, "two");
+
+    // What changes something must say where it comes from.
+    let h = [("Host", host), ("X-Rehearse-Token", token)];
+    assert_eq!(send(host, "POST", "/api/step", &h, "{\"step\":\"wait: 1ms\"}").await.status, 403);
+    // No other origin is ever told it may ask.
+    let h = [("Host", host), ("Origin", "http://evil.example"), ("Access-Control-Request-Method", "POST")];
+    let asked = send(host, "OPTIONS", "/api/step", &h, "").await;
+    assert_eq!(asked.status, 403);
+    assert!(!asked.head.contains("access-control-allow"), "{}", asked.head);
+    p.close().await;
+}
+
+#[tokio::test]
+async fn the_page_runs_its_own_script_and_nothing_else() {
+    let p = Page::open(None).await;
+    let page = send(&p.host, "GET", "/", &[("Host", &p.host)], "").await;
+    assert_eq!(page.status, 200);
+    let policy = page.head.lines().find(|l| l.starts_with("content-security-policy:")).unwrap();
+    for part in ["default-src 'none'", "script-src 'self';", "frame-ancestors 'none'", "base-uri 'none'"] {
+        assert!(policy.contains(part), "{policy}");
+    }
+    assert!(!policy.contains("unsafe"), "{policy}");
+    let nonce = policy.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    assert!(page.body.contains(nonce) && !page.body.contains(&p.token), "the page is told the nonce, not the token");
+    let again = send(&p.host, "GET", "/", &[("Host", &p.host)], "").await;
+    assert!(!again.body.contains(nonce), "a fresh one each time");
+    assert_eq!(send(&p.host, "GET", "/", &[("Host", "evil.example")], "").await.status, 421);
+    assert_eq!(send(&p.host, "GET", "/../Cargo.toml", &[("Host", &p.host)], "").await.status, 404);
+    p.close().await;
+}
+
+#[tokio::test]
+async fn a_session_is_started_driven_and_put_back() {
+    let p = Page::open(None).await;
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["session"]["state"], "none");
+    assert_eq!(p.ask("GET", "/api/screen", Value::Null).await.status, 409, "nothing to look at yet");
+    p.started().await;
+    let info = p.ask("GET", "/api/info", Value::Null).await.json();
+    assert_eq!(info["session"]["state"], "running");
+    assert_eq!(info["session"]["apps"], json!(["app"]));
+
+    let look = p.ask("GET", "/api/screen?app=app", Value::Null).await.json();
+    assert!(look["picture"].as_str().unwrap().starts_with("data:image/png;base64,"));
+    let pin = look["elements"].as_array().unwrap().iter().find(|e| e["id"] == "pin").unwrap().clone();
+    assert_eq!(pin["steps"][0], json!({ "step": { "setText": { "id": "pin", "to": "" } }, "needs": "to" }));
+    let same = p.ask("GET", &format!("/api/screen?app=app&seen={}", look["seen"].as_str().unwrap()), Value::Null).await;
+    assert_eq!(same.json(), json!({ "unchanged": true }));
+
+    let typed = p.ask("POST", "/api/step", json!({ "step": { "setText": { "ref": pin["ref"], "to": "1234" } } })).await;
+    let typed = typed.json();
+    assert_eq!(typed["status"], "passed");
+    assert_eq!(typed["written"], json!({ "setText": { "id": "pin", "to": "1234" } }));
+    let wrong = p.ask("POST", "/api/step", json!({ "step": "tapp: { id: pin }" })).await;
+    assert_eq!(wrong.status, 400);
+    assert!(wrong.json()["message"].as_str().unwrap().contains("Did you mean `tap`"), "{}", wrong.body);
+
+    // Its log is told to a page that opens later too.
+    let mut c = TcpStream::connect(&p.host).await.unwrap();
+    let ask = format!("GET /api/events HTTP/1.1\r\nHost: {}\r\nX-Rehearse-Token: {}\r\n\r\n", p.host, p.token);
+    c.write_all(ask.as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(c).lines();
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(l) = lines.next_line().await.unwrap() {
+            if l.contains("setText") && l.contains("passed in") {
+                return;
+            }
+        }
+        panic!("the stream ended");
+    });
+    found.await.unwrap();
+
+    // Starting again ends the first.
+    let first = p.desk.device.lock().unwrap().clone().unwrap();
+    p.started().await;
+    assert_eq!(first.log().last().unwrap(), "stop app");
+    assert_eq!(p.close().await, ["clear app.exe", "launch app", "stop app"], "closing Studio puts the rest back");
+}
+
+#[tokio::test]
+async fn a_session_that_can_not_start_says_why() {
+    let p = Page::open(None).await;
+    let r = p.ask("POST", "/api/session", json!({ "path": "a.yaml", "yaml": "name: x\n" })).await;
+    assert_eq!(r.status, 409);
+    let s = p.ask("GET", "/api/info", Value::Null).await.json();
+    assert_eq!(s["session"]["state"], "failed");
+    assert_eq!(s["session"]["failure"]["code"], "bad_flow");
+    p.close().await;
+}
+
+#[tokio::test]
+async fn a_flow_is_saved_only_over_what_the_page_read() {
+    let p = Page::open(None).await;
+    let read = p.ask("GET", "/api/flow?path=a.yaml", Value::Null).await.json();
+    assert_eq!(read["yaml"], FLOW);
+    let save = |yaml: &'static str, version: Value| {
+        p.ask("PUT", "/api/flow", json!({ "path": "a.yaml", "yaml": yaml, "version": version }))
+    };
+    let saved = save("name: one\n", read["version"].clone()).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    std::fs::write(p.desk.dir.path().join("a.yaml"), "name: edited elsewhere\n").unwrap();
+    let lost = save("name: two\n", saved.json()["version"].clone()).await;
+    assert_eq!(lost.status, 409);
+    assert_eq!(std::fs::read_to_string(p.desk.dir.path().join("a.yaml")).unwrap(), "name: edited elsewhere\n");
+    assert_eq!(save("name: new\n", Value::Null).await.status, 409, "a new file never replaces one");
+    assert_eq!(p.ask("GET", "/api/flow?path=..%2Fa.yaml", Value::Null).await.status, 400);
+    p.close().await;
+}
+
+#[tokio::test]
+async fn the_workspaces_own_file_is_made_and_changed() {
+    let p = Page::open(None).await;
+    let none = p.ask("GET", "/api/workspace", Value::Null).await.json();
+    assert_eq!((&none["path"], &none["yaml"], &none["version"]), (&json!("rehearse.yaml"), &Value::Null, &Value::Null));
+    assert!(none["settings"].as_array().unwrap().iter().any(|s| s["name"] == "secrets"));
+
+    let save = |yaml: &'static str, version: Value| {
+        p.ask("PUT", "/api/workspace", json!({ "yaml": yaml, "version": version }))
+    };
+    let bad = save("flowz: []\n", Value::Null).await;
+    assert_eq!(bad.status, 400);
+    let made = save("name: shop\n", Value::Null).await;
+    assert_eq!(made.status, 200, "{}", made.body);
+    assert_eq!(save("name: other\n", Value::Null).await.status, 409, "it is there now");
+    assert_eq!(save("name: other\n", made.json()["version"].clone()).await.status, 200);
+    let check = p.ask("POST", "/api/workspace/check", json!({ "yaml": "name: x\nflowz: []\n" })).await.json();
+    assert!(check[0]["message"].as_str().unwrap().contains("flowz"), "{check}");
+    let h = [("Host", p.host.as_str()), ("X-Rehearse-Token", p.token.as_str())];
+    assert_eq!(send(&p.host, "PUT", "/api/workspace", &h, "{}").await.status, 403, "no origin");
+    p.close().await;
+}
+
+/// A model's server that speaks OpenAI's API, and gives these answers in order.
+async fn model(answers: Vec<Value>) -> (AiSpec, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    tokio::spawn(async move {
+        for a in answers {
+            let (c, _) = listener.accept().await.unwrap();
+            let mut c = BufReader::new(c);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                c.read_line(&mut line).await.unwrap();
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            c.read_exact(&mut body).await.unwrap();
+            seen.lock().unwrap().push(String::from_utf8(body).unwrap());
+            let reply = json!({ "choices": [{ "message": { "content": a.to_string() } }] }).to_string();
+            let head = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", reply.len());
+            c.write_all((head + &reply).as_bytes()).await.unwrap();
+        }
+    });
+    let spec = AiSpec { provider: Some("openai".into()), model: Some("fake".into()), key_env: None, url: Some(url) };
+    (spec, asked)
+}
+
+#[tokio::test]
+async fn the_model_proposes_steps_and_none_is_taken() {
+    let (spec, asked) = model(vec![json!({ "text": "Type the PIN.", "steps": [
+        { "step": "- setText: { ref: e1, to: \"1234\" }", "why": "the PIN" },
+        { "step": "run: [rm, -rf, x]", "why": "no" },
+        { "step": "tap: { ref: e99 }", "why": "gone" },
+    ] })])
+    .await;
+    let p = Page::open(Some(spec)).await;
+    p.started().await;
+    let look = p.ask("GET", "/api/screen", Value::Null).await.json();
+    let got = p.ask("POST", "/api/ai/chat", json!({ "asked": "How do I sign in?", "flow": FLOW })).await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    let got = got.json();
+    assert_eq!(got["text"], "Type the PIN.");
+    assert!(got["steps"][0]["written"]["setText"]["ref"].is_null(), "{got}");
+    assert_eq!(got["steps"][0]["runs"], true);
+    assert_eq!(got["steps"][1]["runs"], false, "a program is for a person to add");
+    assert!(got["steps"][2]["problem"].as_str().unwrap().contains("e99"));
+    assert_eq!(p.ask("GET", "/api/screen", Value::Null).await.json()["seen"], look["seen"], "nothing was taken");
+    let sent = asked.lock().unwrap()[0].clone();
+    assert!(sent.contains("How do I sign in?") && sent.contains("id=pin"), "{sent}");
+    p.close().await;
+}
+
+#[tokio::test]
+async fn the_agent_takes_the_steps_it_may_and_is_refused_the_rest() {
+    let step = |s: &str| json!({ "next": "step", "step": s, "why": "because" });
+    let (spec, asked) = model(vec![
+        step("setText: { id: pin, to: \"1234\" }"),
+        step("run: [touch, /tmp/rehearse-was-steered]"),
+        step("tap: { id: signIn }"),
+        step("see: { text: Welcome back }"),
+        json!({ "next": "done", "step": "", "why": "signed in" }),
+    ])
+    .await;
+    let p = Page::open(Some(spec)).await;
+    p.started().await;
+    let mut c = TcpStream::connect(&p.host).await.unwrap();
+    let ask = format!("GET /api/events HTTP/1.1\r\nHost: {}\r\nX-Rehearse-Token: {}\r\n\r\n", p.host, p.token);
+    c.write_all(ask.as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(c).lines();
+    while !lines.next_line().await.unwrap().unwrap().contains("data:") {}
+
+    let set = p.ask("POST", "/api/ai/agent", json!({ "goal": "Sign in" })).await;
+    assert_eq!(set.status, 200, "{}", set.body);
+    let mut turns = Vec::new();
+    let end = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let l = lines.next_line().await.unwrap().unwrap();
+            let Some(v) = l.strip_prefix("data: ").and_then(|s| serde_json::from_str::<Value>(s).ok()) else {
+                continue;
+            };
+            if v["type"] != "agent" {
+                continue;
+            }
+            if !v["end"].is_null() {
+                return v;
+            }
+            turns.push(v);
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(end["end"], "done", "{end}");
+    let how: Vec<&str> = turns.iter().map(|t| t["status"].as_str().unwrap()).collect();
+    assert_eq!(how, ["passed", "failed", "passed", "passed"]);
+    assert_eq!(turns[1]["failure"]["code"], "unsupported");
+    assert_eq!(turns[2]["written"], json!({ "tap": { "id": "signIn" } }));
+    let third = asked.lock().unwrap()[2].clone();
+    assert!(third.contains("may not take `run` steps"), "it is told: {third}");
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["ai"]["busy"], false);
+    p.close().await;
+}

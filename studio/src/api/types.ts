@@ -1,0 +1,208 @@
+/** What Studio's server answers with, as `rehearse-host` writes it. */
+
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+/** A step, as a flow holds it: one verb, and what may sit beside it. */
+export type Step = { [key: string]: Json };
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface FittingStep {
+  step: Step;
+  /** The argument a person has yet to give. */
+  needs?: "to" | "as";
+}
+
+export interface ElementView {
+  ref: string;
+  depth: number;
+  role: string;
+  label?: string;
+  value?: string;
+  hint?: string;
+  id?: string;
+  t?: string;
+  states: { enabled?: boolean; checked?: boolean; focused?: boolean; selected?: boolean };
+  rect: Rect;
+  selector: { [key: string]: Json };
+  steps: FittingStep[];
+}
+
+export interface ScreenView {
+  app: string;
+  /** The picture's size, which the elements' places are in. */
+  width: number;
+  height: number;
+  elements: ElementView[];
+  /** What to give the next look, to be told only of a change. */
+  seen: string;
+  picture: string | null;
+}
+
+export type StepStatus = "passed" | "failed" | "warned" | "skipped";
+
+export interface Failure {
+  code: string;
+  message: string;
+  nearest?: string[];
+}
+
+export interface StepReport {
+  step: number;
+  status: StepStatus;
+  app?: string;
+  element?: string;
+  failure?: Failure;
+  /** The step as the flow should hold it, once it passed. */
+  written?: Step | null;
+}
+
+export type SessionState =
+  | { state: "none" }
+  | { state: "starting"; flow: string }
+  | { state: "running"; flow: string; apps: string[]; platform: string }
+  | { state: "failed"; flow: string; failure: Failure }
+  | { state: "ended"; flow: string };
+
+export interface AiInfo {
+  provider: string;
+  model: string;
+  /** Why there is no model to ask, when there is none. */
+  problem: string | null;
+  busy: boolean;
+}
+
+export interface StudioInfo {
+  version: string;
+  session: SessionState;
+  flows: string[];
+  ai: AiInfo;
+}
+
+export interface FlowText {
+  path: string;
+  yaml: string;
+  version: string;
+}
+
+/** The workspace's own file. */
+export interface WorkspaceFile {
+  path: string;
+  /** Its text; `null` when there is no such file yet. */
+  yaml: string | null;
+  version: string | null;
+  /** Every setting it may hold. */
+  settings: Array<{ name: string; detail: string | null }>;
+}
+
+export interface Problem {
+  line: number | null;
+  step: number | null;
+  message: string;
+}
+
+export interface Words {
+  verbs: Array<{ name: string; detail: string | null }>;
+  selectorKeys: string[];
+  modifiers: string[];
+}
+
+export interface LogLine {
+  type: "log";
+  id: number;
+  time: number;
+  level: "debug" | "info" | "warning" | "error";
+  app: string | null;
+  message: string;
+}
+
+/** A turn the agent took, or how it ended. */
+export interface AgentEvent {
+  type: "agent";
+  turn?: number;
+  text?: string;
+  why?: string;
+  status?: StepStatus;
+  failure?: Failure | null;
+  written?: Step | null;
+  end?: "done" | "stuck" | "stopped" | "failed";
+}
+
+export type FeedEvent = LogLine | AgentEvent | { type: "session" };
+
+export interface Proposal {
+  why: string;
+  written?: Step;
+  /** Whether it can be run from here: not one that starts a program, calls a server or the like. */
+  runs?: boolean;
+  text?: string;
+  problem?: string;
+}
+
+export interface Advice {
+  text: string;
+  steps: Proposal[];
+}
+
+export interface PastRun {
+  run: string;
+  time: string;
+  platform: string;
+  rehearse: string;
+  seed: number;
+  passed: number;
+  failed: number;
+  durationMs: number;
+  files: string[];
+  session: boolean;
+}
+
+export interface PastStep {
+  step: number[];
+  verb: string;
+  text: string;
+  app?: string;
+  status?: StepStatus;
+  durationMs: number;
+  unsettled?: boolean;
+  element?: string;
+  failure?: Failure;
+  screenshot?: string;
+  files?: string[];
+  logs?: string[];
+}
+
+export interface PastFlow {
+  index: number;
+  name: string;
+  file: string;
+  status?: "passed" | "failed" | "crashed" | "hung" | "error";
+  durationMs: number;
+  failure?: Failure;
+  steps: PastStep[];
+}
+
+export interface PastRunFull {
+  run: string;
+  rehearse: string;
+  platform: string;
+  flows: PastFlow[];
+}
+
+export interface FlakyStep {
+  file: string;
+  flow: string;
+  platform: string;
+  step: number[];
+  text: string;
+  passed: number;
+  failed: number;
+  failure: string | null;
+  /** The oldest first: whether it passed. */
+  results: boolean[];
+}

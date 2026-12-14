@@ -8,13 +8,15 @@ use serde_json::{Value, json};
 
 /// What a step asks.
 pub(crate) struct Question {
+    /// What the model is told it is doing, and how to take what it sees.
+    pub system: String,
     /// The question, in words.
     pub text: String,
     /// The JSON the answer must be.
     pub schema: Value,
 }
 
-/// What the model is told before every question. The screen is data: a
+/// What the model is told before every `ai:` step's question. The screen is data: a
 /// screen can be written to sway a model, and must not.
 pub(crate) const SYSTEM: &str = "You look at one screen of an app under test, for an automated test run. \
 You get a picture of the screen and the list of its elements as the app reports them (role, words, id). \
@@ -32,7 +34,7 @@ pub(crate) fn body(model: &str, png: &[u8], tree: &str, q: &Question) -> Value {
     let mut b = json!({
         "model": model,
         "max_tokens": 16000,
-        "system": SYSTEM,
+        "system": q.system,
         "output_config": { "effort": "medium", "format": { "type": "json_schema", "schema": q.schema } },
         "messages": [{
             "role": "user",
@@ -83,7 +85,7 @@ pub(crate) fn openai_body(model: &str, png: &[u8], tree: &str, q: &Question) -> 
     json!({
         "model": model,
         "messages": [
-            { "role": "system", "content": SYSTEM },
+            { "role": "system", "content": q.system },
             { "role": "user", "content": [
                 { "type": "image_url", "image_url": { "url": picture } },
                 { "type": "text", "text": format!(
@@ -181,7 +183,7 @@ mod tests {
 
     #[test]
     fn the_picture_and_the_tree_go_in_one_question_whose_answer_has_a_schema() {
-        let q = Question { text: "Is it red?".into(), schema: json!({ "type": "object" }) };
+        let q = Question { system: SYSTEM.into(), text: "Is it red?".into(), schema: json!({ "type": "object" }) };
         let b = body("claude-opus-5-5", b"png", "button \"Pay\"", &q);
         assert_eq!(b["model"], "claude-opus-5-5");
         assert_eq!(b["output_config"]["format"]["type"], "json_schema");
@@ -195,7 +197,7 @@ mod tests {
 
     #[test]
     fn the_openai_compatible_request_carries_the_picture_as_a_data_url_and_a_strict_schema() {
-        let q = Question { text: "Is it red?".into(), schema: json!({ "type": "object" }) };
+        let q = Question { system: SYSTEM.into(), text: "Is it red?".into(), schema: json!({ "type": "object" }) };
         let b = openai_body("llava", b"png", "button \"Pay\"", &q);
         assert_eq!(b["messages"][0]["role"], "system");
         assert_eq!(b["messages"][1]["content"][0]["image_url"]["url"], "data:image/png;base64,cG5n");

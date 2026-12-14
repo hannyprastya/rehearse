@@ -11,14 +11,19 @@ use rehearse_flow::Workspace;
 use rehearse_flow::steps::{StepsFile, files_called};
 use rehearse_ports::{Device, Sink};
 
+/// The workspace's file: the one given, else the nearest, here or in a folder above.
+pub fn workspace_file(given: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    Ok(match given {
+        Some(f) => Some(if f.is_absolute() { f.to_path_buf() } else { cwd.join(f) }),
+        None => cwd.ancestors().map(|d| d.join(Workspace::FILE)).find(|p| p.is_file()),
+    })
+}
+
 /// The workspace and the folder paths are read from.
 pub fn load_workspace(given: Option<&Path>) -> Result<(Workspace, PathBuf), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let file = match given {
-        Some(f) => Some(if f.is_absolute() { f.to_path_buf() } else { cwd.join(f) }),
-        None => cwd.ancestors().map(|d| d.join(Workspace::FILE)).find(|p| p.is_file()),
-    };
-    match file {
+    match workspace_file(given)? {
         None => Ok((Workspace::default(), cwd)),
         Some(f) => {
             let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -42,22 +47,27 @@ pub fn read_flows(files: &[PathBuf], ws: &Workspace, base: &Path) -> (Vec<FlowSo
                 Ok(s) => errors.extend(check_called(&files_called(&s.steps), base, &mut vec![shown.clone()])),
                 Err(e) => errors.push(format!("{shown}: {e}")),
             },
-            Ok(text) => match rehearse_flow::Flow::from_yaml_in(&text, ws) {
-                Ok(flow) => {
-                    let mut called = files_called(&flow.steps);
-                    called.extend(files_called(&flow.teardown));
-                    let problems = check_called(&called, base, &mut vec![shown.clone()]);
-                    if problems.is_empty() {
-                        flows.push(FlowSource { file: shown, flow });
-                    } else {
-                        errors.extend(problems);
-                    }
-                }
-                Err(e) => errors.push(format!("{shown}: {e}")),
+            Ok(text) => match read_flow(&shown, &text, ws, base) {
+                Ok(f) => flows.push(f),
+                Err(e) => errors.extend(e),
             },
         }
     }
     (flows, errors)
+}
+
+/// A flow from its text, with the steps files it calls checked; or what is wrong with it.
+pub fn read_flow(shown: &str, text: &str, ws: &Workspace, base: &Path) -> Result<FlowSource, Vec<String>> {
+    let flow = rehearse_flow::Flow::from_yaml_in(text, ws).map_err(|e| vec![format!("{shown}: {e}")])?;
+    let problems = calls(shown, &flow, base);
+    if problems.is_empty() { Ok(FlowSource { file: shown.to_string(), flow }) } else { Err(problems) }
+}
+
+/// The problems with the steps files a flow calls.
+pub fn calls(shown: &str, flow: &rehearse_flow::Flow, base: &Path) -> Vec<String> {
+    let mut called = files_called(&flow.steps);
+    called.extend(files_called(&flow.teardown));
+    check_called(&called, base, &mut vec![shown.to_string()])
 }
 
 /// The problems with the steps files these steps call, at any depth: each must

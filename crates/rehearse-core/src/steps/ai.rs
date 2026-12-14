@@ -4,11 +4,11 @@
 
 use rehearse_flow::Step;
 use rehearse_flow::steps::Ai;
-use rehearse_ports::events::ArtifactKind;
-use rehearse_protocol::ErrorCode;
+use rehearse_ports::events::{ArtifactKind, Failure};
+use rehearse_protocol::{ErrorCode, Tree};
 use serde_json::{Value, json};
 
-use crate::ai::{Question, ask};
+use crate::ai::{Question, SYSTEM, ask};
 use crate::picture::Picture;
 use crate::pipeline::{CALL_LIMIT, Done, StepResult, path_text};
 use crate::run::{FlowRun, fail};
@@ -20,6 +20,7 @@ fn question(a: &Ai, words: &str) -> Question {
         json!({ "type": "string", "description": "Why, in a sentence a tester can check against the picture" });
     match a {
         Ai::See(_) => Question {
+            system: SYSTEM.into(),
             text: format!("Is this true of the screen? {words}"),
             schema: json!({
                 "type": "object",
@@ -29,6 +30,7 @@ fn question(a: &Ai, words: &str) -> Question {
             }),
         },
         Ai::NoDefects => Question {
+            system: SYSTEM.into(),
             text: "Does the screen show a defect a person would notice: text cut off or running out of its \
                    space, elements overlapping, text too small or faint to read, untranslated or placeholder text \
                    (a key such as `home.title`, or words in another language than the rest), or a broken image? \
@@ -50,6 +52,7 @@ fn question(a: &Ai, words: &str) -> Question {
             }),
         },
         Ai::Read { .. } => Question {
+            system: SYSTEM.into(),
             text: format!("Read this off the screen: {words}. If it is not there, say it is not found."),
             schema: json!({
                 "type": "object",
@@ -85,6 +88,22 @@ pub(crate) fn verdict(a: &Ai, answer: &Value) -> Result<Option<String>, String> 
     }
 }
 
+/// The app's picture as a model may see it: every element whose words hold a secret painted over.
+pub(crate) async fn covered_picture(run: &FlowRun<'_>, app: &str, tree: &Tree) -> Result<Vec<u8>, Failure> {
+    let d = run.driver(app)?;
+    let png = run.call(app, CALL_LIMIT * 2, d.screenshot()).await?;
+    let secrets = run.bus.secrets();
+    let bad = |e: String| fail(ErrorCode::Internal, format!("the picture for the model: {e}"));
+    let mut pic = Picture::from_png(&png).map_err(bad)?;
+    for e in &tree.elements {
+        let text = [e.label.as_deref(), e.value.as_deref()];
+        if text.iter().flatten().any(|t| secrets.iter().any(|s| !s.is_empty() && t.contains(s.as_str()))) {
+            pic.fill(e.rect, [40, 40, 40, 255]);
+        }
+    }
+    pic.to_png().map_err(bad)
+}
+
 pub(super) async fn ai(run: &mut FlowRun<'_>, step: &Step, a: &Ai, path: &[usize]) -> StepResult {
     if run.opts.no_ai {
         return Ok(Done { skipped: true, ..Done::default() });
@@ -99,19 +118,13 @@ pub(super) async fn ai(run: &mut FlowRun<'_>, step: &Step, a: &Ai, path: &[usize
     // The screen as the model sees it: its picture, secrets covered, and its elements, secrets masked.
     let app = run.app_name(step)?;
     let tree = run.tree(&app).await?;
-    let d = run.driver(&app)?;
-    let png = run.call(&app, CALL_LIMIT * 2, d.screenshot()).await?;
-    let secrets: Vec<String> = run.bus.secrets().to_vec();
-    let bad = |e: String| fail(ErrorCode::Internal, format!("the picture for the model: {e}"));
-    let mut pic = Picture::from_png(&png).map_err(bad)?;
-    for e in &tree.elements {
-        let text = [e.label.as_deref(), e.value.as_deref()];
-        if text.iter().flatten().any(|t| secrets.iter().any(|s| !s.is_empty() && t.contains(s.as_str()))) {
-            pic.fill(e.rect, [40, 40, 40, 255]);
-        }
-    }
-    let png = pic.to_png().map_err(bad)?;
-    let elements: Vec<String> = tree.elements.iter().filter(|e| !e.hidden).map(select::describe).collect();
+    let png = covered_picture(run, &app, &tree).await?;
+    let elements: Vec<String> = tree
+        .elements
+        .iter()
+        .filter(|e| !e.hidden)
+        .map(|e| select::describe(&crate::view::masked(e, &|s| run.bus.mask_text(s))))
+        .collect();
     let elements = run.bus.mask_text(&elements.join("\n"));
 
     let q = question(a, &words);

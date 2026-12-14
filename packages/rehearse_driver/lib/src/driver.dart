@@ -110,6 +110,7 @@ final class _Driver with WidgetsBindingObserver {
     // A field's cursor fades in and out on iOS and macOS, so a screen with one
     // focused would never be still: while a runner drives, it only shows.
     EditableText.debugDeterministicCursor = true;
+    stayAwake();
 
     _network.runGated(
       () => runZoned(

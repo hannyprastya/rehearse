@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'awake_macos.dart';
 import 'environment_ios.dart';
 import 'launch.dart';
 
@@ -17,3 +18,8 @@ bool get runsOnAndroid => Platform.isAndroid;
 
 /// The platform's name, as `hello` says it.
 String get platformName => Platform.operatingSystem;
+
+/// Keeps the app at full speed while it is driven, wherever its window is.
+void stayAwake() {
+  if (Platform.isMacOS) stayAwakeOnMacOS();
+}

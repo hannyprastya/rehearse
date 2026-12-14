@@ -1,2 +1,4 @@
 # Made by `cargo xtask schema` and compared byte for byte by `cargo xtask check`: LF on every OS.
 schema/*.json text eol=lf
+# Built by `cargo xtask studio`, carried in the binary, and compared by CI: LF on every OS.
+studio/dist/* text eol=lf linguist-generated

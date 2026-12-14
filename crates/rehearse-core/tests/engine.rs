@@ -866,6 +866,91 @@ async fn a_session_shows_the_systems_screens_and_the_device_picture() {
     s.stop().await;
 }
 
+#[tokio::test]
+async fn a_session_shows_a_screen_as_data_with_steps_that_fit_each_element() {
+    let r = rig();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let look = s.inspect(None, None).await.unwrap().unwrap();
+    assert!(look.picture.is_some() && look.app == "app");
+    let pin = look.elements.iter().find(|e| e.id.as_deref() == Some("pin")).unwrap();
+    let steps: Vec<serde_json::Value> = pin.steps.iter().map(|f| serde_json::to_value(&f.step).unwrap()).collect();
+    assert_eq!(steps[0], serde_json::json!({ "setText": { "id": "pin", "to": "" } }));
+    assert_eq!(pin.steps[0].needs, Some("to"));
+    assert_eq!(steps[1], serde_json::json!({ "tap": { "id": "pin" } }));
+    for e in &look.elements {
+        for f in &e.steps {
+            // Every step offered is one a flow can hold.
+            let back: rehearse_flow::Step =
+                serde_json::from_value(serde_json::to_value(&f.step).unwrap()).unwrap_or_else(|e| panic!("{e}: {f:?}"));
+            assert_eq!(back, f.step);
+        }
+    }
+    assert!(s.inspect(None, Some(look.seen.clone())).await.unwrap().is_none(), "nothing changed since");
+    let taken = s.step(step(&format!("setText: {{ ref: {}, to: \"1234\" }}", pin.reference))).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(taken.written.as_ref().unwrap()).unwrap(),
+        serde_json::json!({ "setText": { "id": "pin", "to": "1234" } })
+    );
+    assert!(!serde_json::to_string(&taken).unwrap().contains("written"), "not in the answer other clients get");
+    assert!(s.inspect(None, Some(look.seen)).await.unwrap().is_some(), "the field changed");
+
+    let kept = s.written(step(&format!("see: {{ ref: {} }}", pin.reference))).await.unwrap();
+    assert_eq!(serde_json::to_value(&kept).unwrap(), serde_json::json!({ "see": { "id": "pin" } }));
+    assert_eq!(s.written(step("see: { ref: e99 }")).await.unwrap_err().code, ErrorCode::StaleRef);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn the_systems_screen_as_data_offers_system_steps() {
+    let (r, _system) = rig_with_system();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let look = s.inspect(Some("system".into()), None).await.unwrap().unwrap();
+    let button = look.elements.iter().find(|e| e.id.as_deref() == Some("signIn")).unwrap();
+    assert_eq!(
+        serde_json::to_value(&button.steps[0].step).unwrap(),
+        serde_json::json!({ "system": { "tap": { "id": "signIn" } } })
+    );
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_sessions_secrets_are_masked_for_a_client_and_for_a_model() {
+    let r = rig();
+    let mut o = options();
+    o.workspace.secrets = vec!["pin".into()];
+    let yaml = format!("vars: {{ pin: \"4711\", greeting: \"pin is 4711\" }}\n{}", flow("  - wait: 1ms\n"));
+    let s = r.engine.start_session(session_source(&yaml), o, Bus::new(Vec::new())).await.unwrap();
+    let vars = s.vars().await.unwrap();
+    assert_eq!(vars["pin"], "***");
+    assert_eq!(vars["greeting"], "pin is ***");
+    s.step(step("setText: { id: pin, to: \"${pin}\" }")).await.unwrap();
+    let shown = s.for_model(None, vec!["to: 4711".into()]).await.unwrap();
+    assert!(!shown.elements.contains("4711") && shown.elements.contains("***"), "{}", shown.elements);
+    assert_eq!(shown.texts, ["to: ***"]);
+    assert!(shown.variables.contains(&"pin".to_string()));
+
+    let no = s.step_for_model(step("run: [x]")).await.unwrap_err();
+    assert_eq!(no.code, ErrorCode::Unsupported);
+    let over = s.step_for_model(step("read: { id: signIn, as: greeting }")).await.unwrap_err();
+    assert!(over.message.contains("already a variable"), "{over:?}");
+    for _ in 0..2 {
+        let own = s.step_for_model(step("read: { id: signIn, as: button }")).await.unwrap();
+        assert_eq!(own.status, StepStatus::Passed, "its own, as often as it likes");
+    }
+    assert_eq!(s.vars().await.unwrap()["greeting"], "pin is ***");
+    s.step(step("read: { id: signIn, as: button }")).await.unwrap();
+    assert!(s.step_for_model(step("read: { id: signIn, as: button }")).await.is_err(), "a person's now");
+    s.stop().await;
+}
+
 // Steps files, called with `flow:` and `retry: { file }`.
 
 fn options_in(dir: &std::path::Path) -> RunOptions {

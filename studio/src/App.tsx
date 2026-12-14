@@ -1,0 +1,405 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  FileCode2,
+  History,
+  Moon,
+  PanelBottomOpen,
+  PanelLeft,
+  PanelLeftOpen,
+  PanelRightOpen,
+  Play,
+  Plus,
+  Power,
+  RotateCcw,
+  Save,
+  Settings,
+  Smartphone,
+  Square,
+  Sun,
+  Wrench,
+  X,
+} from "lucide-react";
+import {
+  Panel,
+  PanelGroup,
+  PanelResizeHandle,
+  setNonce,
+  type ImperativePanelHandle,
+} from "react-resizable-panels";
+import { connect, type StudioClient } from "./api/client";
+import { LeaveUnsaved, NewFlow } from "./components/Dialogs";
+import { FlowEditor } from "./components/FlowEditor";
+import { HistoryView } from "./components/HistoryView";
+import { LiveScreen } from "./components/LiveScreen";
+import { Badge } from "./components/ui/badge";
+import { Button } from "./components/ui/button";
+import { Separator } from "./components/ui/separator";
+import { SettingsView } from "./components/SettingsView";
+import { Workbench } from "./components/Workbench";
+import { cn } from "./lib/utils";
+import { useStudio, type Notice } from "./useStudio";
+import { useWorkspace } from "./useWorkspace";
+
+const nonce = document.querySelector<HTMLMetaElement>('meta[name="rehearse-nonce"]')?.content;
+if (nonce) setNonce(nonce);
+
+/** The page, once there is a server to ask; until then, why there is none. */
+export function App() {
+  const [client, setClient] = useState<StudioClient | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    connect().then(setClient, (e: unknown) => setProblem(e instanceof Error ? e.message : String(e)));
+  }, []);
+  if (client) return <Desk client={client} />;
+  return (
+    <div className="flex h-full items-center justify-center p-6 text-center text-sm">
+      {problem ? (
+        <div className="max-w-md space-y-2">
+          <div className="font-semibold">Studio can't be opened from here</div>
+          <div className="text-muted-foreground">{problem}</div>
+          <div className="text-muted-foreground">
+            Run <code className="font-mono">rehearse studio</code> and use the link it prints.
+          </div>
+        </div>
+      ) : (
+        <div className="text-muted-foreground">Opening Studio…</div>
+      )}
+    </div>
+  );
+}
+
+type Pane = "screen" | "editor" | "workbench";
+
+function Desk({ client }: { client: StudioClient }) {
+  const studio = useStudio(client);
+  const { session, path } = studio;
+  const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const [sidebar, setSidebar] = useState(true);
+  const [view, setView] = useState<"studio" | "runs" | "settings">("studio");
+  const workspace = useWorkspace(client, studio.refreshInfo);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  /** What to do once the person agrees to lose what is not saved. */
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+
+  const panes = {
+    screen: useRef<ImperativePanelHandle | null>(null),
+    editor: useRef<ImperativePanelHandle | null>(null),
+    workbench: useRef<ImperativePanelHandle | null>(null),
+  };
+  const [collapsed, setCollapsed] = useState<Record<Pane, boolean>>({ screen: false, editor: false, workbench: false });
+  const open = Object.values(collapsed).filter((c) => !c).length;
+  const collapse = (p: Pane) => (open > 1 ? () => panes[p].current?.collapse() : undefined);
+  const expand = (p: Pane) => panes[p].current?.expand();
+  const pane = (p: Pane) => ({
+    ref: panes[p],
+    collapsible: true,
+    collapsedSize: 0,
+    onCollapse: () => setCollapsed((c) => ({ ...c, [p]: true })),
+    onExpand: () => setCollapsed((c) => ({ ...c, [p]: false })),
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+  }, [dark]);
+
+  // Saved wherever the cursor is, not only in the editor.
+  const save = useRef(studio.save);
+  save.current = view === "settings" ? (workspace.problems.length === 0 ? workspace.save : () => {}) : studio.save;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "s" && !e.defaultPrevented) {
+        e.preventDefault();
+        save.current();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  function leave(then: () => void) {
+    if (studio.dirty) setLeaving(() => then);
+    else then();
+  }
+  const openFlow = (p: string) =>
+    leave(() => {
+      void studio.open(p);
+      setView("studio");
+    });
+
+  const flows = studio.info?.flows ?? [];
+  const listed = path !== null && !flows.includes(path) ? [...flows, path] : flows;
+  const other = session.state === "running" && path !== null && session.flow !== path ? session.flow : null;
+
+  return (
+    <div className="flex h-full w-full overflow-hidden bg-background text-foreground">
+      {sidebar && (
+        <aside className="flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+          <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-3.5 text-sm font-semibold">
+            Rehearse Studio
+          </div>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2.5">
+            <div className="space-y-0.5">
+              <Entry on={view === "studio"} onClick={() => setView("studio")}>
+                <Wrench className="h-3.5 w-3.5" /> Write a flow
+              </Entry>
+              <Entry on={view === "runs"} onClick={() => setView("runs")}>
+                <History className="h-3.5 w-3.5" /> Past runs
+              </Entry>
+              <Entry on={view === "settings"} onClick={() => setView("settings")}>
+                <Settings className="h-3.5 w-3.5" /> Settings
+                {workspace.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
+              </Entry>
+            </div>
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between pl-2 text-xs font-medium text-muted-foreground">
+                Flows
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6"
+                  title="New flow"
+                  disabled={path === null || studio.busy}
+                  onClick={() => leave(() => setCreating(true))}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              {studio.info && listed.length === 0 && (
+                <div className="px-2 py-1 text-xs text-muted-foreground">
+                  No flows in this workspace. Add one with a `name:`, an `app:` and a step, then load this page again.
+                </div>
+              )}
+              {listed.map((f) => (
+                <Entry key={f} on={f === path && view === "studio"} disabled={studio.busy} onClick={() => f !== path ? openFlow(f) : setView("studio")}>
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  <span className="truncate font-mono text-[0.8125rem]" title={f}>
+                    {f.replace(/^flows\//, "")}
+                  </span>
+                  {f === path && studio.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
+                </Entry>
+              ))}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border px-3.5 py-2.5 text-xs">
+            <span className="truncate text-muted-foreground" title={"flow" in session ? session.flow : undefined}>
+              {session.state === "running" ? `Running on ${session.platform}` : "App not running"}
+            </span>
+            {client.demo ? (
+              <Badge variant="warning">Demo, not real</Badge>
+            ) : (
+              session.state === "running" && (
+                <Button variant="ghost" size="icon" className="h-6 w-6" title="Stop the app, and put the device back" disabled={studio.busy} onClick={studio.stopSession}>
+                  <Power className="h-3.5 w-3.5" />
+                </Button>
+              )
+            )}
+          </div>
+        </aside>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button variant="ghost" size="icon" onClick={() => setSidebar((s) => !s)} title="Show or hide the sidebar">
+              <PanelLeft className="h-4 w-4" />
+            </Button>
+            <Separator orientation="vertical" className="h-4" />
+            <span className="truncate font-mono text-sm font-medium">
+              {view === "studio" ? (path ?? "No flow open") : view === "runs" ? "Past runs" : "Settings"}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {view === "studio" && (
+              <>
+                {studio.runInProgress ? (
+                  <Button size="sm" variant="destructive" onClick={studio.stopRun} title="Stop after the step that is running">
+                    <Square className="h-3 w-3" /> Stop
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={studio.busy || studio.steps.length === 0}
+                    onClick={() => studio.runTo(studio.steps.length - 1)}
+                    title="Start afresh, and run every step"
+                  >
+                    <Play className="h-3 w-3" /> Run all
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" disabled={studio.busy || path === null} onClick={studio.start} title="Start the app afresh, and run no steps">
+                  <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart" : "Start"}
+                </Button>
+                <Button variant="outline" size="sm" disabled={!studio.dirty} onClick={studio.save}>
+                  <Save className="h-3 w-3" /> Save
+                </Button>
+                <Separator orientation="vertical" className="mx-1 h-4" />
+              </>
+            )}
+            <Button variant="ghost" size="icon" onClick={() => setDark((d) => !d)} title={dark ? "Light" : "Dark"}>
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+          </div>
+        </header>
+
+        {!studio.online && (
+          <div role="alert" className="shrink-0 border-b border-border bg-rose-500/10 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-200">
+            Studio's server doesn't answer. If it was stopped, run `rehearse studio` again for a new link. What is not saved is
+            still here to copy.
+          </div>
+        )}
+        {studio.notice && <NoticeBar notice={studio.notice} onClose={studio.dismiss} />}
+        {view === "settings" && workspace.notice && <NoticeBar notice={workspace.notice} onClose={workspace.dismiss} />}
+        {other && view === "studio" && (
+          <div className="shrink-0 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+            The app was started from {other}. Restart it to use this flow's own setup.
+          </div>
+        )}
+
+        {view === "settings" ? (
+          <SettingsView
+            workspace={workspace}
+            studio={studio}
+            dark={dark}
+            onRestart={() => {
+              setView("studio");
+              studio.start();
+            }}
+          />
+        ) : view === "runs" ? (
+          <HistoryView client={client} flows={flows} onOpenFlow={openFlow} />
+        ) : (
+          <main className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+            <div className="flex min-h-0 flex-1 gap-2">
+              {collapsed.screen && (
+                <Rail label="Screen" onClick={() => expand("screen")}>
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                  <Smartphone className="h-3.5 w-3.5" />
+                </Rail>
+              )}
+              <PanelGroup direction="horizontal" className="h-full min-w-0 flex-1">
+                <Panel {...pane("screen")} defaultSize={40} minSize={18}>
+                  <LiveScreen
+                    studio={studio}
+                    hovered={hovered}
+                    selected={selected}
+                    onHover={setHovered}
+                    onSelect={setSelected}
+                    onCollapse={collapse("screen")}
+                  />
+                </Panel>
+                <PanelResizeHandle
+                  className={cn("resize-handle", (collapsed.screen || (collapsed.editor && collapsed.workbench)) && "w-0 overflow-hidden")}
+                />
+                <Panel {...pane("editor")} defaultSize={34} minSize={22}>
+                  <FlowEditor key={path} studio={studio} dark={dark} onCollapse={collapse("editor")} />
+                </Panel>
+                <PanelResizeHandle
+                  className={cn("resize-handle", (collapsed.workbench || (collapsed.screen && collapsed.editor)) && "w-0 overflow-hidden")}
+                />
+                <Panel {...pane("workbench")} defaultSize={26} minSize={18}>
+                  <Workbench
+                    studio={studio}
+                    hovered={hovered}
+                    selected={selected}
+                    onHover={setHovered}
+                    onSelect={setSelected}
+                    onCollapse={collapse("workbench")}
+                  />
+                </Panel>
+              </PanelGroup>
+              {collapsed.workbench && (
+                <Rail label="Workbench" onClick={() => expand("workbench")}>
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                </Rail>
+              )}
+            </div>
+            {collapsed.editor && (
+              <button
+                type="button"
+                onClick={() => expand("editor")}
+                className="flex h-9 w-full shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-border bg-card px-3.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <PanelBottomOpen className="h-3.5 w-3.5" /> Flow
+              </button>
+            )}
+          </main>
+        )}
+      </div>
+
+      {creating && path !== null && (
+        <NewFlow
+          from={path}
+          flows={listed}
+          onClose={() => setCreating(false)}
+          onCreate={(name, file) => {
+            setCreating(false);
+            setView("studio");
+            studio.createFlow(name, file);
+          }}
+        />
+      )}
+      {leaving && path !== null && (
+        <LeaveUnsaved
+          path={path}
+          onClose={() => setLeaving(null)}
+          onLeave={() => {
+            setLeaving(null);
+            leaving();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Entry({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors disabled:cursor-default disabled:opacity-60",
+        on
+          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+          : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function NoticeBar({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex shrink-0 items-start gap-3 border-b border-border bg-rose-500/10 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-200"
+    >
+      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{notice.text}</span>
+      {notice.actions?.map((a) => (
+        <Button key={a.label} size="xs" variant="outline" onClick={a.run}>
+          {a.label}
+        </Button>
+      ))}
+      <button type="button" onClick={onClose} title="Close" className="cursor-pointer">
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function Rail({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Show ${label}`}
+      className="flex h-full w-9 shrink-0 cursor-pointer flex-col items-center gap-3 rounded-xl border border-border bg-card py-3 text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      {children}
+      <span className="text-xs font-medium [writing-mode:vertical-rl]">{label}</span>
+    </button>
+  );
+}

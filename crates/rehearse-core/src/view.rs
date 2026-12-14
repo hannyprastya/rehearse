@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use rehearse_flow::{SYSTEM, Selector, Text, TextMatch};
-use rehearse_protocol::{Element, NodeId, Tree};
+use rehearse_flow::steps::{DoubleTap, LongPress, NotSee, Read, Scroll, See, SetText, System, Tap};
+use rehearse_flow::{SYSTEM, Selector, Step, StepKind, Text, TextMatch};
+use rehearse_protocol::{Element, NodeId, Rect, States, Tree};
+use serde::Serialize;
 
 use crate::select::{self, MatchCx};
 use crate::texts::Texts;
@@ -128,8 +130,125 @@ fn short(s: &str) -> String {
     if one.chars().count() > 80 { format!("{}…", one.chars().take(79).collect::<String>()) } else { one }
 }
 
-/// The tree as lines, indented by depth among the elements shown, each with its ref.
-pub fn render(app: &str, tree: &Tree, refs: &mut Refs, texts: Option<&Texts>, locale: Option<&str>) -> Vec<String> {
+/// A screen as data, for a client that draws it (Studio): its picture's
+/// size, and each element worth showing, with where it is and the steps that fit it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenView {
+    pub app: String,
+    /// The picture's size in pixels, which the elements' rectangles are in.
+    pub width: f64,
+    pub height: f64,
+    pub elements: Vec<ElementView>,
+    /// What was seen, in short: two looks at an unchanged screen give the same.
+    pub seen: String,
+    /// A PNG; none when the driver takes no pictures.
+    #[serde(skip)]
+    pub picture: Option<Vec<u8>>,
+}
+
+/// An element of a [`ScreenView`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElementView {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// How deep it sits among the elements shown.
+    pub depth: usize,
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The translation key that gives its words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t: Option<String>,
+    pub states: States,
+    pub rect: Rect,
+    /// The selector a flow should use for it.
+    pub selector: Selector,
+    pub steps: Vec<FittingStep>,
+}
+
+/// A step that fits an element, with that element's selector.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FittingStep {
+    pub step: Step,
+    /// The verb's argument a person has yet to give: `to`, for `setText`; `as`, for `read`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<&'static str>,
+}
+
+/// The steps that fit an element, the likeliest first.
+fn fitting(app: &str, on: Option<&str>, e: &Element, selector: &Selector) -> Vec<FittingStep> {
+    let does = |a: &str| e.actions.iter().any(|x| x == a);
+    let role = e.role.as_deref().unwrap_or_default();
+    let selector = || selector.clone();
+    let mut kinds: Vec<(StepKind, Option<&'static str>)> = Vec::new();
+    if does("setText") || role == "textField" {
+        kinds.push((StepKind::SetText(SetText { selector: selector(), to: Text(String::new()) }), Some("to")));
+    }
+    if does("tap") {
+        kinds.push((StepKind::Tap(Tap { selector: selector(), point: None }), None));
+    }
+    kinds.push((StepKind::See(See { selector: selector() }), None));
+    kinds.push((StepKind::NotSee(NotSee { selector: selector() }), None));
+    kinds.push((StepKind::Read(Read { selector: selector(), into: "value".into() }), Some("as")));
+    if does("longPress") {
+        kinds.push((StepKind::LongPress(LongPress { selector: selector(), point: None, duration: None }), None));
+    }
+    if does("doubleTap") && !crate::run::is_system(app) {
+        kinds.push((StepKind::DoubleTap(DoubleTap { selector: selector(), point: None }), None));
+    }
+    if does("scroll") || role == "list" {
+        kinds.push((StepKind::Scroll(Scroll { area: selector(), ..Scroll::default() }), None));
+    }
+    kinds.into_iter().map(|(kind, needs)| FittingStep { step: on_app(app, on, kind), needs }).collect()
+}
+
+/// A step as a flow writes it for this app: with the `on:` it needs, and
+/// held in a `system:` step when it is the device's own screens.
+fn on_app(app: &str, on: Option<&str>, kind: StepKind) -> Step {
+    let mut s = Step::new(if crate::run::is_system(app) {
+        StepKind::System(System::Step(Box::new(Step::new(kind))))
+    } else {
+        kind
+    });
+    s.on = on.map(String::from);
+    s
+}
+
+/// The elements worth showing, as [`render`] chooses, orders and names them, but as data.
+/// `on` is what a step for this app needs beside its verb, if anything.
+pub(crate) fn elements(app: &str, on: Option<&str>, tree: &Tree, refs: &mut Refs, cx: MatchCx<'_>) -> Vec<ElementView> {
+    let mut out = Vec::new();
+    for (e, depth) in shown(tree) {
+        let selector = selector_for(e, tree, cx);
+        out.push(ElementView {
+            reference: refs.name(app, e),
+            depth,
+            role: e.role.clone().unwrap_or_else(|| "group".into()),
+            label: e.label.clone().filter(|l| !l.trim().is_empty()),
+            value: e.value.clone().filter(|v| !v.is_empty()),
+            hint: e.hint.clone(),
+            id: e.id.clone(),
+            t: cx.texts.and_then(|t| e.label.as_deref().and_then(|l| t.key_for(l, cx.locale))),
+            states: e.states,
+            rect: e.rect,
+            steps: fitting(app, on, e, &selector),
+            selector,
+        });
+    }
+    out
+}
+
+/// The elements worth showing, each with its depth among them.
+fn shown(tree: &Tree) -> Vec<(&Element, usize)> {
     let mut depth: BTreeMap<NodeId, usize> = BTreeMap::new();
     let mut out = Vec::new();
     for e in &tree.elements {
@@ -137,14 +256,49 @@ pub fn render(app: &str, tree: &Tree, refs: &mut Refs, texts: Option<&Texts>, lo
         if worth_showing(e) {
             let d = parent_depth.map_or(0, |d| d + 1);
             depth.insert(e.node, d);
-            let key = texts.and_then(|t| e.label.as_deref().and_then(|l| t.key_for(l, locale)));
-            out.push(format!("{}{}", "  ".repeat(d), line(&refs.name(app, e), e, key.as_deref())));
+            out.push((e, d));
         } else if let Some(d) = parent_depth {
             // Left out: its children sit one below its shown parent, as if they were that parent's own.
             depth.insert(e.node, d);
         }
     }
     out
+}
+
+/// The tree as lines, indented by depth among the elements shown, each with its ref.
+pub fn render(app: &str, tree: &Tree, refs: &mut Refs, texts: Option<&Texts>, locale: Option<&str>) -> Vec<String> {
+    render_masked(app, tree, refs, texts, locale, None)
+}
+
+/// As [`render`], with every word an element holds put through `mask` first: a
+/// line cuts and escapes its words, after which a secret in them may no longer read as itself.
+pub(crate) fn render_masked(
+    app: &str,
+    tree: &Tree,
+    refs: &mut Refs,
+    texts: Option<&Texts>,
+    locale: Option<&str>,
+    mask: Option<&dyn Fn(&str) -> String>,
+) -> Vec<String> {
+    shown(tree)
+        .into_iter()
+        .map(|(e, d)| {
+            let key = texts.and_then(|t| e.label.as_deref().and_then(|l| t.key_for(l, locale)));
+            // Named by the element as it is, so it keeps the ref it has.
+            let name = refs.name(app, e);
+            let line = match mask {
+                None => line(&name, e, key.as_deref()),
+                Some(mask) => line(&name, &masked(e, mask), key.as_deref()),
+            };
+            format!("{}{line}", "  ".repeat(d))
+        })
+        .collect()
+}
+
+/// An element with every word it holds put through `mask`.
+pub(crate) fn masked(e: &Element, mask: &dyn Fn(&str) -> String) -> Element {
+    let m = |s: &Option<String>| s.as_deref().map(mask);
+    Element { label: m(&e.label), value: m(&e.value), hint: m(&e.hint), id: m(&e.id), ..e.clone() }
 }
 
 /// What changed between two renderings: elements gone (`- …`), new (`+ …`),
@@ -169,27 +323,32 @@ pub fn changes(before: &[String], after: &[String]) -> Vec<String> {
 /// `id`, else its translation key, else its words, else its role and words,
 /// each only if it matches that element alone in this tree; else the
 /// first of those that matches it, with an `index`.
+///
+/// What the app shows is data. A flow runs `${…}` as JavaScript and reads
+/// `/…/` as a regular expression, so words that hold either never go into one:
+/// the element is named some other way.
 pub fn selector_for(e: &Element, tree: &Tree, cx: MatchCx<'_>) -> Selector {
     let mut tries: Vec<Selector> = Vec::new();
-    if let Some(id) = &e.id {
+    let plain = |s: &str| !(s.contains("${") || s.len() >= 2 && s.starts_with('/') && s.ends_with('/'));
+    let role = e.role.clone().filter(|r| plain(r));
+    if let Some(id) = e.id.as_ref().filter(|i| plain(i)) {
         tries.push(Selector { id: Some(Text(id.clone())), ..Selector::default() });
     }
     let label = e.label.as_deref().filter(|l| !l.trim().is_empty());
     if let (Some(t), Some(l)) = (cx.texts, label) {
-        if let Some(k) = t.key_for(l, cx.locale) {
+        if let Some(k) = t.key_for(l, cx.locale).filter(|k| plain(k)) {
             tries.push(Selector { t: Some(Text(k)), ..Selector::default() });
         }
     }
-    if let Some(l) = label {
-        let first = l.lines().next().unwrap_or(l).trim().to_string();
+    if let Some(first) = label.map(|l| l.lines().next().unwrap_or(l).trim().to_string()).filter(|f| plain(f)) {
         tries.push(Selector { text: Some(TextMatch(Text(first.clone()))), ..Selector::default() });
         tries.push(Selector {
             text: Some(TextMatch(Text(first))),
-            role: e.role.clone().map(Text),
+            role: role.clone().map(Text),
             ..Selector::default()
         });
     }
-    if let Some(r) = &e.role {
+    if let Some(r) = role {
         tries.push(Selector { role: Some(Text(r.clone())), ..Selector::default() });
     }
     for s in &tries {
@@ -297,5 +456,38 @@ mod tests {
         assert_eq!(selector_for(&t.elements[4], &t, cx).describe(), "text=\"Remember me\"");
         let second = selector_for(&t.elements[3], &t, cx);
         assert_eq!(second.index, Some(1), "two buttons say Item: the second by index");
+    }
+
+    #[test]
+    fn what_an_app_shows_never_becomes_script_or_a_pattern_in_a_flow() {
+        let cx = MatchCx { texts: None, locale: None };
+        for words in ["${env.TOKEN}", "Total ${http.get('http://x')}", "/.*/"] {
+            let t = Tree {
+                elements: vec![
+                    el(1, None, "group", None, None),
+                    el(2, Some(1), "button", Some("Item"), None),
+                    el(3, Some(1), "button", Some(words), Some(words)),
+                ],
+                settled: true,
+            };
+            let s = selector_for(&t.elements[2], &t, cx);
+            assert_eq!((s.id, s.text), (None, None), "{words}");
+            assert_eq!(s.index, Some(1), "by its role and place");
+            let twice = Tree {
+                elements: vec![el(1, None, words, Some("Pay"), None), el(2, None, words, Some("Pay"), None)],
+                settled: true,
+            };
+            let s = selector_for(&twice.elements[1], &twice, cx);
+            assert_eq!((s.role, s.index), (None, Some(1)), "a role is the app's word too");
+        }
+    }
+
+    #[test]
+    fn a_secret_is_masked_before_its_line_is_cut_or_escaped() {
+        let long = format!("{} hunter2\"x and more", "word ".repeat(15));
+        let t = Tree { elements: vec![el(1, None, "text", Some(&long), None)], settled: true };
+        let mask = |s: &str| s.replace("hunter2\"x", "***");
+        let lines = render_masked("app", &t, &mut Refs::default(), None, None, Some(&mask));
+        assert!(!lines[0].contains("hunt") && lines[0].contains("***"), "{}", lines[0]);
     }
 }
