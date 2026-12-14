@@ -33,7 +33,7 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
     Promise.all([client.runs(), client.flaky()]).then(([r, f]) => {
       setRuns(r);
       setFlaky(f);
-      setChosen((r.find((x) => !x.session) ?? r[0])?.run ?? null);
+      setChosen(r.find((x) => !x.session)?.run ?? null);
     }, fail);
   }, [client]);
 
