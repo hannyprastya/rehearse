@@ -1,0 +1,246 @@
+//! Studio: a page in the browser for writing flows by hand, served by the
+//! process that holds the session.
+//!
+//! It is a client like the others. Each click is a flow step sent to the
+//! session, and what it saves is a flow file. What it needs of the machine
+//! (the workspace's files, its devices, past runs) the binary hands it as a [`Bench`].
+//!
+//! A browser needs a port, and any page open in it can send requests to one,
+//! so `http.rs` lets in only Studio's own page: it must hold the run's token,
+//! name this address as its `Host`, and come from this `Origin`.
+
+mod agent;
+mod api;
+mod feed;
+mod http;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use rehearse_core::Session;
+use rehearse_flow::AiSpec;
+use rehearse_ports::Sink;
+use rehearse_ports::events::Failure;
+use serde::Serialize;
+use serde_json::Value;
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
+
+use feed::Feed;
+
+/// What Studio needs from the binary, which alone knows the workspace's
+/// folder, the devices and the results.
+#[async_trait]
+pub trait Bench: Send + Sync {
+    /// The workspace's flows, by their paths from its folder, with `/` between parts.
+    fn flows(&self) -> Vec<String>;
+    /// A flow file's text; `None` when there is no such file. An error for any path
+    /// that is not a flow file's, or leads out of the workspace.
+    fn read(&self, path: &str) -> Result<Option<String>, String>;
+    /// Writes a flow file, under the same rules.
+    fn write(&self, path: &str, text: &str) -> Result<(), String>;
+    /// What is wrong with a flow.
+    fn check(&self, text: &str) -> Vec<Problem>;
+    /// Starts a session from a flow's text as it stands in the editor, saved or not,
+    /// with `feed` hearing its events beside the results.
+    async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure>;
+    /// The last runs, in short.
+    fn past_runs(&self) -> Value;
+    /// One of them in full.
+    fn past_run(&self, run: &str) -> Option<Value>;
+    /// A file a past run wrote; `None` for anything else.
+    fn past_file(&self, run: &str, path: &str) -> Option<PathBuf>;
+    /// The steps that pass in one run and fail in another.
+    fn flaky_steps(&self) -> Value;
+    /// The model the workspace names.
+    fn ai(&self) -> Option<AiSpec>;
+}
+
+/// A session started, and where its results go.
+#[derive(Debug)]
+pub struct Opened {
+    pub session: Session,
+    pub results: PathBuf,
+}
+
+/// Something wrong with a flow, and where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    /// Counted from 1, when known.
+    pub line: Option<usize>,
+    /// Which of the flow's steps, from 0, when that is known and the line is not.
+    pub step: Option<usize>,
+    pub message: String,
+}
+
+/// What the session is doing.
+#[derive(Debug, Clone, Default)]
+enum State {
+    #[default]
+    None,
+    Starting {
+        flow: String,
+    },
+    Running {
+        flow: String,
+        session: Session,
+    },
+    Failed {
+        flow: String,
+        failure: Failure,
+    },
+    /// It ran, and something else ended it (`rehearse test`, `rehearse session stop`).
+    Ended {
+        flow: String,
+    },
+}
+
+struct Studio {
+    bench: Arc<dyn Bench>,
+    state: std::sync::Mutex<State>,
+    /// Held while a session is being started or stopped, so two requests can't do it at once.
+    changing: Mutex<()>,
+    feed: Feed,
+    agent: agent::Agent,
+    token: String,
+    /// `127.0.0.1:<port>`, as the page's requests name it.
+    host: String,
+}
+
+impl std::fmt::Debug for Studio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Studio").field("host", &self.host).finish_non_exhaustive()
+    }
+}
+
+/// A session Studio holds is ended by the person, not for want of requests.
+const NO_IDLE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+impl Studio {
+    fn state(&self) -> State {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn set(&self, state: State) {
+        *self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = state;
+        self.feed.session_changed();
+    }
+
+    /// The session running now.
+    fn session(&self) -> Result<Session, Failure> {
+        match self.state() {
+            State::Running { session, .. } if session.is_alive() => Ok(session),
+            _ => Err(crate::fail(rehearse_protocol::ErrorCode::NotConnected, "no session is running")),
+        }
+    }
+
+    /// Ends the session there is, if any, and waits until everything is put back.
+    async fn end(&self) {
+        self.agent.stop();
+        if let State::Running { session, .. } = self.state() {
+            self.set(State::None);
+            session.stop().await;
+        }
+    }
+
+    /// Ends the session there is and starts one from this flow.
+    async fn start(self: &Arc<Self>, path: String, text: String) -> Result<(), Failure> {
+        let _one = self.changing.lock().await;
+        self.end().await;
+        self.set(State::Starting { flow: path.clone() });
+        let started = self.open(&path, &text).await;
+        match started {
+            Ok(session) => {
+                self.set(State::Running { flow: path.clone(), session: session.clone() });
+                let studio = self.clone();
+                tokio::spawn(async move {
+                    session.ended().await;
+                    // Still the state's own session: nobody here ended it.
+                    let ours = matches!(studio.state(), State::Running { session: s, .. } if !s.is_alive());
+                    if ours {
+                        studio.set(State::Ended { flow: path });
+                    }
+                });
+                Ok(())
+            }
+            Err(failure) => {
+                self.set(State::Failed { flow: path, failure: failure.clone() });
+                Err(failure)
+            }
+        }
+    }
+
+    async fn open(&self, path: &str, text: &str) -> Result<Session, Failure> {
+        let opened = self.bench.open(path, text, self.feed.sink()).await?;
+        let (session, results) = (opened.session, opened.results);
+        // So `rehearse tree` and `do` reach it, and `rehearse test` ends it first, as any session.
+        let hosted = crate::host(session.clone(), &crate::new_id(), path.to_string(), &results, NO_IDLE).await;
+        if let Err(e) = hosted {
+            session.stop().await;
+            let why = format!("writing {} in {}: {e}", crate::SessionFile::NAME, results.display());
+            return Err(crate::fail(rehearse_protocol::ErrorCode::Internal, why));
+        }
+        Ok(session)
+    }
+}
+
+/// Studio's server, listening.
+#[derive(Debug)]
+pub struct Server {
+    listener: TcpListener,
+    studio: Arc<Studio>,
+}
+
+impl Server {
+    /// Listens on a port of this machine's own address, with a token made for this run.
+    pub async fn bind(bench: Arc<dyn Bench>) -> std::io::Result<Server> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(format!("no randomness for a token: {e}")))?;
+        let studio = Studio {
+            bench,
+            state: Default::default(),
+            changing: Mutex::new(()),
+            feed: Feed::new(),
+            agent: agent::Agent::default(),
+            token: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+            host: listener.local_addr()?.to_string(),
+        };
+        Ok(Server { listener, studio: Arc::new(studio) })
+    }
+
+    /// Where the page is. The token is after the `#`, which a browser never sends or logs.
+    pub fn url(&self) -> String {
+        format!("http://{}/#token={}", self.studio.host, self.studio.token)
+    }
+
+    /// Serves until `stop`, then ends the session and puts everything back.
+    /// `flow` is a flow file to start with: its session starts at once.
+    pub async fn serve(self, flow: Option<String>, stop: impl Future<Output = ()>) {
+        let Server { listener, studio } = self;
+        if let Some(path) = flow {
+            let studio = studio.clone();
+            tokio::spawn(async move {
+                if let Ok(Some(text)) = studio.bench.read(&path) {
+                    // A failure is in the state, which the page shows.
+                    let _ = studio.start(path, text).await;
+                }
+            });
+        }
+        tokio::pin!(stop);
+        loop {
+            tokio::select! {
+                () = &mut stop => break,
+                conn = listener.accept() => {
+                    let Ok((conn, _)) = conn else { continue };
+                    tokio::spawn(http::connection(studio.clone(), conn));
+                }
+            }
+        }
+        // A session still starting is let start, so that ending it puts back what it changed.
+        let _one = studio.changing.lock().await;
+        studio.end().await;
+    }
+}

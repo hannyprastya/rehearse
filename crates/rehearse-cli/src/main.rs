@@ -7,6 +7,7 @@ mod find;
 mod prep;
 mod sessions;
 mod shards;
+mod studio;
 mod watching;
 
 use std::path::PathBuf;
@@ -59,6 +60,9 @@ enum Command {
     Steps(sessions::StepsArgs),
     /// Starts the app and prints its tree as it changes, while you use it: for writing a flow by hand.
     Inspect(sessions::InspectArgs),
+    /// Opens Studio in the browser: the app's screen live, a click on an element for the steps that fit it,
+    /// the flow beside it, and past runs. Ctrl-C ends it and puts the device back.
+    Studio(studio::StudioArgs),
     /// Serves MCP over stdin and stdout, for agents such as Claude Code.
     Mcp(McpArgs),
     /// What there is to run on; `rehearse devices restore` puts back what a killed run left on a device.
@@ -191,6 +195,7 @@ async fn main() -> ExitCode {
         Command::Inspect(a) => sessions::inspect(a).await,
         Command::SessionHost(a) => sessions::host(a).await,
         Command::Verb(words) => sessions::verb(words).await,
+        Command::Studio(a) => studio::studio(a).await,
         Command::Mcp(a) => mcp(a).await,
         Command::Devices(a) => devices(a).await,
         Command::Schema(a) => schema(a),
@@ -231,7 +236,7 @@ fn check(a: CheckArgs) -> ExitCode {
 }
 
 /// Ctrl-C finishes the step running and puts everything back; again, quits at once.
-fn on_ctrl_c() -> watch::Receiver<bool> {
+pub fn on_ctrl_c() -> watch::Receiver<bool> {
     let (stop, cancel) = watch::channel(false);
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {

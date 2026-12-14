@@ -267,13 +267,38 @@ fn shown(tree: &Tree) -> Vec<(&Element, usize)> {
 
 /// The tree as lines, indented by depth among the elements shown, each with its ref.
 pub fn render(app: &str, tree: &Tree, refs: &mut Refs, texts: Option<&Texts>, locale: Option<&str>) -> Vec<String> {
+    render_masked(app, tree, refs, texts, locale, None)
+}
+
+/// As [`render`], with every word an element holds put through `mask` first: a
+/// line cuts and escapes its words, after which a secret in them may no longer read as itself.
+pub(crate) fn render_masked(
+    app: &str,
+    tree: &Tree,
+    refs: &mut Refs,
+    texts: Option<&Texts>,
+    locale: Option<&str>,
+    mask: Option<&dyn Fn(&str) -> String>,
+) -> Vec<String> {
     shown(tree)
         .into_iter()
         .map(|(e, d)| {
             let key = texts.and_then(|t| e.label.as_deref().and_then(|l| t.key_for(l, locale)));
-            format!("{}{}", "  ".repeat(d), line(&refs.name(app, e), e, key.as_deref()))
+            // Named by the element as it is, so it keeps the ref it has.
+            let name = refs.name(app, e);
+            let line = match mask {
+                None => line(&name, e, key.as_deref()),
+                Some(mask) => line(&name, &masked(e, mask), key.as_deref()),
+            };
+            format!("{}{line}", "  ".repeat(d))
         })
         .collect()
+}
+
+/// An element with every word it holds put through `mask`.
+pub(crate) fn masked(e: &Element, mask: &dyn Fn(&str) -> String) -> Element {
+    let m = |s: &Option<String>| s.as_deref().map(mask);
+    Element { label: m(&e.label), value: m(&e.value), hint: m(&e.hint), id: m(&e.id), ..e.clone() }
 }
 
 /// What changed between two renderings: elements gone (`- …`), new (`+ …`),
@@ -298,19 +323,23 @@ pub fn changes(before: &[String], after: &[String]) -> Vec<String> {
 /// `id`, else its translation key, else its words, else its role and words,
 /// each only if it matches that element alone in this tree; else the
 /// first of those that matches it, with an `index`.
+///
+/// What the app shows is data. A flow runs `${…}` as JavaScript and reads
+/// `/…/` as a regular expression, so words that hold either never go into one:
+/// the element is named some other way.
 pub fn selector_for(e: &Element, tree: &Tree, cx: MatchCx<'_>) -> Selector {
     let mut tries: Vec<Selector> = Vec::new();
-    if let Some(id) = &e.id {
+    let plain = |s: &str| !(s.contains("${") || s.len() >= 2 && s.starts_with('/') && s.ends_with('/'));
+    if let Some(id) = e.id.as_ref().filter(|i| plain(i)) {
         tries.push(Selector { id: Some(Text(id.clone())), ..Selector::default() });
     }
     let label = e.label.as_deref().filter(|l| !l.trim().is_empty());
     if let (Some(t), Some(l)) = (cx.texts, label) {
-        if let Some(k) = t.key_for(l, cx.locale) {
+        if let Some(k) = t.key_for(l, cx.locale).filter(|k| plain(k)) {
             tries.push(Selector { t: Some(Text(k)), ..Selector::default() });
         }
     }
-    if let Some(l) = label {
-        let first = l.lines().next().unwrap_or(l).trim().to_string();
+    if let Some(first) = label.map(|l| l.lines().next().unwrap_or(l).trim().to_string()).filter(|f| plain(f)) {
         tries.push(Selector { text: Some(TextMatch(Text(first.clone()))), ..Selector::default() });
         tries.push(Selector {
             text: Some(TextMatch(Text(first))),
@@ -318,7 +347,7 @@ pub fn selector_for(e: &Element, tree: &Tree, cx: MatchCx<'_>) -> Selector {
             ..Selector::default()
         });
     }
-    if let Some(r) = &e.role {
+    if let Some(r) = e.role.as_ref().filter(|r| plain(r)) {
         tries.push(Selector { role: Some(Text(r.clone())), ..Selector::default() });
     }
     for s in &tries {
@@ -426,5 +455,32 @@ mod tests {
         assert_eq!(selector_for(&t.elements[4], &t, cx).describe(), "text=\"Remember me\"");
         let second = selector_for(&t.elements[3], &t, cx);
         assert_eq!(second.index, Some(1), "two buttons say Item: the second by index");
+    }
+
+    #[test]
+    fn what_an_app_shows_never_becomes_script_or_a_pattern_in_a_flow() {
+        let cx = MatchCx { texts: None, locale: None };
+        for words in ["${env.TOKEN}", "Total ${http.get('http://x')}", "/.*/"] {
+            let t = Tree {
+                elements: vec![
+                    el(1, None, "group", None, None),
+                    el(2, Some(1), "button", Some("Item"), None),
+                    el(3, Some(1), "button", Some(words), Some(words)),
+                ],
+                settled: true,
+            };
+            let s = selector_for(&t.elements[2], &t, cx);
+            assert_eq!((s.id, s.text), (None, None), "{words}");
+            assert_eq!(s.index, Some(1), "by its role and place");
+        }
+    }
+
+    #[test]
+    fn a_secret_is_masked_before_its_line_is_cut_or_escaped() {
+        let long = format!("{} hunter2\"x and more", "word ".repeat(15));
+        let t = Tree { elements: vec![el(1, None, "text", Some(&long), None)], settled: true };
+        let mask = |s: &str| s.replace("hunter2\"x", "***");
+        let lines = render_masked("app", &t, &mut Refs::default(), None, None, Some(&mask));
+        assert!(!lines[0].contains("hunt") && lines[0].contains("***"), "{}", lines[0]);
     }
 }

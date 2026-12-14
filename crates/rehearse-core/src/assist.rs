@@ -50,6 +50,8 @@ pub enum Move {
         step: String,
         why: String,
     },
+    /// Show it this app's screen instead, or `system`, the device's own.
+    Look(String),
     Done(String),
     Stuck(String),
 }
@@ -105,6 +107,15 @@ pub fn allowed(step: &Step) -> Result<(), String> {
     }
     let written = serde_json::to_value(step).map_err(|e| e.to_string())?;
     plain_variables(&written)
+}
+
+/// The variable a step reads into, if it is a `read`.
+pub(crate) fn reads_into(step: &Step) -> Option<&str> {
+    match &step.kind {
+        StepKind::Read(r) => Some(&r.into),
+        StepKind::System(System::Step(inner)) => reads_into(inner),
+        _ => None,
+    }
 }
 
 /// `${…}` runs JavaScript, so a model's step may hold only a variable's name in it.
@@ -217,7 +228,8 @@ The person asks:\n<person>\n{asked}\n</person>",
                 "You drive an app under test for a tester, one step at a time, towards a goal they give. Each time \
 you get a picture of the screen now, its elements, and the steps taken so far with how each went. Answer with the one \
 next step; or `done` once the screen shows the goal is met (take a `see` step that proves it first, so the saved flow \
-checks it); or `stuck` when you can't go on, saying why. Do not repeat a step that failed the same way. Only these \
+checks it); or `look`, with an app's name in `step`, to be shown another of the flow's apps, or `system` for what the \
+device shows over the app (a permission dialog); or `stuck` when you can't go on, saying why. Do not repeat a step that failed the same way. Only these \
 verbs are taken: {}, and `system:` holding one of them.\n\n{}\n\n{DATA}",
                 VERBS.join(", "),
                 steps_guide()
@@ -229,8 +241,8 @@ verbs are taken: {}, and `system:` holding one of them.\n\n{}\n\n{DATA}",
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "next": { "enum": ["step", "done", "stuck"], "type": "string" },
-                    "step": { "type": "string", "description": "The step, as a line of YAML; empty when done or stuck" },
+                    "next": { "enum": ["step", "look", "done", "stuck"], "type": "string" },
+                    "step": { "type": "string", "description": "The step, as a line of YAML; for look, the app; empty when done or stuck" },
                     "why": { "type": "string", "description": "Why, in a sentence" },
                 },
                 "required": ["next", "step", "why"],
@@ -242,6 +254,7 @@ verbs are taken: {}, and `system:` holding one of them.\n\n{}\n\n{DATA}",
         match v.get("next").and_then(Value::as_str) {
             Some("done") => Ok(Move::Done(why)),
             Some("stuck") => Ok(Move::Stuck(why)),
+            Some("look") => Ok(Move::Look(word(&v, "step"))),
             Some("step") => Ok(Move::Step { step: one_step(&word(&v, "step")), why }),
             _ => Err("the model's answer names no next step".into()),
         }

@@ -29,11 +29,10 @@ rehearse-ports.workspace = true
 rehearse-remote.workspace = true
 rehearse-results.workspace = true
 serde_json.workspace = true
+serde_yaml_ng.workspace = true
+tempfile.workspace = true
 time.workspace = true
 tokio.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

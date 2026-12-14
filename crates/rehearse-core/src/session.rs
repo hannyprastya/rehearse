@@ -6,7 +6,7 @@
 //! The run lives in a task that owns it; the [`Session`] handle sends that
 //! task commands. Dropping every handle ends the session as `stop` would.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
@@ -57,13 +57,15 @@ pub struct StepReport {
     /// was read before as its variable. For a client that writes the flow as it
     /// goes; not in the answer's JSON, since `rehearse steps` gives them all.
     #[serde(skip)]
-    pub written: Option<Step>,
+    pub written: Option<Box<Step>>,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, Failure>>;
 
 enum Command {
     Step(Box<Step>, Reply<StepReport>),
+    /// A step a model chose by itself.
+    ModelStep(Box<Step>, Reply<StepReport>),
     Tree(Option<String>, Reply<Vec<String>>),
     Screenshot(Option<String>, bool, Reply<Vec<u8>>),
     Steps(Reply<String>),
@@ -93,6 +95,11 @@ impl Session {
     /// Whether the session is still running.
     pub fn is_alive(&self) -> bool {
         !self.tx.is_closed()
+    }
+
+    /// Returns once the session has ended, whoever ended it.
+    pub async fn ended(&self) {
+        self.tx.closed().await;
     }
 
     async fn ask<T>(&self, make: impl FnOnce(Reply<T>) -> Command) -> Result<T, Failure> {
@@ -145,10 +152,10 @@ impl Session {
         self.ask(|r| Command::Written(Box::new(step), r)).await
     }
 
-    /// Takes a step a model chose by itself: only those [`allowed`](crate::assist::allowed).
+    /// Takes a step a model chose by itself: only those [`allowed`](crate::assist::allowed),
+    /// and a `read` only into a variable of its own.
     pub async fn step_for_model(&self, step: Step) -> Result<StepReport, Failure> {
-        crate::assist::allowed(&step).map_err(|e| fail(ErrorCode::Unsupported, e))?;
-        self.step(step).await
+        self.ask(|r| Command::ModelStep(Box::new(step), r)).await
     }
 
     /// Ends the session: the apps stop, what setup started stops, the device
@@ -196,6 +203,21 @@ struct State {
     /// Steps that passed, as a flow should write them.
     recorded: Vec<Step>,
     failed: bool,
+    /// The variables a model's own `read` steps made.
+    by_model: BTreeSet<String>,
+}
+
+/// Whether a model may take this step now. A variable the flow or a person's
+/// step made is not a model's to change: later steps act on what it holds.
+fn for_itself(run: &FlowRun<'_>, state: &mut State, step: &Step) -> Result<(), String> {
+    crate::assist::allowed(step)?;
+    if let Some(name) = crate::assist::reads_into(step) {
+        if run.vars.get(name).is_some() && !state.by_model.contains(name) {
+            return Err(format!("`{name}` is already a variable: a model may read only into a new one"));
+        }
+        state.by_model.insert(name.to_string());
+    }
+    Ok(())
 }
 
 async fn run_session(
@@ -245,6 +267,12 @@ async fn run_session(
                         }
                         Command::Step(step, reply) => {
                             let _ = reply.send(Ok(take(&mut run, &mut state, *step).await));
+                        }
+                        Command::ModelStep(step, reply) => {
+                            let _ = reply.send(match for_itself(&run, &mut state, &step) {
+                                Ok(()) => Ok(take(&mut run, &mut state, *step).await),
+                                Err(e) => Err(fail(ErrorCode::Unsupported, e)),
+                            });
                         }
                         Command::Tree(app, reply) => {
                             let _ = reply.send(tree(&mut run, &mut state, app).await);
@@ -327,7 +355,7 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
         StepStatus::Passed | StepStatus::Warned => {
             write_captured(run, &mut written);
             state.recorded.push(written.clone());
-            kept = Some(written);
+            kept = Some(Box::new(written));
         }
         StepStatus::Failed => state.failed = true,
         StepStatus::Skipped => {}
@@ -512,7 +540,8 @@ async fn for_model(run: &mut FlowRun<'_>, app: Option<String>, texts: Vec<String
     let t = run.tree(&app).await?;
     let png = crate::steps::ai::covered_picture(run, &app, &t).await?;
     let (words, locale) = run.match_cx(&app);
-    let lines = view::render(&app, &t, &mut run.refs, words.as_ref(), locale.as_deref());
+    let mask = |s: &str| run.bus.mask_text(s);
+    let lines = view::render_masked(&app, &t, &mut run.refs, words.as_ref(), locale.as_deref(), Some(&mask));
     Ok(ModelView {
         apps: own_apps(run),
         png,

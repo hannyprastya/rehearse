@@ -7,11 +7,15 @@
 //! may open elsewhere. There is no port and no token. Each connection carries
 //! one request and its answer, as a line of JSON each.
 //!
+//! [`studio`] is the other way in, for `rehearse studio` alone: a browser can't
+//! open a socket file, so it has a port on this machine, and a token.
+//!
 //! A host writes `session.json` in its results folder when it is ready, and
 //! marks it ended when it stops, so later commands find it by looking there.
 
 mod endpoint;
 mod registry;
+pub mod studio;
 mod wire;
 
 use std::path::Path;
@@ -68,6 +72,8 @@ pub async fn serve(session: Session, endpoint: Endpoint, file: &Path, idle: Dura
                 });
             }
             () = stop.notified() => break,
+            // Ended some other way than by a request here (Studio starting another).
+            () = session.ended() => break,
             () = tokio::time::sleep_until(quiet_until) => {
                 if *last.lock().await == since {
                     break;
@@ -78,6 +84,48 @@ pub async fn serve(session: Session, endpoint: Endpoint, file: &Path, idle: Dura
     session.stop().await;
     registry::mark_ended(file);
     Ok(())
+}
+
+/// Puts a session where this workspace's commands find it: listening first,
+/// then `session.json`, so whoever reads the file can connect. The task ends when the session does.
+pub async fn host(
+    session: Session,
+    id: &str,
+    flow: String,
+    results: &Path,
+    idle: Duration,
+) -> std::io::Result<tokio::task::JoinHandle<std::io::Result<()>>> {
+    let endpoint = Endpoint::for_session(id);
+    let file = SessionFile {
+        id: id.to_string(),
+        pid: std::process::id(),
+        endpoint: endpoint.name().to_string(),
+        apps: session.info().apps.clone(),
+        platform: session.info().platform.clone(),
+        flow,
+        results: results.to_path_buf(),
+        ended: false,
+    };
+    let path = results.join(SessionFile::NAME);
+    let serving = tokio::spawn({
+        let endpoint = endpoint.clone();
+        async move { serve(session, endpoint, &path, idle).await }
+    });
+    for _ in 0..100 {
+        if call_with(&endpoint, &Request::Info, Duration::from_secs(1)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    file.write(results)?;
+    Ok(serving)
+}
+
+/// A name for a session, unlike any other running.
+pub fn new_id() -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let mixed = (nanos as u64) ^ (u64::from(std::process::id()) << 32);
+    format!("{:08x}", (mixed ^ (mixed >> 29)) as u32)
 }
 
 async fn answer(session: &Session, req: Request) -> (Answer, bool) {

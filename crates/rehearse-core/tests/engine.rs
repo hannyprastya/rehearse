@@ -939,6 +939,13 @@ async fn a_sessions_secrets_are_masked_for_a_client_and_for_a_model() {
 
     let no = s.step_for_model(step("run: [x]")).await.unwrap_err();
     assert_eq!(no.code, ErrorCode::Unsupported);
+    let over = s.step_for_model(step("read: { id: signIn, as: greeting }")).await.unwrap_err();
+    assert!(over.message.contains("already a variable"), "{over:?}");
+    for _ in 0..2 {
+        let own = s.step_for_model(step("read: { id: signIn, as: button }")).await.unwrap();
+        assert_eq!(own.status, StepStatus::Passed, "its own, as often as it likes");
+    }
+    assert_eq!(s.vars().await.unwrap()["greeting"], "pin is ***");
     s.stop().await;
 }
 

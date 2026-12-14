@@ -42,22 +42,27 @@ pub fn read_flows(files: &[PathBuf], ws: &Workspace, base: &Path) -> (Vec<FlowSo
                 Ok(s) => errors.extend(check_called(&files_called(&s.steps), base, &mut vec![shown.clone()])),
                 Err(e) => errors.push(format!("{shown}: {e}")),
             },
-            Ok(text) => match rehearse_flow::Flow::from_yaml_in(&text, ws) {
-                Ok(flow) => {
-                    let mut called = files_called(&flow.steps);
-                    called.extend(files_called(&flow.teardown));
-                    let problems = check_called(&called, base, &mut vec![shown.clone()]);
-                    if problems.is_empty() {
-                        flows.push(FlowSource { file: shown, flow });
-                    } else {
-                        errors.extend(problems);
-                    }
-                }
-                Err(e) => errors.push(format!("{shown}: {e}")),
+            Ok(text) => match read_flow(&shown, &text, ws, base) {
+                Ok(f) => flows.push(f),
+                Err(e) => errors.extend(e),
             },
         }
     }
     (flows, errors)
+}
+
+/// A flow from its text, with the steps files it calls checked; or what is wrong with it.
+pub fn read_flow(shown: &str, text: &str, ws: &Workspace, base: &Path) -> Result<FlowSource, Vec<String>> {
+    let flow = rehearse_flow::Flow::from_yaml_in(text, ws).map_err(|e| vec![format!("{shown}: {e}")])?;
+    let problems = calls(shown, &flow, base);
+    if problems.is_empty() { Ok(FlowSource { file: shown.to_string(), flow }) } else { Err(problems) }
+}
+
+/// The problems with the steps files a flow calls.
+pub fn calls(shown: &str, flow: &rehearse_flow::Flow, base: &Path) -> Vec<String> {
+    let mut called = files_called(&flow.steps);
+    called.extend(files_called(&flow.teardown));
+    check_called(&called, base, &mut vec![shown.to_string()])
 }
 
 /// The problems with the steps files these steps call, at any depth: each must

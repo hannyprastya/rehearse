@@ -9,7 +9,7 @@ use std::time::Duration;
 use clap::{Args, Subcommand};
 use rehearse_core::Bus;
 use rehearse_flow::StepKind;
-use rehearse_host::{Endpoint, Reply, Request, SessionFile, call_with};
+use rehearse_host::{Reply, Request, SessionFile, call_with};
 use rehearse_ports::events::Failure;
 
 use crate::{Common, bad, exit, prep};
@@ -178,12 +178,6 @@ pub async fn stop_one(s: &SessionFile) {
     let _ = call_with(&s.endpoint(), &Request::Stop, START_LIMIT).await;
 }
 
-fn new_id() -> String {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let mixed = (nanos as u64) ^ (u64::from(std::process::id()) << 32);
-    format!("{:08x}", (mixed ^ (mixed >> 29)) as u32)
-}
-
 async fn start(a: StartArgs) -> ExitCode {
     let (ws, base) = match prep::load_workspace(a.common.workspace.as_deref()) {
         Ok(w) => w,
@@ -198,7 +192,7 @@ async fn start(a: StartArgs) -> ExitCode {
         Ok(r) => r,
         Err(e) => return bad(e),
     };
-    let id = new_id();
+    let id = rehearse_host::new_id();
     let mut args: Vec<String> = vec!["session-host".into(), a.flow.to_string_lossy().into()];
     args.extend(["--id".into(), id.clone(), "--results".into(), dir.to_string_lossy().into()]);
     if let Some(w) = &a.common.workspace {
@@ -308,33 +302,14 @@ pub async fn host(a: HostArgs) -> ExitCode {
             Ok(s) => s,
             Err(f) => return fail_with(f),
         };
-    let endpoint = Endpoint::for_session(&a.id);
-    let file = SessionFile {
-        id: a.id.clone(),
-        pid: std::process::id(),
-        endpoint: endpoint.name().to_string(),
-        apps: session.info().apps.clone(),
-        platform: session.info().platform.clone(),
-        flow: flow_file,
-        results: a.results.clone(),
-        ended: false,
-    };
-    let path = a.results.join(SessionFile::NAME);
-    // Listening first, then the file: whoever reads the file can connect.
-    let serving = tokio::spawn({
-        let (s, e, p) = (session.clone(), endpoint.clone(), path.clone());
-        async move { rehearse_host::serve(s, e, &p, rehearse_host::IDLE).await }
-    });
-    for _ in 0..100 {
-        if call_with(&endpoint, &Request::Info, Duration::from_secs(1)).await.is_ok() {
-            break;
+    let hosted = rehearse_host::host(session.clone(), &a.id, flow_file, &a.results, rehearse_host::IDLE).await;
+    let serving = match hosted {
+        Ok(s) => s,
+        Err(e) => {
+            session.stop().await;
+            return fail_with(setup(format!("writing {} in {}: {e}", SessionFile::NAME, a.results.display())));
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    if let Err(e) = file.write(&a.results) {
-        session.stop().await;
-        return fail_with(setup(format!("writing {}: {e}", path.display())));
-    }
+    };
     match serving.await {
         Ok(Ok(())) => ExitCode::SUCCESS,
         _ => ExitCode::from(exit::MACHINE),
