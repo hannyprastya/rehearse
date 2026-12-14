@@ -5,3 +5,6 @@ rehearse-results/
 
 # Guides `rehearse guide` writes into the examples, from their flows.
 /examples/*/guides/
+
+# Studio frontend dependencies (dist/ is committed so pure-Rust cargo build works).
+/studio/node_modules/
