@@ -133,7 +133,11 @@ async fn answer(session: &Session, req: Request) -> (Answer, bool) {
         Request::Info => Ok(Answer::Info(session.info().clone())),
         Request::Step { step, app } => match parse_step(&step, app) {
             Err(f) => Err(f),
-            Ok(s) => session.step(s).await.map(Answer::Step),
+            // A person at a shell and an agent in one look the same from here.
+            Ok(s) => match session.agents() {
+                Ok(()) => session.step(s).await.map(Answer::Step),
+                Err(f) => Err(f),
+            },
         },
         Request::Tree { app } => session.tree(app).await.map(Answer::Tree),
         Request::Screenshot { app, device, out } => match session.screenshot(app, device).await {

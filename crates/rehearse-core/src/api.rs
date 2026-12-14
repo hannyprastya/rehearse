@@ -132,6 +132,7 @@ impl Engine {
             platform: options.platform.clone().unwrap_or_else(|| std::env::consts::OS.into()),
             seed: options.seed,
             suite: options.workspace.name.clone(),
+            environment: options.workspace.chosen.as_ref().map(|c| c.name.clone()),
         });
         let mut summary = RunSummary::default();
         for (i, source) in flows.iter().enumerate() {

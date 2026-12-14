@@ -263,6 +263,36 @@ impl AppSpec {
         p
     }
 
+    /// The app with every `${…}` in where its builds are put through `resolve`, so one environment's
+    /// address or build is another's. Not `data:`, whose folders are deleted: those are only what is written.
+    pub fn resolved<E>(&self, resolve: impl Fn(&str) -> Result<String, E>) -> Result<AppSpec, E> {
+        let one = |s: &Option<String>| s.as_deref().map(&resolve).transpose();
+        let android = match &self.android {
+            Some(a) => Some(AndroidBuild { apk: resolve(&a.apk)?, package: resolve(&a.package)? }),
+            None => None,
+        };
+        let ios = match &self.ios {
+            Some(i) => Some(IosBuild { app: resolve(&i.app)?, bundle: resolve(&i.bundle)? }),
+            None => None,
+        };
+        Ok(AppSpec {
+            windows: one(&self.windows)?,
+            macos: one(&self.macos)?,
+            linux: one(&self.linux)?,
+            web: one(&self.web)?,
+            android,
+            ios,
+            ..self.clone()
+        })
+    }
+
+    pub(crate) fn check_data(&self) -> Result<(), String> {
+        match self.data.values().flatten().find(|d| d.contains("${")) {
+            Some(d) => Err(format!("`data` folders are deleted, so `{d}` is written out in full, with no `${{…}}`")),
+            None => Ok(()),
+        }
+    }
+
     /// The desktop executable for a platform.
     pub fn desktop_build(&self, platform: &str) -> Option<&str> {
         match platform {
@@ -429,6 +459,7 @@ impl Flow {
                     return Err(format!("app `{name}` names device `{d}`, which `devices:` does not list"));
                 }
             }
+            app.check_data().map_err(|e| format!("app `{name}`: {e}"))?;
             for os in app.data.keys() {
                 if !["windows", "macos", "linux"].contains(&os.as_str()) {
                     return Err(format!(

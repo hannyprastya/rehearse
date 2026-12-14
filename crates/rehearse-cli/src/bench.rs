@@ -21,13 +21,28 @@ pub struct Bench {
 
 #[async_trait]
 impl Workbench for Bench {
-    fn read_flows(&self, paths: &[String], tags: &[String]) -> Result<Vec<FlowSource>, String> {
+    fn read_flows(&self, paths: &[String]) -> Result<Vec<FlowSource>, String> {
+        let paths: Vec<PathBuf> = paths.iter().map(|p| self.base.join(p)).collect();
+        prep::all_flows(&paths, &self.ws, &self.base)
+    }
+
+    fn flows_to_run(&self, paths: &[String], tags: &[String]) -> Result<(Vec<FlowSource>, Vec<String>), String> {
         let mut ws = self.ws.clone();
         if !tags.is_empty() {
-            ws.include_tags = tags.to_vec();
+            ws.tags.include = tags.to_vec();
         }
         let paths: Vec<PathBuf> = paths.iter().map(|p| self.base.join(p)).collect();
-        prep::flows(&paths, &ws, &self.base)
+        let found = prep::flows(&paths, &ws, &self.base)?;
+        let said = found.said();
+        Ok((found.flows, said))
+    }
+
+    fn leaves_out(&self, flow: &rehearse_flow::Flow) -> Option<String> {
+        self.ws.leaves_out(&flow.tags)
+    }
+
+    fn agents(&self) -> bool {
+        self.ws.agents()
     }
 
     async fn open_run(&self, flows: &[FlowSource], platform: Option<String>) -> Result<Opened, String> {

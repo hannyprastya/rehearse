@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rehearse_core::{Engine, FlowSource, RunOptions};
-use rehearse_flow::Workspace;
 use rehearse_flow::steps::{StepsFile, files_called};
+use rehearse_flow::{Environment, Workspace};
 use rehearse_ports::{Device, Sink};
 
 /// The workspace's file: the one given, else the nearest, here or in a folder above.
@@ -20,17 +20,73 @@ pub fn workspace_file(given: Option<&Path>) -> Result<Option<PathBuf>, String> {
     })
 }
 
-/// The workspace and the folder paths are read from.
+/// The workspace, with the environments that have files of their own, and the
+/// folder paths are read from. No environment is chosen yet: see [`settle`].
 pub fn load_workspace(given: Option<&Path>) -> Result<(Workspace, PathBuf), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     match workspace_file(given)? {
         None => Ok((Workspace::default(), cwd)),
         Some(f) => {
-            let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-            let ws = Workspace::from_yaml(&text).map_err(|e| format!("{}: {e}", f.display()))?;
+            let ws = read_workspace(&f)?;
             let base = f.parent().map(Path::to_path_buf).unwrap_or(cwd);
             Ok((ws, base))
         }
+    }
+}
+
+/// A workspace's file, and its environments' beside it.
+pub fn read_workspace(file: &Path) -> Result<Workspace, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut ws = Workspace::from_yaml(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    for (name, own) in environment_files(file) {
+        let text = std::fs::read_to_string(&own).map_err(|e| format!("{}: {e}", own.display()))?;
+        let e = Environment::from_yaml(&text).map_err(|e| format!("{}: {e}", own.display()))?;
+        if ws.environments.insert(name.clone(), e).is_some() {
+            return Err(written_twice(&name, file, &own));
+        }
+    }
+    Ok(ws)
+}
+
+/// Why an environment may not be in both places: a value's place would no longer be plain.
+pub fn written_twice(name: &str, file: &Path, own: &Path) -> String {
+    let shown = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("environment `{name}` is in both {} and {}: keep one of them", shown(file), shown(own))
+}
+
+/// The environments with a file of their own: `rehearse.stg.yaml` beside `rehearse.yaml` is `stg`.
+pub fn environment_files(file: &Path) -> Vec<(String, PathBuf)> {
+    let (Some(dir), Some(stem)) = (file.parent(), file.file_stem()) else { return Vec::new() };
+    let stem = format!("{}.", stem.to_string_lossy());
+    let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p != file)
+        .filter_map(|p| {
+            let name = p.file_name()?.to_str()?.strip_prefix(&stem)?.to_string();
+            let name = name.strip_suffix(".yaml").or_else(|| name.strip_suffix(".yml"))?.to_string();
+            Environment::check_name(&name).is_ok().then_some((name, p))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// What chooses an environment where no option does: for a CI job.
+pub const ENVIRONMENT_VAR: &str = "REHEARSE_ENVIRONMENT";
+
+/// The environment asked for: `--environment`, else `REHEARSE_ENVIRONMENT`.
+pub fn asked_environment(given: Option<&str>) -> Option<String> {
+    given.map(String::from).or_else(|| std::env::var(ENVIRONMENT_VAR).ok()).filter(|e| !e.is_empty())
+}
+
+/// The workspace as it is in the environment asked for, or its own default.
+pub fn settle(ws: Workspace, given: Option<&str>) -> Result<Workspace, String> {
+    match ws.pick_environment(asked_environment(given).as_deref())? {
+        Some(name) => ws.in_environment(&name),
+        None => Ok(ws),
     }
 }
 
@@ -99,22 +155,63 @@ fn check_called(files: &[String], base: &Path, chain: &mut Vec<String>) -> Vec<S
     errors
 }
 
-/// Flows from files or folders (the workspace's `flows` when none), read and
-/// checked, with the workspace's tags applied.
-pub fn flows(paths: &[PathBuf], ws: &Workspace, base: &Path) -> Result<Vec<FlowSource>, String> {
+/// Flows from files or folders (the workspace's `flows` when none), read and checked.
+pub fn all_flows(paths: &[PathBuf], ws: &Workspace, base: &Path) -> Result<Vec<FlowSource>, String> {
     let files = crate::find::flow_files(paths, ws, base)?;
-    let (flows, errors) = read_flows(&files, ws, base);
+    let (mut flows, errors) = read_flows(&files, ws, base);
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    let mut flows: Vec<FlowSource> = flows
-        .into_iter()
-        .filter(|f| ws.include_tags.is_empty() || f.flow.tags.iter().any(|t| ws.include_tags.contains(t)))
-        .filter(|f| !f.flow.tags.iter().any(|t| ws.exclude_tags.contains(t)))
-        .collect();
     // `order:`'s flows first, as it lists them; the rest after, as found.
     flows.sort_by_key(|f| ordered(&ws.order, &f.file));
     Ok(flows)
+}
+
+/// One flow, whatever its tags: for a session, which takes none of its steps.
+pub fn one_flow(path: &Path, ws: &Workspace, base: &Path) -> Result<FlowSource, String> {
+    let mut flows = all_flows(&[path.to_path_buf()], ws, base)?;
+    match flows.len() {
+        1 => Ok(flows.remove(0)),
+        0 => Err(format!("{}: a steps file has no apps of its own: name a flow", path.display())),
+        n => Err(format!("{} holds {n} flows: name one file", path.display())),
+    }
+}
+
+/// Flows to run, and those their tags leave out, each with why: the
+/// environment's tags, and the workspace's or the command's.
+#[derive(Debug, Default)]
+pub struct ToRun {
+    pub flows: Vec<FlowSource>,
+    pub left_out: Vec<(String, String)>,
+}
+
+impl ToRun {
+    /// What was left out, by reason, a line each.
+    pub fn said(&self) -> Vec<String> {
+        let mut by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (file, why) in &self.left_out {
+            by.entry(why).or_default().push(file);
+        }
+        by.into_iter()
+            .map(|(why, files)| {
+                let n = files.len();
+                // Named while they are few: a person reads which.
+                let named = if n <= 5 { format!(": {}", files.join(", ")) } else { String::new() };
+                format!("{n} flow{} left out, since {why}{named}", if n == 1 { "" } else { "s" })
+            })
+            .collect()
+    }
+}
+
+pub fn flows(paths: &[PathBuf], ws: &Workspace, base: &Path) -> Result<ToRun, String> {
+    let mut out = ToRun::default();
+    for f in all_flows(paths, ws, base)? {
+        match ws.leaves_out(&f.flow.tags) {
+            Some(why) => out.left_out.push((f.file, why)),
+            None => out.flows.push(f),
+        }
+    }
+    Ok(out)
 }
 
 /// Where a flow file comes in `order:`, by its name without `.yaml`; after all of them when it isn't listed.

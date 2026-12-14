@@ -703,7 +703,7 @@ impl FlowRun<'_> {
         if !several || self.front.get(&place).map(String::as_str) == Some(app) {
             return Ok(());
         }
-        let Some(spec) = self.flow.all_apps().get(app).map(|s| (*s).clone()) else { return Ok(()) };
+        let Some(spec) = self.specs.get(app).cloned() else { return Ok(()) };
         device
             .bring_forward(&spec)
             .await

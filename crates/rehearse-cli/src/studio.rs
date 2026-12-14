@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use clap::Args;
 use rehearse_core::Bus;
 use rehearse_flow::steps::StepsFile;
-use rehearse_flow::{AiSpec, Flow, Step, Workspace};
-use rehearse_host::studio::{Bench, Opened, Problem, Server};
+use rehearse_flow::{AiSpec, Environment, Flow, Step, Workspace};
+use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Server};
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
 use rehearse_protocol::ErrorCode;
@@ -28,6 +28,10 @@ pub struct StudioArgs {
     /// The workspace file. Default: rehearse.yaml here or in a folder above.
     #[arg(long)]
     workspace: Option<PathBuf>,
+    /// The environment to open in (`dev`, `stg`); the page can switch. Default: REHEARSE_ENVIRONMENT,
+    /// else the workspace's `environment:`.
+    #[arg(long, short = 'e', value_name = "NAME")]
+    environment: Option<String>,
     /// windows, macos, linux, android, ios or web.
     #[arg(long)]
     platform: Option<String>,
@@ -50,8 +54,10 @@ struct Desk {
     /// The workspace's file, there or not yet.
     file: PathBuf,
     base: PathBuf,
-    /// The file as last read without fault, and its text: it may be edited while Studio runs, in it or not.
-    read: Mutex<(Option<String>, Workspace)>,
+    /// The workspace as last read without fault: its files may be edited while Studio runs, in it or not.
+    read: Mutex<Workspace>,
+    /// The environment sessions start in, once one is chosen.
+    environment: Mutex<Option<String>>,
     /// `--output` and `--platform`, which win over the workspace's.
     output: Option<PathBuf>,
     platform: Option<String>,
@@ -68,7 +74,7 @@ fn flow_file(base: &Path, path: &str) -> Result<PathBuf, String> {
         let name = c.as_os_str().to_string_lossy();
         name.starts_with('.') || find::SKIP.contains(&name.as_ref())
     });
-    if !plain || !yaml || skipped || p.file_name().is_some_and(|n| n == Workspace::FILE) {
+    if !plain || !yaml || skipped || p.file_name().is_some_and(|n| find::is_workspace_name(&n.to_string_lossy())) {
         return Err(format!("`{path}` can't be a flow's file: it is a .yaml in the workspace's folder"));
     }
     let file = base.join(p);
@@ -104,32 +110,68 @@ fn bad_step(text: &str) -> Option<usize> {
 }
 
 impl Desk {
-    /// The file's text now; `None` when there is no file.
-    fn text(&self) -> Result<Option<String>, String> {
-        match std::fs::read_to_string(&self.file) {
-            Ok(t) => Ok(Some(t)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", self.file.display())),
-        }
+    /// The workspace as its files say now, in no environment yet, or what is wrong with one of them.
+    fn written(&self) -> Result<Workspace, String> {
+        let ws = if self.file.exists() { prep::read_workspace(&self.file)? } else { Workspace::default() };
+        *lock(&self.read) = ws.clone();
+        Ok(ws)
     }
 
-    /// The workspace as its file says now, or what is wrong with the file.
+    /// The workspace in the environment chosen: what a session runs by.
     fn now(&self) -> Result<Workspace, String> {
-        let text = self.text()?;
-        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        if read.0 != text {
-            let ws = match &text {
-                Some(t) => Workspace::from_yaml(t).map_err(|e| format!("{}: {e}", self.file.display()))?,
-                None => Workspace::default(),
-            };
-            *read = (text, ws);
+        let ws = self.written()?;
+        match ws.pick_environment(lock(&self.environment).as_deref())? {
+            Some(name) => ws.in_environment(&name),
+            None => Ok(ws),
         }
-        Ok(read.1.clone())
     }
 
-    /// The workspace, as it last was without fault: what is only shown goes on while its file is half edited.
+    /// The workspace, as it last was without fault: what is only shown goes on while a file is half edited.
     fn ws(&self) -> Workspace {
-        self.now().unwrap_or_else(|_| self.read.lock().unwrap_or_else(PoisonError::into_inner).1.clone())
+        self.now().unwrap_or_else(|_| lock(&self.read).clone())
+    }
+
+    /// Where a file the workspace is written in is, by its name: its own, or one an environment can have.
+    fn workspace_path(&self, name: &str) -> Result<(PathBuf, Option<String>), String> {
+        if name == file_name(&self.file) {
+            return Ok((self.file.clone(), None));
+        }
+        let stem = self.file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let environment = name
+            .strip_prefix(&format!("{stem}."))
+            .and_then(|r| r.strip_suffix(".yaml").or_else(|| r.strip_suffix(".yml")))
+            .ok_or_else(|| format!("`{name}` is no file of the workspace's: an environment's is {stem}.<name>.yaml"))?;
+        Environment::check_name(environment)?;
+        Ok((self.file.with_file_name(name), Some(environment.to_string())))
+    }
+
+    /// What is wrong with a text for one of the workspace's files, beside the others as they are.
+    fn faults(&self, name: &str, text: &str) -> Vec<Problem> {
+        let problem = |e: rehearse_flow::FlowError| vec![Problem { line: e.line, step: None, message: e.message }];
+        let twice = |name: &str, own: &Path| {
+            vec![Problem { line: None, step: None, message: prep::written_twice(name, &self.file, own) }]
+        };
+        match self.workspace_path(name) {
+            Err(message) => vec![Problem { line: None, step: None, message }],
+            Ok((_, None)) => match Workspace::from_yaml(text) {
+                Err(e) => problem(e),
+                Ok(ws) => prep::environment_files(&self.file)
+                    .iter()
+                    .find(|(n, _)| ws.environments.contains_key(n))
+                    .map(|(n, own)| twice(n, own))
+                    .unwrap_or_default(),
+            },
+            Ok((own, Some(environment))) => match Environment::from_yaml(text) {
+                Err(e) => problem(e),
+                Ok(_) => {
+                    let main = std::fs::read_to_string(&self.file).ok().and_then(|t| Workspace::from_yaml(&t).ok());
+                    match main.is_some_and(|w| w.environments.contains_key(&environment)) {
+                        true => twice(&environment, &own),
+                        false => Vec::new(),
+                    }
+                }
+            },
+        }
     }
 
     fn output(&self) -> PathBuf {
@@ -191,22 +233,55 @@ impl Bench for Desk {
         }
     }
 
-    fn workspace(&self) -> Result<(String, Option<String>), String> {
-        let name = self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok((name, self.text()?))
+    fn leaves_out(&self, text: &str) -> Option<String> {
+        // Its tags alone, so that a flow with a fault elsewhere is told of that and not of this.
+        let flow: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).unwrap_or_default();
+        let tags = flow.get("tags").and_then(|t| t.as_sequence());
+        let tags: Vec<String> = tags.into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
+        self.ws().leaves_out(&tags)
     }
 
-    fn check_workspace(&self, text: &str) -> Vec<Problem> {
-        Workspace::from_yaml(text)
-            .err()
-            .map(|e| Problem { line: e.line, step: None, message: e.message })
-            .into_iter()
-            .collect()
+    fn environments(&self) -> Environments {
+        let ws = self.written().unwrap_or_else(|_| lock(&self.read).clone());
+        let own = prep::environment_files(&self.file);
+        let chosen = ws.pick_environment(lock(&self.environment).as_deref()).ok().flatten();
+        let all = ws.environments.iter().map(|(name, e)| Choice {
+            name: name.clone(),
+            agents: e.agents,
+            file: own.iter().find(|(n, _)| n == name).map(|(_, f)| file_name(f)),
+        });
+        Environments { all: all.collect(), chosen }
     }
 
-    fn write_workspace(&self, text: &str) -> Result<(), String> {
-        Workspace::from_yaml(text).map_err(|e| format!("not saved, since no command could read it: {e}"))?;
-        std::fs::write(&self.file, text).map_err(|e| format!("{}: {e}", self.file.display()))
+    fn choose_environment(&self, name: &str) -> Result<(), String> {
+        self.written()?.pick_environment(Some(name))?;
+        *lock(&self.environment) = Some(name.to_string());
+        Ok(())
+    }
+
+    fn workspace_files(&self) -> Vec<String> {
+        let own = prep::environment_files(&self.file);
+        std::iter::once(file_name(&self.file)).chain(own.iter().map(|(_, f)| file_name(f))).collect()
+    }
+
+    fn workspace(&self, file: &str) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(self.workspace_path(file)?.0) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{file}: {e}")),
+        }
+    }
+
+    fn check_workspace(&self, file: &str, text: &str) -> Vec<Problem> {
+        self.faults(file, text)
+    }
+
+    fn write_workspace(&self, file: &str, text: &str) -> Result<(), String> {
+        let (path, _) = self.workspace_path(file)?;
+        if let Some(p) = self.faults(file, text).first() {
+            return Err(format!("not saved, since no command could read it: {}", p.message));
+        }
+        std::fs::write(path, text).map_err(|e| format!("{file}: {e}"))
     }
 
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure> {
@@ -287,8 +362,28 @@ fn desk(a: &StudioArgs) -> Result<Desk, String> {
     prep::platform(None, &ws)?;
     let vars = prep::parse_vars(&a.vars)?;
     let file = prep::workspace_file(a.workspace.as_deref())?.unwrap_or_else(|| base.join(Workspace::FILE));
-    // Read again, with its text, the first time it is asked for.
-    Ok(Desk { file, base, read: Mutex::new((None, ws)), output: a.output.clone(), platform, vars })
+    // One asked for must be there; with several and none asked for, the page has them to choose from.
+    let environment = match prep::asked_environment(a.environment.as_deref()) {
+        Some(e) => ws.pick_environment(Some(&e))?,
+        None => None,
+    };
+    Ok(Desk {
+        file,
+        base,
+        read: Mutex::new(ws),
+        environment: Mutex::new(environment),
+        output: a.output.clone(),
+        platform,
+        vars,
+    })
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The flow given on the command line, as its path in the workspace.
@@ -402,7 +497,8 @@ mod tests {
         Desk {
             file,
             base: dir.into(),
-            read: Mutex::new((None, Workspace::default())),
+            read: Mutex::new(Workspace::default()),
+            environment: Mutex::new(None),
             output: None,
             platform: None,
             vars: BTreeMap::new(),
@@ -414,12 +510,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let desk = desk_in(dir.path(), "# mine\noutput: first\n");
         assert!(desk.output().ends_with("first"));
-        assert_eq!(desk.workspace().unwrap().1.as_deref(), Some("# mine\noutput: first\n"));
+        assert_eq!(desk.workspace("rehearse.yaml").unwrap().as_deref(), Some("# mine\noutput: first\n"));
 
-        let refused = desk.write_workspace("outputt: second\n").unwrap_err();
+        let refused = desk.write_workspace("rehearse.yaml", "outputt: second\n").unwrap_err();
         assert!(refused.contains("outputt"), "{refused}");
         assert!(desk.output().ends_with("first"), "nothing was written");
-        desk.write_workspace("output: second\nai: { model: claude-opus-5-5 }\n").unwrap();
+        desk.write_workspace("rehearse.yaml", "output: second\nai: { model: claude-opus-5-5 }\n").unwrap();
         assert!(desk.output().ends_with("second") && desk.ai().is_some());
 
         // Half edited in another editor: the last good one is shown by, and a session says what is wrong.
@@ -428,6 +524,40 @@ mod tests {
         assert!(desk.now().is_err());
         std::fs::write(&desk.file, "output: third\n").unwrap();
         assert!(desk.output().ends_with("third"));
+    }
+
+    #[test]
+    fn environments_are_switched_whichever_way_they_are_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = "apps: { shop: { web: \"${site}\" } }\nenvironments: { dev: { vars: { site: a } } }\n";
+        let desk = desk_in(dir.path(), shared);
+        assert_eq!(desk.environments().chosen.as_deref(), Some("dev"), "the only one");
+
+        // One with a file of its own shows up as it is made.
+        let prod = "vars: { site: b }\ntags: { include: [smoke] }\nagents: false\n";
+        desk.write_workspace("rehearse.prod.yaml", prod).unwrap();
+        let now = desk.environments();
+        assert_eq!(
+            now.all.iter().map(|e| (e.name.as_str(), e.agents)).collect::<Vec<_>>(),
+            [("dev", true), ("prod", false)]
+        );
+        assert_eq!(now.all[1].file.as_deref(), Some("rehearse.prod.yaml"));
+        assert_eq!(now.chosen, None, "two now, and none chosen: never a guess");
+        assert!(desk.now().unwrap_err().contains("dev, prod"));
+        assert_eq!(desk.workspace_files(), ["rehearse.yaml", "rehearse.prod.yaml"]);
+        assert!(!desk.flows().iter().any(|f| f.contains("prod")), "it is no flow");
+
+        desk.choose_environment("prod").unwrap();
+        assert!(desk.leaves_out("name: x\ntags: [slow]\n").unwrap().contains("on prod"));
+        assert_eq!(desk.leaves_out("name: x\ntags: [smoke]\n"), None);
+        assert!(desk.choose_environment("stg").is_err());
+
+        // In both places is refused, from either side.
+        assert!(desk.write_workspace("rehearse.dev.yaml", "vars: {}\n").unwrap_err().contains("in both"));
+        assert!(desk.write_workspace("rehearse.yaml", "environments: { prod: {} }\n").unwrap_err().contains("in both"));
+        for no in ["other.yaml", "rehearse.a.b.yaml", "rehearse.../x.yaml", "../rehearse.yaml", "rehearse.x/y.yaml"] {
+            assert!(desk.write_workspace(no, "").is_err(), "{no}");
+        }
     }
 
     #[test]

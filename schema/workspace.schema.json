@@ -5485,11 +5485,49 @@
       },
       "type": "array"
     },
-    "excludeTags": {
-      "items": {
-        "type": "string"
+    "environment": {
+      "description": "The environment used when none is asked for",
+      "type": "string"
+    },
+    "environments": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "description": "Whether an agent may take steps here; true when not given",
+            "type": "boolean"
+          },
+          "tags": {
+            "additionalProperties": false,
+            "description": "Which flows run, by their tags",
+            "properties": {
+              "exclude": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "include": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "vars": {
+            "description": "Over the workspace's own, by name",
+            "type": "object"
+          }
+        },
+        "type": "object"
       },
-      "type": "array"
+      "description": "Where the flows run, and what differs there; one may have a file of its own instead, rehearse.<name>.yaml",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$"
+      },
+      "type": "object"
     },
     "failOnAppError": {
       "type": "boolean"
@@ -5502,12 +5540,6 @@
     },
     "guide": {
       "$ref": "#/$defs/guide"
-    },
-    "includeTags": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
     },
     "name": {
       "description": "The suite's name, in junit.xml",
@@ -5557,6 +5589,25 @@
         "$ref": "#/$defs/setup"
       },
       "type": "array"
+    },
+    "tags": {
+      "additionalProperties": false,
+      "description": "Which flows run, by their tags",
+      "properties": {
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "timeouts": {
       "additionalProperties": false,

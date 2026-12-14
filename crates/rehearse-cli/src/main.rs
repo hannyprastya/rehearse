@@ -67,7 +67,7 @@ enum Command {
     Mcp(McpArgs),
     /// What there is to run on; `rehearse devices restore` puts back what a killed run left on a device.
     Devices(DevicesArgs),
-    /// The JSON Schemas, for editors and agents: `flow` (the default), `steps` or `workspace`.
+    /// The JSON Schemas, for editors and agents: `flow` (the default), `steps`, `workspace` or `environment`.
     Schema(SchemaArgs),
     /// Help on a command; with `--json`, every command and its options, for agents.
     Help(HelpArgs),
@@ -95,6 +95,10 @@ struct TestArgs {
     paths: Vec<PathBuf>,
     #[command(flatten)]
     common: Common,
+    /// The environment to run in (`dev`, `stg`): one under `environments:`, or with a file of its own.
+    /// Default: REHEARSE_ENVIRONMENT, else the workspace's `environment:`.
+    #[arg(long, short = 'e', value_name = "NAME")]
+    environment: Option<String>,
     /// windows, macos, linux or android.
     #[arg(long)]
     platform: Option<String>,
@@ -168,6 +172,10 @@ struct McpArgs {
     /// The workspace file. Default: rehearse.yaml here or in a folder above.
     #[arg(long)]
     workspace: Option<PathBuf>,
+    /// The environment to run in (`dev`, `stg`): one under `environments:`, or with a file of its own.
+    /// Default: REHEARSE_ENVIRONMENT, else the workspace's `environment:`.
+    #[arg(long, short = 'e', value_name = "NAME")]
+    environment: Option<String>,
     /// Let the agent's steps, and flows it writes in a call, start programs
     /// (`run`, `setup:`). Off by default: an app's screen can hold text written to steer an agent.
     #[arg(long)]
@@ -220,7 +228,12 @@ fn check(a: CheckArgs) -> ExitCode {
         Ok(f) => f,
         Err(e) => return bad(e),
     };
-    let (flows, errors) = prep::read_flows(&files, &ws, &base);
+    let (flows, mut errors) = prep::read_flows(&files, &ws, &base);
+    errors.extend(ws.uneven_variables());
+    // The default there is, though none may be asked for here.
+    if let Some(name) = ws.environment.as_deref() {
+        errors.extend(ws.pick_environment(Some(name)).err());
+    }
     if a.common.json {
         let out = serde_json::json!({ "ok": errors.is_empty(), "flows": flows.iter().map(|f| &f.file).collect::<Vec<_>>(), "errors": errors });
         println!("{out}");
@@ -273,23 +286,32 @@ async fn test(a: TestArgs) -> ExitCode {
 /// One run of `rehearse test`: the flows on this machine's devices, or split
 /// across Android devices with `--shards`.
 async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&GuideRun>) -> ExitCode {
-    let (mut ws, base) = match prep::load_workspace(a.common.workspace.as_deref()) {
+    let loaded = prep::load_workspace(a.common.workspace.as_deref())
+        .and_then(|(ws, base)| Ok((prep::settle(ws, a.environment.as_deref())?, base)));
+    let (mut ws, base) = match loaded {
         Ok(w) => w,
         Err(e) => return bad(e),
     };
     if !a.include_tags.is_empty() {
-        ws.include_tags = a.include_tags.clone();
+        ws.tags.include = a.include_tags.clone();
     }
     if !a.exclude_tags.is_empty() {
-        ws.exclude_tags = a.exclude_tags.clone();
+        ws.tags.exclude = a.exclude_tags.clone();
     }
     let vars = match prep::parse_vars(&a.vars) {
         Ok(v) => v,
         Err(e) => return bad(e),
     };
     let flows = match prep::flows(&a.paths, &ws, &base) {
-        Ok(f) if f.is_empty() => return bad("no flows to run"),
-        Ok(f) => f,
+        Ok(f) => {
+            for line in f.said() {
+                eprintln!("{line}");
+            }
+            if f.flows.is_empty() {
+                return bad("no flows to run");
+            }
+            f.flows
+        }
         Err(e) => return bad(e),
     };
     let platform = match prep::platform(a.platform.as_deref(), &ws) {
@@ -436,7 +458,9 @@ async fn sharded(
 }
 
 async fn mcp(a: McpArgs) -> ExitCode {
-    let (ws, base) = match prep::load_workspace(a.workspace.as_deref()) {
+    let loaded = prep::load_workspace(a.workspace.as_deref())
+        .and_then(|(ws, base)| Ok((prep::settle(ws, a.environment.as_deref())?, base)));
+    let (ws, base) = match loaded {
         Ok(w) => w,
         Err(e) => return bad(e),
     };
@@ -572,7 +596,8 @@ fn schema(a: SchemaArgs) -> ExitCode {
         "flow" => rehearse_flow::schema::flow(),
         "steps" => rehearse_flow::schema::steps_file(),
         "workspace" => rehearse_flow::schema::workspace(),
-        other => return bad(format!("`rehearse schema {other}`: flow, steps or workspace")),
+        "environment" => rehearse_flow::schema::environment(),
+        other => return bad(format!("`rehearse schema {other}`: flow, steps, workspace or environment")),
     };
     out(&serde_json::to_string_pretty(&s).unwrap_or_default());
     ExitCode::SUCCESS

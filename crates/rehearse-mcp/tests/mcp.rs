@@ -17,11 +17,12 @@ struct Bench {
     dir: PathBuf,
     device: Arc<FakeDevice>,
     hub: Arc<FakeHub>,
+    ws: Workspace,
 }
 
 #[async_trait]
 impl Workbench for Bench {
-    fn read_flows(&self, paths: &[String], _tags: &[String]) -> Result<Vec<FlowSource>, String> {
+    fn read_flows(&self, paths: &[String]) -> Result<Vec<FlowSource>, String> {
         paths
             .iter()
             .map(|p| {
@@ -30,11 +31,22 @@ impl Workbench for Bench {
             })
             .collect()
     }
+    fn flows_to_run(&self, paths: &[String], _tags: &[String]) -> Result<(Vec<FlowSource>, Vec<String>), String> {
+        let (run, out): (Vec<_>, Vec<_>) =
+            self.read_flows(paths)?.into_iter().partition(|f| self.ws.leaves_out(&f.flow.tags).is_none());
+        Ok((run, out.iter().map(|f| format!("{} left out", f.file)).collect()))
+    }
+    fn leaves_out(&self, flow: &Flow) -> Option<String> {
+        self.ws.leaves_out(&flow.tags)
+    }
+    fn agents(&self) -> bool {
+        self.ws.agents()
+    }
     async fn open_run(&self, _flows: &[FlowSource], _platform: Option<String>) -> Result<Opened, String> {
         Ok(Opened {
             engine: Engine::new(self.hub.clone(), vec![self.device.clone()]),
             options: {
-                let mut ws = Workspace::default();
+                let mut ws = self.ws.clone();
                 ws.timeouts.step = rehearse_flow::Dur(std::time::Duration::from_secs(2));
                 RunOptions::new(ws, self.dir.clone())
             },
@@ -78,10 +90,14 @@ impl Client {
 }
 
 fn start(allow_commands: bool) -> (Client, Arc<FakeDevice>, tempfile::TempDir) {
+    start_in(allow_commands, Workspace::default())
+}
+
+fn start_in(allow_commands: bool, ws: Workspace) -> (Client, Arc<FakeDevice>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let hub = FakeHub::new();
     let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))));
-    let bench = Arc::new(Bench { dir: dir.path().into(), device: device.clone(), hub });
+    let bench = Arc::new(Bench { dir: dir.path().into(), device: device.clone(), hub, ws });
     let server = Server::new(bench, allow_commands);
     let (client_to, server_in) = tokio::io::duplex(1 << 20);
     let (server_out, client_from) = tokio::io::duplex(1 << 20);
@@ -180,4 +196,30 @@ async fn the_protocol_edges() {
     assert!(err && out.contains("Did you mean `tap`"), "{out}");
     let (err, out, _) = c.tool("devices", json!({})).await;
     assert!(!err && out.contains("windows"), "{out}");
+}
+
+#[tokio::test]
+async fn where_agents_may_not_act_one_can_look_and_run_what_the_tags_let_run() {
+    let ws = "environments: { prod: { agents: false, tags: { include: [smoke] } } }";
+    let ws = Workspace::from_yaml(ws).unwrap().in_environment("prod").unwrap();
+    let (mut c, device, dir) = start_in(true, ws);
+    std::fs::write(dir.path().join("smoke.yaml"), format!("{APP}tags: [smoke]\nsteps:\n  - see: {{ id: pin }}\n"))
+        .unwrap();
+    std::fs::write(dir.path().join("slow.yaml"), format!("{APP}steps:\n  - see: {{ id: pin }}\n")).unwrap();
+
+    let (err, out, _) = c.tool("run_flow", json!({ "path": "slow.yaml" })).await;
+    assert!(err && out.contains("slow.yaml left out"), "{out}");
+    let given = format!("{APP}tags: [smoke]\nsteps:\n  - tap: {{ id: signIn }}\n");
+    let (err, out, _) = c.tool("run_flow", json!({ "yaml": given })).await;
+    assert!(err && out.contains("agents: false"), "a flow of its own is a step of its own: {out}");
+    assert!(device.log().is_empty(), "no app was started: {:?}", device.log());
+    let (err, out, _) = c.tool("run_flow", json!({ "path": "smoke.yaml" })).await;
+    assert!(!err, "{out}");
+
+    let (err, out, _) = c.tool("start_app", json!({ "flow": "slow.yaml" })).await;
+    assert!(!err && out.contains("id=pin"), "it can look at any: {out}");
+    let (err, out, _) = c.tool("step", json!({ "step": "tap: { id: signIn }" })).await;
+    assert!(err && out.contains("agents: false"), "{out}");
+    let (err, out, _) = c.tool("tree", json!({})).await;
+    assert!(!err && out.contains("id=signIn"), "still on the same screen: {out}");
 }

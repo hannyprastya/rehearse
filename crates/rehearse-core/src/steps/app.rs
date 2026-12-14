@@ -13,10 +13,9 @@ use crate::run::{FlowRun, fail};
 fn spec_of(run: &FlowRun<'_>, step: &Step) -> Result<(String, AppSpec), Failure> {
     let name = run.app_name(step)?;
     let spec = run
-        .flow
-        .all_apps()
+        .specs
         .get(&name)
-        .map(|s| (*s).clone())
+        .cloned()
         .ok_or_else(|| fail(ErrorCode::BadFlow, format!("app `{name}` is not one of the flow's")))?;
     Ok((name, spec))
 }

@@ -16,6 +16,7 @@ fn events() -> Vec<Event> {
             platform: "windows".into(),
             seed: 42,
             suite: Some("Shop & team".into()),
+            environment: Some("stg".into()),
         },
         Event::FlowStarted {
             flow: 1,

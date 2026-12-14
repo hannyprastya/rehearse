@@ -33,6 +33,12 @@ pub struct SessionInfo {
     /// The apps, by the names steps give in `on:`.
     pub apps: Vec<String>,
     pub platform: String,
+    /// The environment it runs in, when the workspace has any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    /// Whether an agent may take steps (the environment's `agents:`): a client that can't
+    /// tell an agent from a person asks [`Session::agents`] first.
+    pub agents: bool,
 }
 
 /// How a step taken in a session went.
@@ -90,6 +96,20 @@ fn ended() -> Failure {
 impl Session {
     pub fn info(&self) -> &SessionInfo {
         &self.info
+    }
+
+    /// Refuses, in an environment where agents may not act, what could be an agent's step.
+    pub fn agents(&self) -> Result<(), Failure> {
+        if self.info.agents {
+            return Ok(());
+        }
+        let on = self.info.environment.as_deref().unwrap_or("this environment");
+        Err(fail(
+            ErrorCode::Unsupported,
+            format!(
+                "{on} has `agents: false`, so only a person clicking in Studio takes steps there: you can still look"
+            ),
+        ))
     }
 
     /// Whether the session is still running.
@@ -155,6 +175,7 @@ impl Session {
     /// Takes a step a model chose by itself: only those [`allowed`](crate::assist::allowed),
     /// and a `read` only into a variable of its own.
     pub async fn step_for_model(&self, step: Step) -> Result<StepReport, Failure> {
+        self.agents()?;
         self.ask(|r| Command::ModelStep(Box::new(step), r)).await
     }
 
@@ -237,6 +258,7 @@ async fn run_session(
         platform: options.platform.clone().unwrap_or_else(|| std::env::consts::OS.into()),
         seed: options.seed,
         suite: options.workspace.name.clone(),
+        environment: options.workspace.chosen.as_ref().map(|c| c.name.clone()),
     });
     bus.emit(Event::FlowStarted {
         flow: 1,
@@ -255,7 +277,12 @@ async fn run_session(
                 (FlowStatus::Error, Some(f))
             }
             Ok(()) => {
-                let info = SessionInfo { apps: run.apps.keys().cloned().collect(), platform: run.platform.clone() };
+                let info = SessionInfo {
+                    apps: run.apps.keys().cloned().collect(),
+                    platform: run.platform.clone(),
+                    environment: options.workspace.chosen.as_ref().map(|c| c.name.clone()),
+                    agents: options.workspace.agents(),
+                };
                 let _ = ready.send(Ok(info));
                 let mut state = State::default();
                 while let Some(cmd) = rx.recv().await {
