@@ -370,7 +370,8 @@ export function useStudio(client: StudioClient) {
       try {
         const version = await client.saveFlow(p, text, over === undefined ? known.version : over);
         setSaved({ yaml: text, version });
-        setNotice(null);
+        // What is wrong with saving is over; what is to be done, such as setting up a secret, is not.
+        setNotice((n) => (n?.kind === "error" ? null : n));
         await refreshInfo();
       } catch (e) {
         if (!(e instanceof ApiError) || e.version === undefined) return fail(e);

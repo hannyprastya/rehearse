@@ -376,6 +376,7 @@ function Desk({ client }: { client: StudioClient }) {
                     recording={recording && studio.running}
                     onRecording={setRecording}
                     onSecretSetup={(name) => {
+                      studio.dismiss();
                       setView("settings");
                       workspace.secret(name);
                     }}
