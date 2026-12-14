@@ -1,3 +1,10 @@
+/** What Studio's server answers with, as `rehearse-host` writes it. */
+
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+/** A step, as a flow holds it: one verb, and what may sit beside it. */
+export type Step = { [key: string]: Json };
+
 export interface Rect {
   x: number;
   y: number;
@@ -5,30 +12,10 @@ export interface Rect {
   height: number;
 }
 
-export interface ElementStates {
-  enabled?: boolean;
-  checked?: boolean;
-  focused?: boolean;
-  selected?: boolean;
-}
-
-export interface Selector {
-  id?: string;
-  t?: string;
-  text?: string;
-  role?: string;
-  index?: number;
-}
-
-export interface SuggestedStep {
-  verb: string;
-  label: string;
-  yaml: string;
-  needsInput?: {
-    placeholder: string;
-    field: "to" | "as" | "text";
-    defaultValue?: string;
-  };
+export interface FittingStep {
+  step: Step;
+  /** The argument a person has yet to give. */
+  needs?: "to" | "as";
 }
 
 export interface ElementView {
@@ -40,22 +27,21 @@ export interface ElementView {
   hint?: string;
   id?: string;
   t?: string;
-  states: ElementStates;
+  states: { enabled?: boolean; checked?: boolean; focused?: boolean; selected?: boolean };
   rect: Rect;
-  actions: string[];
-  selector: Selector;
-  selectorSummary: string;
-  suggestedSteps: SuggestedStep[];
+  selector: { [key: string]: Json };
+  steps: FittingStep[];
 }
 
 export interface ScreenView {
   app: string;
+  /** The picture's size, which the elements' places are in. */
   width: number;
   height: number;
-  scale: number;
-  settled: boolean;
-  screenshotUrl: string;
   elements: ElementView[];
+  /** What to give the next look, to be told only of a change. */
+  seen: string;
+  picture: string | null;
 }
 
 export type StepStatus = "passed" | "failed" | "warned" | "skipped";
@@ -69,121 +55,144 @@ export interface Failure {
 export interface StepReport {
   step: number;
   status: StepStatus;
-  durationMs: number;
   app?: string;
   element?: string;
-  unsettled?: boolean;
   failure?: Failure;
-  changes: string[];
+  /** The step as the flow should hold it, once it passed. */
+  written?: Step | null;
+}
+
+export type SessionState =
+  | { state: "none" }
+  | { state: "starting"; flow: string }
+  | { state: "running"; flow: string; apps: string[]; platform: string }
+  | { state: "failed"; flow: string; failure: Failure }
+  | { state: "ended"; flow: string };
+
+export interface AiInfo {
+  provider: string;
+  model: string;
+  /** Why there is no model to ask, when there is none. */
+  problem: string | null;
+  busy: boolean;
 }
 
 export interface StudioInfo {
-  mode: "live" | "preview";
-  apps: string[];
-  platform: string;
-  activeFlow: string;
+  version: string;
+  session: SessionState;
   flows: string[];
-  ai: {
-    configured: boolean;
-    provider?: string;
-    model?: string;
-    local?: boolean;
-    allowCommands?: boolean;
-  };
+  ai: AiInfo;
 }
 
-export interface LogEntry {
-  id: string;
-  time: string;
-  level: "debug" | "info" | "warning" | "error";
-  app?: string;
-  step?: number;
-  message: string;
-}
-
-export interface FlowDiagnostic {
-  line: number;
-  severity: "error" | "warning";
-  message: string;
-}
-
-export interface SchemaCompletion {
-  verbs: Array<{
-    name: string;
-    detail: string;
-    snippet: string;
-  }>;
-  selectorKeys: Array<{
-    name: string;
-    detail: string;
-  }>;
-}
-
-export interface ProposedStep {
+export interface FlowText {
+  path: string;
   yaml: string;
-  reason: string;
+  version: string;
 }
 
-export interface AiMessage {
-  id: string;
-  role: "user" | "assistant" | "agent";
+export interface Problem {
+  line: number | null;
+  step: number | null;
+  message: string;
+}
+
+export interface Words {
+  verbs: Array<{ name: string; detail: string | null }>;
+  selectorKeys: string[];
+  modifiers: string[];
+}
+
+export interface LogLine {
+  type: "log";
+  id: number;
+  time: number;
+  level: "debug" | "info" | "warning" | "error";
+  app: string | null;
+  message: string;
+}
+
+/** A turn the agent took, or how it ended. */
+export interface AgentEvent {
+  type: "agent";
+  turn?: number;
+  text?: string;
+  why?: string;
+  status?: StepStatus;
+  failure?: Failure | null;
+  written?: Step | null;
+  end?: "done" | "stuck" | "stopped" | "failed";
+}
+
+export type FeedEvent = LogLine | AgentEvent | { type: "session" };
+
+export interface Proposal {
+  why: string;
+  written?: Step;
+  /** Whether it can be run from here: not one that starts a program, calls a server or the like. */
+  runs?: boolean;
+  text?: string;
+  problem?: string;
+}
+
+export interface Advice {
   text: string;
-  proposedSteps?: ProposedStep[];
-  agentStep?: {
-    turn: number;
-    yaml: string;
-    status: StepStatus | "running";
-    durationMs?: number;
-  };
-  time: string;
+  steps: Proposal[];
 }
 
-export interface PastRunSummary {
+export interface PastRun {
   run: string;
   time: string;
   platform: string;
+  rehearse: string;
+  seed: number;
   passed: number;
   failed: number;
   durationMs: number;
-  rehearse: string;
-  seed: number;
+  files: string[];
+  session: boolean;
 }
 
-export interface PastStepDoc {
+export interface PastStep {
   step: number[];
   verb: string;
   text: string;
   app?: string;
-  status: StepStatus;
+  status?: StepStatus;
   durationMs: number;
   unsettled?: boolean;
   element?: string;
   failure?: Failure;
-  screenshotUrl?: string;
-  treeLines?: string[];
-  logs: string[];
+  screenshot?: string;
+  files?: string[];
+  logs?: string[];
 }
 
-export interface PastFlowDoc {
+export interface PastFlow {
   index: number;
   name: string;
   file: string;
-  status: "passed" | "failed" | "crashed" | "hung" | "error";
+  status?: "passed" | "failed" | "crashed" | "hung" | "error";
   durationMs: number;
-  steps: PastStepDoc[];
+  failure?: Failure;
+  steps: PastStep[];
 }
 
-export interface PastRunDetail extends PastRunSummary {
-  flows: PastFlowDoc[];
+export interface PastRunFull {
+  run: string;
+  rehearse: string;
+  platform: string;
+  flows: PastFlow[];
 }
 
-export interface FlakyStepSummary {
-  flowFile: string;
-  flowName: string;
-  stepText: string;
-  passCount: number;
-  failCount: number;
-  flakinessPct: number;
-  lastError?: string;
-  recentStatuses: Array<"passed" | "failed">;
+export interface FlakyStep {
+  file: string;
+  flow: string;
+  platform: string;
+  step: number[];
+  text: string;
+  passed: number;
+  failed: number;
+  failure: string | null;
+  /** The oldest first: whether it passed. */
+  results: boolean[];
 }

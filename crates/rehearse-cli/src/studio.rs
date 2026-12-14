@@ -68,8 +68,9 @@ fn flow_file(base: &Path, path: &str) -> Result<PathBuf, String> {
         return Err(format!("`{path}` can't be a flow's file: it is a .yaml in the workspace's folder"));
     }
     let file = base.join(p);
-    // The nearest part that exists, with its links followed, must still be inside.
-    let real = |p: &Path| p.ancestors().find_map(|a| a.canonicalize().ok());
+    // The nearest part that is there at all, with its links followed, must still be
+    // inside. A link that leads nowhere yet is there: writing through it would make a file where it points.
+    let real = |p: &Path| p.ancestors().find(|a| a.symlink_metadata().is_ok()).and_then(|a| a.canonicalize().ok());
     match (base.canonicalize(), real(&file)) {
         (Ok(base), Some(at)) if at.starts_with(&base) => Ok(file),
         _ => Err(format!("`{path}` leads out of the workspace")),
@@ -319,6 +320,8 @@ mod tests {
             assert!(flow_file(&base, "out/secret.yaml").is_err(), "through a linked folder");
             assert!(flow_file(&base, "out/new.yaml").is_err());
             assert!(flow_file(&base, "flows/link.yaml").is_err(), "a linked file");
+            std::os::unix::fs::symlink(root.path().join("not-yet.yaml"), base.join("flows/later.yaml")).unwrap();
+            assert!(flow_file(&base, "flows/later.yaml").is_err(), "a link to a file not there yet");
         }
     }
 

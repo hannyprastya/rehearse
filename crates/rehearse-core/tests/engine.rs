@@ -946,6 +946,8 @@ async fn a_sessions_secrets_are_masked_for_a_client_and_for_a_model() {
         assert_eq!(own.status, StepStatus::Passed, "its own, as often as it likes");
     }
     assert_eq!(s.vars().await.unwrap()["greeting"], "pin is ***");
+    s.step(step("read: { id: signIn, as: button }")).await.unwrap();
+    assert!(s.step_for_model(step("read: { id: signIn, as: button }")).await.is_err(), "a person's now");
     s.stop().await;
 }
 

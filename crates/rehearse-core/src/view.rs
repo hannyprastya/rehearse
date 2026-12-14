@@ -330,6 +330,7 @@ pub fn changes(before: &[String], after: &[String]) -> Vec<String> {
 pub fn selector_for(e: &Element, tree: &Tree, cx: MatchCx<'_>) -> Selector {
     let mut tries: Vec<Selector> = Vec::new();
     let plain = |s: &str| !(s.contains("${") || s.len() >= 2 && s.starts_with('/') && s.ends_with('/'));
+    let role = e.role.clone().filter(|r| plain(r));
     if let Some(id) = e.id.as_ref().filter(|i| plain(i)) {
         tries.push(Selector { id: Some(Text(id.clone())), ..Selector::default() });
     }
@@ -343,11 +344,11 @@ pub fn selector_for(e: &Element, tree: &Tree, cx: MatchCx<'_>) -> Selector {
         tries.push(Selector { text: Some(TextMatch(Text(first.clone()))), ..Selector::default() });
         tries.push(Selector {
             text: Some(TextMatch(Text(first))),
-            role: e.role.clone().map(Text),
+            role: role.clone().map(Text),
             ..Selector::default()
         });
     }
-    if let Some(r) = e.role.as_ref().filter(|r| plain(r)) {
+    if let Some(r) = role {
         tries.push(Selector { role: Some(Text(r.clone())), ..Selector::default() });
     }
     for s in &tries {
@@ -472,6 +473,12 @@ mod tests {
             let s = selector_for(&t.elements[2], &t, cx);
             assert_eq!((s.id, s.text), (None, None), "{words}");
             assert_eq!(s.index, Some(1), "by its role and place");
+            let twice = Tree {
+                elements: vec![el(1, None, words, Some("Pay"), None), el(2, None, words, Some("Pay"), None)],
+                settled: true,
+            };
+            let s = selector_for(&twice.elements[1], &twice, cx);
+            assert_eq!((s.role, s.index), (None, Some(1)), "a role is the app's word too");
         }
     }
 

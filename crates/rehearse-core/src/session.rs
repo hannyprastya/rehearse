@@ -209,13 +209,12 @@ struct State {
 
 /// Whether a model may take this step now. A variable the flow or a person's
 /// step made is not a model's to change: later steps act on what it holds.
-fn for_itself(run: &FlowRun<'_>, state: &mut State, step: &Step) -> Result<(), String> {
+fn for_itself(run: &FlowRun<'_>, state: &State, step: &Step) -> Result<(), String> {
     crate::assist::allowed(step)?;
     if let Some(name) = crate::assist::reads_into(step) {
         if run.vars.get(name).is_some() && !state.by_model.contains(name) {
             return Err(format!("`{name}` is already a variable: a model may read only into a new one"));
         }
-        state.by_model.insert(name.to_string());
     }
     Ok(())
 }
@@ -266,11 +265,25 @@ async fn run_session(
                             break;
                         }
                         Command::Step(step, reply) => {
-                            let _ = reply.send(Ok(take(&mut run, &mut state, *step).await));
+                            let before = run.vars.all().clone();
+                            let into = crate::assist::reads_into(&step).map(String::from);
+                            let report = take(&mut run, &mut state, *step).await;
+                            // A variable a person's step gave a value is the person's from then on.
+                            state.by_model.retain(|n| Some(n) != into.as_ref() && run.vars.get(n) == before.get(n));
+                            let _ = reply.send(Ok(report));
                         }
                         Command::ModelStep(step, reply) => {
-                            let _ = reply.send(match for_itself(&run, &mut state, &step) {
-                                Ok(()) => Ok(take(&mut run, &mut state, *step).await),
+                            let _ = reply.send(match for_itself(&run, &state, &step) {
+                                Ok(()) => {
+                                    let report = take(&mut run, &mut state, *step.clone()).await;
+                                    if let Some(name) = crate::assist::reads_into(&step) {
+                                        // Its own only once it holds what the model read.
+                                        if report.status == StepStatus::Passed {
+                                            state.by_model.insert(name.to_string());
+                                        }
+                                    }
+                                    Ok(report)
+                                }
                                 Err(e) => Err(fail(ErrorCode::Unsupported, e)),
                             });
                         }
