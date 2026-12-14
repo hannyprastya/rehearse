@@ -212,6 +212,8 @@ async fn where_agents_may_not_act_one_can_look_and_run_what_the_tags_let_run() {
     let given = format!("{APP}tags: [smoke]\nsteps:\n  - tap: {{ id: signIn }}\n");
     let (err, out, _) = c.tool("run_flow", json!({ "yaml": given })).await;
     assert!(err && out.contains("agents: false"), "a flow of its own is a step of its own: {out}");
+    let (err, out, _) = c.tool("start_app", json!({ "yaml": APP })).await;
+    assert!(err && out.contains("agents: false"), "nor an app of its own: {out}");
     assert!(device.log().is_empty(), "no app was started: {:?}", device.log());
     let (err, out, _) = c.tool("run_flow", json!({ "path": "smoke.yaml" })).await;
     assert!(!err, "{out}");

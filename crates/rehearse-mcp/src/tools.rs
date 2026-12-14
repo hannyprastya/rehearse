@@ -169,6 +169,7 @@ impl Server {
                 Ok(f) => return failed(format!("`{path}` holds {} flows: name one file", f.len())),
                 Err(e) => return failed(e),
             },
+            (None, Some(_)) if !self.bench.agents() => return failed(LOOK_ONLY),
             (None, Some(yaml)) => match flow_from_yaml(&*self.bench, yaml) {
                 Err(e) => return failed(e),
                 Ok(flow) if starts_programs(&flow) && !self.allow_commands => return failed(REFUSED),

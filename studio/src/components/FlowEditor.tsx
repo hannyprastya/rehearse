@@ -143,6 +143,12 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         </div>
       )}
 
+      {studio.leftOut && (
+        <div className="shrink-0 border-t border-border bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          This flow is left out: {studio.leftOut}. You can still click steps one at a time.
+        </div>
+      )}
+
       <div className="max-h-[38%] shrink-0 overflow-y-auto border-t border-border bg-muted/30 p-2">
         {steps.length === 0 ? (
           <div className="px-1.5 py-1 text-xs text-muted-foreground">
@@ -186,9 +192,9 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
                       variant="ghost"
                       size="icon"
                       className="h-6 w-6"
-                      disabled={studio.busy}
+                      disabled={studio.busy || studio.leftOut !== null}
                       onClick={() => studio.runTo(s.index)}
-                      title="Start afresh, and run to here"
+                      title={studio.leftOut ?? "Start afresh, and run to here"}
                     >
                       <SkipForward className="h-3 w-3" />
                     </Button>

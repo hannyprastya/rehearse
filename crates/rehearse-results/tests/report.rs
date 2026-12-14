@@ -188,7 +188,8 @@ fn junit_counts_and_escapes() {
     // The suite's name, and a flow's properties, escaped.
     assert!(x.contains("<testsuite name=\"Shop &amp; team\""), "{x}");
     assert!(x.contains("<property name=\"ticket\" value=\"PAY-12 &lt;x&gt;\"/>"), "{x}");
-    assert_eq!(x.matches("<properties>").count(), 1, "only the flow that has them: {x}");
+    assert_eq!(x.matches("name=\"ticket\"").count(), 1, "only the flow that has it: {x}");
+    assert_eq!(x.matches("<property name=\"environment\" value=\"stg\"/>").count(), 2, "where each ran: {x}");
 }
 
 #[test]

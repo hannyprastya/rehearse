@@ -40,6 +40,7 @@ export function demoClient(): StudioClient {
   const versions = new Map<string, number>();
   const version = (path: string) => String(versions.get(path) ?? 0);
   let on = true;
+  let environment = "dev";
   let tell: (e: FeedEvent) => void = () => {};
   let id = 0;
   const line = (l: Old.LogEntry): LogLine => ({
@@ -57,7 +58,8 @@ export function demoClient(): StudioClient {
       return {
         version: "demo",
         flows: i.flows,
-        session: on ? { state: "running", flow: i.activeFlow, apps: ["till"], platform: "android" } : { state: "none" },
+        environments: { all: ["dev", "stg"].map((name) => ({ name, agents: true, file: null })), chosen: environment },
+        session: on ? { state: "running", flow: i.activeFlow, apps: ["till"], platform: "android", environment, agents: true } : { state: "none" },
         ai: { provider: "demo", model: "made-up answers", problem: null, busy: false },
       };
     },
@@ -77,8 +79,12 @@ export function demoClient(): StudioClient {
       versions.set(path, Number(version(path)) + 1);
       return version(path);
     },
-    checkFlow: async (yaml) => till.checkFlow(yaml).map((d) => ({ line: d.line, step: null, message: d.message })),
+    checkFlow: async (yaml) => ({
+      problems: till.checkFlow(yaml).map((d) => ({ line: d.line, step: null, message: d.message })),
+      leftOut: null,
+    }),
     workspace: async () => ({
+      files: ["rehearse.yaml"],
       path: "rehearse.yaml",
       yaml: "name: demo\nflows: [flows/*.yaml]\n",
       version: "0",
@@ -86,6 +92,9 @@ export function demoClient(): StudioClient {
     }),
     saveWorkspace: async () => "0",
     checkWorkspace: async () => [],
+    chooseEnvironment: async (name) => {
+      environment = name;
+    },
     startSession: async () => {
       await till.restart();
       on = true;

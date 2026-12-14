@@ -65,7 +65,15 @@ export interface StepReport {
 export type SessionState =
   | { state: "none" }
   | { state: "starting"; flow: string }
-  | { state: "running"; flow: string; apps: string[]; platform: string }
+  | {
+      state: "running";
+      flow: string;
+      apps: string[];
+      platform: string;
+      environment: string | null;
+      /** Whether an agent may take steps there. */
+      agents: boolean;
+    }
   | { state: "failed"; flow: string; failure: Failure }
   | { state: "ended"; flow: string };
 
@@ -77,10 +85,17 @@ export interface AiInfo {
   busy: boolean;
 }
 
+export interface Environments {
+  all: Array<{ name: string; agents: boolean; /** The file of its own it has, if any. */ file: string | null }>;
+  /** The one the app starts in; none when there are several and none was chosen. */
+  chosen: string | null;
+}
+
 export interface StudioInfo {
   version: string;
   session: SessionState;
   flows: string[];
+  environments: Environments;
   ai: AiInfo;
 }
 
@@ -90,8 +105,10 @@ export interface FlowText {
   version: string;
 }
 
-/** The workspace's own file. */
+/** A file the workspace is written in: its own, or an environment's. */
 export interface WorkspaceFile {
+  /** All of them, its own first. */
+  files: string[];
   path: string;
   /** Its text; `null` when there is no such file yet. */
   yaml: string | null;
@@ -104,6 +121,12 @@ export interface Problem {
   line: number | null;
   step: number | null;
   message: string;
+}
+
+export interface Checked {
+  problems: Problem[];
+  /** Why the flow does not run in the environment chosen, by its tags, when it does not. */
+  leftOut: string | null;
 }
 
 export interface Words {
@@ -160,6 +183,7 @@ export interface PastRun {
   durationMs: number;
   files: string[];
   session: boolean;
+  environment?: string;
 }
 
 export interface PastStep {
@@ -198,6 +222,7 @@ export interface FlakyStep {
   file: string;
   flow: string;
   platform: string;
+  environment?: string;
   step: number[];
   text: string;
   passed: number;

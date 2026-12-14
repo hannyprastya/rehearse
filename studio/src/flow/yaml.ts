@@ -177,3 +177,34 @@ export function addSetting(text: string, name: string, written: string): { text:
 export function hasKey(text: string, name: string): boolean {
   return section(text, name) !== null;
 }
+
+/**
+ * The workspace's text with another environment under `environments:`, after those there: a copy
+ * of the first (`dev`, most often), for the person to change, so that no variable is forgotten.
+ */
+export function addEnvironment(text: string, name: string): string {
+  const fresh = (pad: string) => `${pad}${name}:\n${pad}  vars:\n${pad}    site: https://example.com`;
+  const at = section(text, "environments");
+  if (!at) {
+    const before = text.trimEnd();
+    return `${before}${before ? "\n" : ""}environments:\n${fresh("  ")}\n`;
+  }
+  if (at.value?.name === "BlockMapping") {
+    const pairs = childrenOf(at.value, "Pair");
+    const [first, last] = [pairs.at(0), pairs.at(-1)];
+    const key = first?.getChild("Key");
+    if (first && last && key) {
+      const pad = " ".repeat(column(text, last.from));
+      const copy = `${pad}${name}${text.slice(key.to, first.to).trimEnd()}`;
+      const end = last.from + text.slice(last.from, last.to).trimEnd().length;
+      const line = text.indexOf("\n", end);
+      const put = line === -1 ? text.length : line;
+      return `${text.slice(0, put)}\n${copy}${text.slice(put)}`;
+    }
+  }
+  if (at.value?.name === "FlowMapping" && text.slice(at.value.from + 1, at.value.to - 1).trim()) {
+    throw new Error("The environments are written on one line, in { }. Put each on a line of its own to add another.");
+  }
+  const colon = text.indexOf(":", at.from) + 1;
+  return `${text.slice(0, colon)}\n${fresh("  ")}${text.slice(at.value ? at.value.to : colon)}`;
+}

@@ -470,16 +470,46 @@ output: rehearse-results
 timeouts: { step: 10s, settle: 2s, launch: 30s, ready: 30s, command: 5m }
 screenshots: all                    # or failures, or none
 failOnAppError: false
-includeTags: [smoke]
-excludeTags: [slow]
+tags: { include: [smoke], exclude: [slow] }   # which flows run
+environment: dev                    # used when none is asked for (see Environments)
 platform: android                   # when more than one could run a flow here; `--platform` wins
 ```
 
 - A flow names a workspace app (`app: till`, or `apps: { manager: till, staff: staff }`), or describes its own. A name the workspace doesn't have is refused, with the names it has.
 - The workspace's `setup:` runs before each flow's own, and is stopped at each flow's end with it, since each flow starts fresh. Its `reverse:` ports join the flow's.
 - A flow's `vars` add to the workspace's; where both name the same variable, the flow's wins.
-- **Tags.** A flow's `tags:` choose what runs: `rehearse test --include-tags smoke --exclude-tags slow`, over the workspace's `includeTags:` and `excludeTags:`.
+- **Tags.** A flow's `tags:` choose what runs: `rehearse test --include-tags smoke --exclude-tags slow`, over the workspace's `tags: { include, exclude }`. A flow left out is said, with why.
 - With no workspace file, a flow that describes everything itself still runs. Unknown keys are refused, by name.
+
+### Environments
+
+The same flows run on `dev`, `stg`, `prod` or wherever else. What differs there is an environment, written in `rehearse.yaml`:
+
+```yaml
+environment: dev                    # used when none is asked for
+apps:
+  shop: { web: "${site}", driver: outside }
+env: [DEV_PASSWORD, PROD_PASSWORD]
+secrets: [password]
+environments:
+  dev:
+    vars: { site: https://shop.dev.example/, password: "${env.DEV_PASSWORD}" }
+  prod:
+    vars: { site: https://shop.example/, password: "${env.PROD_PASSWORD}" }
+    tags: { include: [smoke] }      # which flows run there
+    agents: false                   # an agent may look there, and not act
+```
+
+or each in a file of its own beside it, `rehearse.prod.yaml`, holding what is under its name above. A project may have some each way. One name in both is refused, so a value's place is always plain; they are never merged.
+
+- **Its variables** lie over the workspace's, and a flow's and `--var` over those. An environment holds nothing else that differs: an app's address and its builds (`web`, `windows`, `macos`, `linux`, `android`'s `apk` and `package`, `ios`'s `app` and `bundle`) may be written with `${…}`, so a variable is enough. `data:` may not: those folders are deleted, so they are written out in full.
+- **Which one:** `--environment` (`-e`), else `REHEARSE_ENVIRONMENT`, else the workspace's `environment:`, else the only one. With several and none chosen a command stops and names them. A flow reads its name as `${rehearse.environment}`, empty when the workspace has none.
+- **Its tags** only narrow: a flow runs when both the environment's tags and the workspace's (or the command's) let it. Naming the file, or asking for other tags, does not get it run. The names are the project's own; Rehearse knows none for production.
+- **`agents: false`** refuses steps from what may be an agent: Studio's, MCP's `step`, and `rehearse do`, which can't tell an agent in a shell from a person. MCP can then also start and run only the workspace's own flows. Looking (`tree`, `screenshot`) goes on, and a person clicks on in Studio.
+- **In the results:** the environment is in `run.json`, `events.jsonl`, `junit.xml` (a property of each test) and the report; Studio counts a flaky step apart in each.
+- **`rehearse check`** says when one environment lacks a variable that another has and the workspace gives no value for.
+
+All of this keeps from accidents, not from someone who means to: who can edit these files can change them. What an account may do on production is for production to limit.
 
 ## The Runner
 
@@ -487,7 +517,7 @@ platform: android                   # when more than one could run a flow here; 
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--environment` (`-e`), `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
 | `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video`, `--guides <folder>` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
@@ -495,16 +525,16 @@ platform: android                   # when more than one could run a flow here; 
 | `rehearse devices restore` | Puts back what runs that were killed left on attached devices: a lock, animations, airplane mode |
 | `rehearse devices start [name]` | Boots an Android emulator (the one named, else the first the SDK has) and waits until Android has started, then prints its serial. `--create` makes one, named `rehearse`, from the newest system image installed when there is none; `--headless` gives it no window; `--read-only` keeps nothing, so several copies of one emulator run side by side (for `--shards`) |
 | `rehearse inspect <flow>` | Starts the app, prints its tree, then what changes while you use it, until Ctrl-C: for writing a flow by hand |
-| `rehearse studio [flow]` | Opens Studio in the browser (see Studio), until Ctrl-C. Takes `--platform`, `--var`, `--workspace`, `--output`, `--no-open` (print the link only) |
-| `rehearse session start <flow>` | Starts a session from a flow's apps, devices and setup (not its steps), and leaves it running. Takes `--platform`, `--var`, `--workspace`, `--output` |
+| `rehearse studio [flow]` | Opens Studio in the browser (see Studio), until Ctrl-C. Takes `--environment`, `--platform`, `--var`, `--workspace`, `--output`, `--no-open` (print the link only) |
+| `rehearse session start <flow>` | Starts a session from a flow's apps, devices and setup (not its steps), and leaves it running. Takes `--environment`, `--platform`, `--var`, `--workspace`, `--output` |
 | `rehearse session stop`, `rehearse session list` | Ends a session; lists those running for the workspace |
 | `rehearse do '<step>'` | Takes any flow step in the session, as YAML; `--app` sets its `on:` |
 | `rehearse <verb> …` | A step's short form: `rehearse tap e12` is `rehearse do 'tap: { ref: e12 }'`; `rehearse setText e3 1234`, `rehearse read e5 code`, `rehearse key enter`, `rehearse tap '{ id: pay }'` |
 | `rehearse tree [app]` | The session's tree, one line per element with its ref; `rehearse tree system` for the device's own screens |
 | `rehearse screenshot` | A picture of the session's app (`--device` for the whole screen), into the session's results or `--out` |
 | `rehearse steps` | The session's steps that passed, as a flow (`--out` to write it) |
-| `rehearse mcp` | The MCP server, over stdin and stdout (see Agents). Takes `--allow-commands`, `--var`, `--workspace`, `--output` |
-| `rehearse schema [flow|steps|workspace]` | A JSON Schema, for editors and agents: `schema/*.json` in the repo, made by `cargo xtask schema` and checked against the code by `cargo xtask check` |
+| `rehearse mcp` | The MCP server, over stdin and stdout (see Agents). Takes `--environment`, `--allow-commands`, `--var`, `--workspace`, `--output` |
+| `rehearse schema [flow|steps|workspace|environment]` | A JSON Schema, for editors and agents: `schema/*.json` in the repo, made by `cargo xtask schema` and checked against the code by `cargo xtask check` |
 | `rehearse help --json` | Every command and its options, as JSON, from the same definitions the parser uses |
 
 Each takes `--json`: `test` prints its events as JSON Lines, as `events.jsonl` holds them; the others print their answer as JSON. A session command finds its session by `--session <id>`, else `REHEARSE_SESSION`, else the only one running for the workspace.
@@ -535,6 +565,7 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **Beside them:** the tree, the log, the variables (secrets masked), and the model.
 - **Past runs**, from their `run.json`: each step with its screen, log and tree, and the steps that pass only sometimes, which are those whose result went back and forth over the last 100 runs. One that began to fail, or was fixed, changed once and is not among them. A session's steps were taken by hand, so they count in neither.
 - **Settings:** the workspace's own file, `rehearse.yaml`, as YAML, beside a list of every setting with what it is for; a click adds one to start from. It is checked as it is typed, and one that can't be read is not saved. Studio goes by the file as it is on the disk, so an edit made in another editor counts too; the app that runs goes by the settings it was started with until it is started again.
+- **Environments:** where the workspace has any, a menu switches between them. The app starts again there if it was running, after a question when steps are; a flow not saved stays as it is. Where the environment's tags leave the open flow out, Run all is off and says why, and single steps can still be clicked. Settings has a tab for each file, and adds an environment as a copy of the first.
 - **With another at work.** The open flow is read again every two seconds, so what an editor or an agent writes shows at once, unless the person has changes not saved. With Claude Code in a terminal beside it, steps it takes (`rehearse do`) are seen on the screen and in the log, and the flow it writes appears as it is saved. No key is needed for that: the model is Claude Code's own.
 - **The session** is one like any other: `rehearse tree` and `rehearse do` reach it, and `rehearse test` ends it first, which the page says. It has no idle limit. Ctrl-C ends it and puts the device back.
 

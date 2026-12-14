@@ -34,7 +34,8 @@ export function AiPanel({ studio }: { studio: Studio }) {
     );
   }
 
-  const able = studio.running && !thinking && !studio.busy;
+  const barred = mode === "agent" && !studio.agents;
+  const able = studio.running && !thinking && !studio.busy && !barred;
 
   function submit(text: string) {
     if (!text.trim() || !able) return;
@@ -62,6 +63,11 @@ export function AiPanel({ studio }: { studio: Studio }) {
       <div className="shrink-0 border-b border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
         Each message sends this screen and the flow to {ai?.provider}, with secrets covered.
         {mode === "agent" && " The agent runs steps on the app by itself, and adds those that pass to the flow."}
+        {barred && (
+          <div className="mt-1 font-medium text-amber-700 dark:text-amber-300">
+            The agent is off in this environment: it has `agents: false`.
+          </div>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
@@ -143,7 +149,7 @@ export function AiPanel({ studio }: { studio: Studio }) {
       >
         <Input
           value={input}
-          disabled={!studio.running || agentBusy}
+          disabled={!studio.running || agentBusy || barred}
           onChange={(e) => setInput(e.target.value)}
           placeholder={!studio.running ? "Start the app first" : mode === "agent" ? "A goal for the agent" : "Ask about this screen"}
         />

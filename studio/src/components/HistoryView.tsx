@@ -110,20 +110,21 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
                   )}
                 </div>
                 <div className="mt-1 text-muted-foreground">
+                  {r.environment && `${r.environment}, `}
                   {r.platform}, {seconds(r.durationMs)}
                 </div>
               </button>
             ))}
             {flaky.length > 0 && <div className="pt-3 text-xs font-medium">Steps that pass only sometimes</div>}
             {flaky.map((f) => (
-              <div key={`${f.file}${f.platform}${f.step.join(".")}${f.text}`} className="rounded-lg border border-border p-2.5 text-xs">
+              <div key={`${f.file}${f.platform}${f.environment}${f.step.join(".")}${f.text}`} className="rounded-lg border border-border p-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-xs font-medium">{f.flow}</span>
                   {openFlow(f.file)}
                 </div>
                 <div className="mt-1 break-words font-mono">{f.text}</div>
                 <div className="mt-1 text-muted-foreground">
-                  On {f.platform}, failed {f.failed} of {f.failed + f.passed} times
+                  On {f.environment ? `${f.environment}, ${f.platform}` : f.platform}, failed {f.failed} of {f.failed + f.passed} times
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {f.results.slice(-24).map((ok, i) => (

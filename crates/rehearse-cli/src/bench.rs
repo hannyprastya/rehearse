@@ -9,7 +9,7 @@ use rehearse_core::{Bus, FlowSource};
 use rehearse_flow::Workspace;
 use rehearse_mcp::{Opened, Workbench};
 
-use crate::prep;
+use crate::{find, prep};
 
 #[derive(Debug)]
 pub struct Bench {
@@ -19,11 +19,29 @@ pub struct Bench {
     pub vars: BTreeMap<String, String>,
 }
 
+impl Bench {
+    /// The paths asked for, from the workspace's folder. Where agents may not act, only those of
+    /// the workspace's own flows: another file would be the agent's own say in what runs.
+    fn asked(&self, paths: &[String]) -> Result<Vec<PathBuf>, String> {
+        let paths: Vec<PathBuf> = paths.iter().map(|p| self.base.join(p)).collect();
+        if self.ws.agents() || paths.is_empty() {
+            return Ok(paths);
+        }
+        let real = |p: &PathBuf| p.canonicalize().map_err(|e| format!("{}: {e}", p.display()));
+        let own = find::flow_files(&[], &self.ws, &self.base)?.iter().map(real).collect::<Result<Vec<_>, _>>()?;
+        for f in find::flow_files(&paths, &self.ws, &self.base)? {
+            if !own.contains(&real(&f)?) {
+                return Err(format!("{}: with `agents: false` only the workspace's own flows are read", f.display()));
+            }
+        }
+        Ok(paths)
+    }
+}
+
 #[async_trait]
 impl Workbench for Bench {
     fn read_flows(&self, paths: &[String]) -> Result<Vec<FlowSource>, String> {
-        let paths: Vec<PathBuf> = paths.iter().map(|p| self.base.join(p)).collect();
-        prep::all_flows(&paths, &self.ws, &self.base)
+        prep::all_flows(&self.asked(paths)?, &self.ws, &self.base)
     }
 
     fn flows_to_run(&self, paths: &[String], tags: &[String]) -> Result<(Vec<FlowSource>, Vec<String>), String> {
@@ -31,8 +49,7 @@ impl Workbench for Bench {
         if !tags.is_empty() {
             ws.tags.include = tags.to_vec();
         }
-        let paths: Vec<PathBuf> = paths.iter().map(|p| self.base.join(p)).collect();
-        let found = prep::flows(&paths, &ws, &self.base)?;
+        let found = prep::flows(&self.asked(paths)?, &ws, &self.base)?;
         let said = found.said();
         Ok((found.flows, said))
     }
@@ -73,5 +90,37 @@ impl Workbench for Bench {
             out.push(format!("ios: {} ({})", s.udid(), s.name()));
         }
         out
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_agents_may_not_act_only_the_workspaces_own_flows_are_read() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("ws");
+        std::fs::create_dir_all(base.join("flows")).unwrap();
+        let flow = "name: x\napp: { web: http://localhost }\nsteps:\n  - wait: 1ms\n";
+        for f in [base.join("flows/a.yaml"), base.join("other.yaml"), root.path().join("out.yaml")] {
+            std::fs::write(f, flow).unwrap();
+        }
+        let ws = Workspace::from_yaml("environments: { prod: { agents: false }, dev: {} }").unwrap();
+        let bench = |name: &str| Bench {
+            ws: ws.clone().in_environment(name).unwrap(),
+            base: base.clone(),
+            output: base.join("out"),
+            vars: BTreeMap::new(),
+        };
+        let given = |p: &str| vec![p.to_string()];
+        assert_eq!(bench("prod").read_flows(&given("flows/a.yaml")).unwrap().len(), 1);
+        assert_eq!(bench("prod").flows_to_run(&[], &[]).unwrap().0.len(), 1);
+        for no in ["other.yaml", "../out.yaml", "."] {
+            assert!(bench("prod").flows_to_run(&given(no), &[]).is_err(), "{no}");
+            assert!(bench("prod").read_flows(&given(no)).is_err(), "{no}");
+        }
+        assert_eq!(bench("dev").read_flows(&given("../out.yaml")).unwrap().len(), 1, "elsewhere as ever");
     }
 }
