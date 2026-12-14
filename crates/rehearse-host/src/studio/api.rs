@@ -83,7 +83,8 @@ fn info(studio: &Studio) -> Value {
         "session": session,
         "flows": studio.bench.flows(),
         "ai": {
-            "provider": provider,
+            // Where the screen goes: to another's address, when the workspace gives one.
+            "provider": spec.as_ref().and_then(|s| s.url.clone()).unwrap_or(provider),
             "model": model,
             "problem": Assistant::new(spec.as_ref()).err(),
             "busy": studio.agent.busy(),
