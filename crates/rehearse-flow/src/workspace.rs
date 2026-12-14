@@ -309,6 +309,28 @@ mod tests {
     }
 }
 
+/// A model's key, read from outside the file. It is never written, nor shown when printed.
+#[derive(Clone, PartialEq)]
+pub struct Key(String);
+
+impl Key {
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for Key {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
 /// Whose model `ai:` steps ask, and how to reach it. There is no Rehearse
 /// service: the picture and the tree go to this provider, and nobody else.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -329,6 +351,9 @@ pub struct AiSpec {
     /// server's paths start from, `/v1` included: `http://localhost:11434/v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The key, from a `.env` beside the workspace: for when the environment has none.
+    #[serde(skip)]
+    pub key: Option<Key>,
 }
 
 impl AiSpec {
@@ -336,6 +361,12 @@ impl AiSpec {
     pub const MODEL: &str = "claude-opus-5-5";
     pub const KEY_ENV: &str = "ANTHROPIC_API_KEY";
     pub const URL: &str = "https://api.anthropic.com";
+
+    /// The environment variable the key is read from.
+    pub fn key_var(&self) -> String {
+        let usual = if self.provider.as_deref() == Some("openai") { "OPENAI_API_KEY" } else { Self::KEY_ENV };
+        self.key_env.clone().unwrap_or_else(|| usual.into())
+    }
 
     pub fn check(&self) -> Result<(), String> {
         if let Some(p) = &self.provider {

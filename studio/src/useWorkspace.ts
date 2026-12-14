@@ -163,7 +163,7 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
         setDocs((all) => ({ ...all, [main]: { ...all[main], text } }));
         setFile(main);
         const variable = text.match(new RegExp(`\\b${name}: "\\$\\{env\\.(\\w+)\\}"`))?.[1] ?? name.toUpperCase();
-        setNotice({ kind: "info", text: `Save this, then set ${variable} in the terminal where you run \`rehearse\`.` });
+        setNotice({ kind: "info", text: `Save this, then put ${variable}=… in a .env file beside rehearse.yaml, kept out of git, or set it in the terminal where you run \`rehearse\`.` });
       } catch (e) {
         fail(e);
       }
