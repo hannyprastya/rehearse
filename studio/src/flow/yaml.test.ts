@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { addEnvironment, addSetting, addStep, hasKey, newFlow, stepsOf, withArgument, writeStep } from "./yaml";
+import {
+  addEnvironment,
+  addSecret,
+  addSetting,
+  addStep,
+  hasKey,
+  hasSelector,
+  insertStep,
+  moveStep,
+  newFlow,
+  removeSteps,
+  replaceStep,
+  stepsFile,
+  stepsOf,
+  withArgument,
+  withSelector,
+  writeStep,
+} from "./yaml";
 
 const FLOW = `# a comment
 name: Sign in
@@ -83,10 +100,12 @@ describe("writeStep", () => {
     expect(writeStep({ tap: { id: "pay" } })).toBe("tap: { id: pay }");
     expect(writeStep({ setText: { id: "pin", to: "1234" } })).toBe('setText: { id: pin, to: "1234" }');
     expect(writeStep({ see: { text: "Total: 5" }, on: "till", timeout: "20s" })).toBe(
-      'on: till\nsee: { text: "Total: 5" }\ntimeout: "20s"',
+      'on: till\nsee: { text: "Total: 5" }\ntimeout: 20s',
     );
     expect(writeStep({ see: { text: "no", index: 1 } })).toBe('see: { text: "no", index: 1 }');
     expect(writeStep({ system: { tap: { text: "Allow" } } })).toBe("system: { tap: { text: Allow } }");
+    expect(writeStep({ read: { as: "total", id: "sum" } })).toBe("read: { id: sum, as: total }");
+    expect(writeStep({ window: { height: 2, width: 1 } })).toBe("window: { width: 1, height: 2 }");
     expect(writeStep({ hideKeyboard: null })).toBe("hideKeyboard:");
     expect(writeStep({ see: { text: 'say "hi"\n- x' } })).toBe('see: { text: "say \\"hi\\"\\n- x" }');
   });
@@ -131,5 +150,55 @@ describe("addEnvironment", () => {
     expect(addEnvironment("environments: {}\n", "dev")).toBe(first);
     expect(addEnvironment("environments:\n", "dev")).toBe(first);
     expect(() => addEnvironment("environments: { a: {} }\n", "dev")).toThrow(/one line/);
+  });
+});
+
+describe("steps rearranged", () => {
+  const T = "name: x\nsteps:\n  # first\n  - a: 1 # beside\n  - b:\n      c: 2\n\n  # third\n  - d: 3\nteardown:\n  - stop:\n";
+  const texts = (t: string) => stepsOf(t).map((s) => s.text.split("\n")[0].replace(/ #.*/, ""));
+
+  it("moves a step with its comments, and back to just what it was", () => {
+    const moved = moveStep(T, 2, 0);
+    expect(texts(moved)).toEqual(["d: 3", "a: 1", "b:"]);
+    expect(moved).toContain("# third\n  - d: 3\n  # first\n  - a: 1 # beside");
+    expect(moveStep(moved, 0, 2)).toBe(T);
+    expect(moved.endsWith("teardown:\n  - stop:\n")).toBe(true);
+  });
+
+  it("removes, inserts and writes anew, and leaves the rest alone", () => {
+    expect(texts(removeSteps(T, 0, 1))).toEqual(["d: 3"]);
+    expect(removeSteps(T, 0, 2)).toBe("name: x\nsteps:\nteardown:\n  - stop:\n");
+    expect(texts(insertStep(T, 1, "n: 1\ntimeout: 5s"))).toEqual(["a: 1", "n: 1", "b:", "d: 3"]);
+    expect(insertStep(T, 3, "n: 1")).toContain("  - d: 3\n  - n: 1\nteardown:");
+    expect(replaceStep(T, 0, "z: 9\non: till")).toBe(T.replace("a: 1 #", "z: 9\n    on: till #"));
+    expect(texts(moveStep("steps:\n- a: 1\n- b: 2", 1, 0))).toEqual(["b: 2", "a: 1"]);
+    expect(() => removeSteps("name: x\n", 0, 0)).toThrow();
+  });
+
+  it("makes a steps file", () => {
+    expect(stepsFile("Sign in", ["tap: { id: a }", "on: x\ntap: { id: b }"])).toBe(
+      'name: "Sign in"\nsteps:\n  - tap: { id: a }\n  - on: x\n    tap: { id: b }\n',
+    );
+  });
+
+  it("points a step at another element, its own arguments kept", () => {
+    const keys = ["id", "text", "role"];
+    expect(withSelector({ setText: { id: "a", to: "x" } }, { text: "B" }, keys)).toEqual({ setText: { text: "B", to: "x" } });
+    expect(withSelector({ system: { tap: { id: "a" } } }, { id: "b" }, keys)).toEqual({ system: { tap: { id: "b" } } });
+    expect(hasSelector({ wait: "1s" }, keys)).toBe(false);
+  });
+});
+
+describe("addSecret", () => {
+  it("adds it to what there is, however that is written", () => {
+    expect(addSecret("name: x\n", "userPassword")).toBe(
+      'name: x\nenv: [USER_PASSWORD]\nsecrets: [userPassword]\nvars:\n  userPassword: "${env.USER_PASSWORD}"\n',
+    );
+    expect(addSecret("env: [A]\nsecrets:\n  - b\nvars: { c: 1 }\n", "pin")).toBe(
+      'env: [A, PIN]\nsecrets:\n  - b\n  - pin\nvars: { c: 1, pin: "${env.PIN}" }\n',
+    );
+    expect(addSecret("vars:\n  c: 1\nenv: []\nsecrets: [pin]\n", "pin")).toBe(
+      'vars:\n  pin: "${env.PIN}"\n  c: 1\nenv: [PIN]\nsecrets: [pin]\n',
+    );
   });
 });

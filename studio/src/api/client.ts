@@ -27,6 +27,16 @@ export interface StudioClient {
   readFlow(path: string): Promise<FlowText>;
   /** Saves over the version last read, or as a new file when that is `null`; answers with the new version. */
   saveFlow(path: string, yaml: string, version: string | null): Promise<string>;
+  /** Gives a file another place, over no other. */
+  renameFlow(from: string, to: string): Promise<void>;
+  deleteFlow(path: string, version: string): Promise<void>;
+  /** A step's YAML as data; refused, with why, when it is no step. */
+  readStep(yaml: string): Promise<Step>;
+  /** Keeps a secret under a variable's name: in Studio's memory, and nowhere on the disk. */
+  keepSecret(name: string, value: string): Promise<void>;
+  /** Runs flows one after another from a fresh start; `follow` tells how it goes. */
+  runFlows(paths: string[]): Promise<void>;
+  stopFlows(): Promise<void>;
   checkFlow(yaml: string): Promise<Checked>;
   /** A file the workspace is written in: its own, when none is named. */
   workspace(file?: string): Promise<WorkspaceFile>;
@@ -123,6 +133,12 @@ export function live(token: string): StudioClient {
     readFlow: (path) => get(`flow?${q({ path })}`),
     saveFlow: async (path, yaml, version) =>
       (await send<{ version: string }>("PUT", "flow", { path, yaml, version })).version,
+    renameFlow: async (from, to) => void (await send("POST", "flow/rename", { from, to })),
+    deleteFlow: async (path, version) => void (await send("DELETE", `flow?${q({ path, version })}`)),
+    readStep: (yaml) => send("POST", "step/read", { yaml }),
+    keepSecret: async (name, value) => void (await send("PUT", "secret", { name, value })),
+    runFlows: async (paths) => void (await send("POST", "run", { paths })),
+    stopFlows: async () => void (await send("DELETE", "run")),
     checkFlow: (yaml) => send("POST", "flow/check", { yaml }),
     workspace: (file) => get(`workspace?${q({ file })}`),
     saveWorkspace: async (file, yaml, version) =>

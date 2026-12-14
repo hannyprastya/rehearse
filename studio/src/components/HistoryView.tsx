@@ -3,12 +3,15 @@ import { ExternalLink } from "lucide-react";
 import type { StudioClient } from "../api/client";
 import type { FlakyStep, PastRun, PastRunFull, PastStep } from "../api/types";
 import { cn } from "../lib/utils";
+import type { Studio } from "../useStudio";
+import { RunFlows } from "./RunFlows";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
 
 interface Props {
   client: StudioClient;
+  studio: Studio;
   flows: string[];
   onOpenFlow: (path: string) => void;
 }
@@ -19,7 +22,8 @@ const when = (time: string) => {
   return Number.isNaN(d.getTime()) ? time : d.toLocaleString();
 };
 
-export function HistoryView({ client, flows, onOpenFlow }: Props) {
+export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
+  const { batch } = studio;
   const [runs, setRuns] = useState<PastRun[] | null>(null);
   const [flaky, setFlaky] = useState<FlakyStep[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -35,7 +39,8 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
       setFlaky(f);
       setChosen(r.find((x) => !x.session)?.run ?? null);
     }, fail);
-  }, [client]);
+    // Read again once a run started here is over: it is the newest.
+  }, [client, batch?.run]);
 
   useEffect(() => {
     if (!chosen) return;
@@ -76,12 +81,14 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
             ? "Reading past runs…"
             : all === 0
               ? "No runs yet. `rehearse test` adds them here."
-              : `${tests.length} runs: ${passed} of ${all} flows passed (${Math.round((passed / all) * 100)}%).`}
+              : `${tests.length} run${tests.length === 1 ? "" : "s"}: ${passed} of ${all} flows passed (${Math.round((passed / all) * 100)}%).`}
         </span>
         <label className="flex cursor-pointer items-center gap-1.5">
           <input type="checkbox" checked={sessions} onChange={(e) => setSessions(e.target.checked)} /> Show sessions too
         </label>
       </div>
+
+      <RunFlows studio={studio} flows={flows} />
 
       <div className="grid min-h-0 flex-1 grid-cols-[18rem_1fr_minmax(260px,32%)] gap-3">
         <Card className="flex flex-col overflow-hidden">

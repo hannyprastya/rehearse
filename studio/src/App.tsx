@@ -27,12 +27,13 @@ import {
   type ImperativePanelHandle,
 } from "react-resizable-panels";
 import { connect, type StudioClient } from "./api/client";
-import { LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhileRunning } from "./components/Dialogs";
+import { DeleteFlow, FilePath, LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhileRunning } from "./components/Dialogs";
 import { FlowEditor } from "./components/FlowEditor";
 import { HistoryView } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
 import { Separator } from "./components/ui/separator";
 import { SettingsView } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
@@ -83,6 +84,10 @@ function Desk({ client }: { client: StudioClient }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [find, setFind] = useState("");
+  /** What is being done to the open file itself. */
+  const [filing, setFiling] = useState<"rename" | "copy" | "delete" | null>(null);
   const [addingEnvironment, setAddingEnvironment] = useState(false);
   /** The environment to switch to, once the person agrees to stop what runs. */
   const [switching, setSwitching] = useState<string | null>(null);
@@ -141,7 +146,27 @@ function Desk({ client }: { client: StudioClient }) {
   }
 
   const flows = studio.info?.flows ?? [];
-  const listed = path !== null && !flows.includes(path) ? [...flows, path] : flows;
+  const { shared } = studio;
+  const taken = [...flows, ...shared];
+  // One not saved yet is in no list of the server's.
+  const fresh = path !== null && !taken.includes(path) ? [path] : [];
+  const listed = studio.isShared ? flows : [...flows, ...fresh];
+  const sharedListed = studio.isShared ? [...shared, ...fresh] : shared;
+  const named = (f: string) => f.toLowerCase().includes(find.trim().toLowerCase());
+  const entry = (f: string) => (
+    <Entry
+      key={f}
+      on={f === path && view === "studio"}
+      disabled={studio.busy}
+      onClick={() => (f !== path ? openFlow(f) : setView("studio"))}
+    >
+      <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
+      <span className="truncate font-mono text-[0.8125rem]" title={f}>
+        {f.replace(/^flows\//, "")}
+      </span>
+      {f === path && studio.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
+    </Entry>
+  );
   const other = session.state === "running" && path !== null && session.flow !== path ? session.flow : null;
 
   return (
@@ -157,7 +182,7 @@ function Desk({ client }: { client: StudioClient }) {
                 <Wrench className="h-3.5 w-3.5" /> Write a flow
               </Entry>
               <Entry on={view === "runs"} onClick={() => setView("runs")}>
-                <History className="h-3.5 w-3.5" /> Past runs
+                <History className="h-3.5 w-3.5" /> Runs
               </Entry>
               <Entry on={view === "settings"} onClick={() => setView("settings")}>
                 <Settings className="h-3.5 w-3.5" /> Settings
@@ -183,16 +208,19 @@ function Desk({ client }: { client: StudioClient }) {
                   No flows in this workspace. Add one with a `name:`, an `app:` and a step, then load this page again.
                 </div>
               )}
-              {listed.map((f) => (
-                <Entry key={f} on={f === path && view === "studio"} disabled={studio.busy} onClick={() => f !== path ? openFlow(f) : setView("studio")}>
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  <span className="truncate font-mono text-[0.8125rem]" title={f}>
-                    {f.replace(/^flows\//, "")}
-                  </span>
-                  {f === path && studio.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
-                </Entry>
-              ))}
+              {taken.length > 6 && (
+                <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a flow" className="mb-1 h-7 text-xs" />
+              )}
+              {listed.filter(named).map(entry)}
             </div>
+            {sharedListed.length > 0 && (
+              <div className="space-y-0.5">
+                <div className="pl-2 text-xs font-medium text-muted-foreground" title="Steps that flows call with a `flow:` step">
+                  Shared steps
+                </div>
+                {sharedListed.filter(named).map(entry)}
+              </div>
+            )}
           </div>
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border px-3.5 py-2.5 text-xs">
             <span className="truncate text-muted-foreground" title={"flow" in session ? session.flow : undefined}>
@@ -221,8 +249,25 @@ function Desk({ client }: { client: StudioClient }) {
             </Button>
             <Separator orientation="vertical" className="h-4" />
             <span className="truncate font-mono text-sm font-medium">
-              {view === "studio" ? (path ?? "No flow open") : view === "runs" ? "Past runs" : "Settings"}
+              {view === "studio" ? (path ?? "No flow open") : view === "runs" ? "Runs" : "Settings"}
             </span>
+            {view === "studio" && path !== null && (
+              <select
+                aria-label="This file"
+                title="Rename, duplicate or delete this file"
+                value=""
+                disabled={studio.busy}
+                onChange={(e) => setFiling(e.target.value as "rename" | "copy" | "delete")}
+                className="h-7 w-8 shrink-0 cursor-pointer appearance-none rounded-md bg-transparent text-center text-sm hover:bg-accent"
+              >
+                <option value="" hidden>
+                  ⋯
+                </option>
+                {!studio.dirty && <option value="rename">Rename…</option>}
+                <option value="copy">Duplicate…</option>
+                {!studio.dirty && <option value="delete">Delete…</option>}
+              </select>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {environments.length > 0 && (
@@ -258,14 +303,18 @@ function Desk({ client }: { client: StudioClient }) {
                 ) : (
                   <Button
                     size="sm"
-                    disabled={studio.busy || studio.steps.length === 0 || studio.leftOut !== null}
+                    disabled={studio.busy || studio.steps.length === 0 || studio.leftOut !== null || studio.isShared}
                     onClick={() => studio.runTo(studio.steps.length - 1)}
-                    title={studio.leftOut ?? "Start afresh, and run every step"}
+                    title={
+                      studio.isShared
+                        ? "Shared steps run in a flow that calls them"
+                        : (studio.leftOut ?? "Start afresh, and run every step")
+                    }
                   >
                     <Play className="h-3 w-3" /> Run all
                   </Button>
                 )}
-                <Button variant="outline" size="sm" disabled={studio.busy || path === null} onClick={studio.start} title="Start the app afresh, and run no steps">
+                <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh, and run no steps">
                   <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart" : "Start"}
                 </Button>
                 <Button variant="outline" size="sm" disabled={!studio.dirty} onClick={studio.save}>
@@ -306,7 +355,7 @@ function Desk({ client }: { client: StudioClient }) {
             onNewEnvironment={() => setAddingEnvironment(true)}
           />
         ) : view === "runs" ? (
-          <HistoryView client={client} flows={flows} onOpenFlow={openFlow} />
+          <HistoryView client={client} studio={studio} flows={flows} onOpenFlow={openFlow} />
         ) : (
           <main className="flex min-h-0 flex-1 flex-col gap-2 p-3">
             <div className="flex min-h-0 flex-1 gap-2">
@@ -324,6 +373,13 @@ function Desk({ client }: { client: StudioClient }) {
                     selected={selected}
                     onHover={setHovered}
                     onSelect={setSelected}
+                    recording={recording && studio.running}
+                    onRecording={setRecording}
+                    onSecretSetup={(name) => {
+                      studio.dismiss();
+                      setView("settings");
+                      workspace.secret(name);
+                    }}
                     onCollapse={collapse("screen")}
                   />
                 </Panel>
@@ -369,12 +425,36 @@ function Desk({ client }: { client: StudioClient }) {
       {creating && path !== null && (
         <NewFlow
           from={path}
-          flows={listed}
+          flows={[...taken, ...fresh]}
           onClose={() => setCreating(false)}
           onCreate={(name, file) => {
             setCreating(false);
             setView("studio");
             studio.createFlow(name, file);
+          }}
+        />
+      )}
+      {filing === "delete" && path !== null && (
+        <DeleteFlow
+          path={path}
+          onClose={() => setFiling(null)}
+          onDelete={() => {
+            setFiling(null);
+            studio.remove();
+          }}
+        />
+      )}
+      {(filing === "rename" || filing === "copy") && path !== null && (
+        <FilePath
+          title={filing === "rename" ? "Rename" : "Duplicate"}
+          button={filing === "rename" ? "Rename" : "Duplicate"}
+          from={path}
+          taken={[...taken, ...fresh]}
+          onClose={() => setFiling(null)}
+          onDone={(file) => {
+            setFiling(null);
+            if (filing === "rename") studio.rename(file);
+            else studio.copyTo(file);
           }}
         />
       )}
@@ -436,7 +516,11 @@ function NoticeBar({ notice, onClose }: { notice: Notice; onClose: () => void })
   return (
     <div
       role="alert"
-      className="flex shrink-0 items-start gap-3 border-b border-border bg-rose-500/10 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-200"
+      className={cn(
+        // Over the page, so that nothing under the pointer moves as it comes and goes.
+        "fixed top-2 left-1/2 z-50 flex max-h-[50vh] w-[min(44rem,92vw)] -translate-x-1/2 items-start gap-3 overflow-y-auto rounded-lg border bg-popover px-3.5 py-2.5 text-xs shadow-xl",
+        notice.kind === "error" ? "border-rose-500/50 text-rose-800 dark:text-rose-200" : "border-indigo-500/50",
+      )}
     >
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{notice.text}</span>
       {notice.actions?.map((a) => (

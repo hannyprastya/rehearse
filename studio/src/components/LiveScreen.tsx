@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeftClose, Play, RefreshCw, Search, Smartphone } from "lucide-react";
+import { Circle, PanelLeftClose, Play, RefreshCw, Search, Smartphone } from "lucide-react";
+import type { ElementView, Step } from "../api/types";
+import { verbOf } from "../flow/yaml";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
+import { forApp } from "./AddStep";
 import { describe } from "./describe";
 import { ElementSteps } from "./ElementSteps";
 import { Badge } from "./ui/badge";
@@ -16,8 +19,25 @@ interface Props {
   selected: string | null;
   onHover: (ref: string | null) => void;
   onSelect: (ref: string | null) => void;
+  /** Clicks and typing on the screen are steps at once. */
+  recording: boolean;
+  onRecording: (on: boolean) => void;
+  /** Writes in Settings where a secret is read from. */
+  onSecretSetup: (name: string) => void;
   onCollapse?: () => void;
 }
+
+/** The sizes a web page can be shown in: a step of the flow, so it replays in the same one. */
+const SIZES = [
+  { name: "Desktop", width: 1280, height: 900 },
+  { name: "Tablet", width: 820, height: 1180 },
+  { name: "Phone", width: 390, height: 844 },
+];
+
+const verbIn = (s: Step): string => {
+  const v = verbOf(s);
+  return v === "system" ? verbOf(s.system as Step) : v;
+};
 
 /** The size of an element's content, as it changes. */
 function useSize() {
@@ -32,12 +52,22 @@ function useSize() {
   return { ref, size };
 }
 
-export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCollapse }: Props) {
-  const { screen, session } = studio;
+export function LiveScreen({
+  studio,
+  hovered,
+  selected,
+  onHover,
+  onSelect,
+  recording,
+  onRecording,
+  onSecretSetup,
+  onCollapse,
+}: Props) {
+  const { screen, session, pointing } = studio;
   const [query, setQuery] = useState("");
-  const { ref: room, size } = useSize();
+  const { ref: room, size: space } = useSize();
 
-  const scale = screen ? Math.min(size.width / screen.width, size.height / screen.height) || 0 : 0;
+  const scale = screen ? Math.min(space.width / screen.width, space.height / screen.height) || 0 : 0;
 
   const matched = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -55,6 +85,55 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
       [...(screen?.elements ?? [])].sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height),
     [screen],
   );
+
+  /** A click on an element: what it means depends on what the person is doing. */
+  function click(el: ElementView, check: boolean) {
+    if (pointing !== null) return studio.pointAt(el.selector);
+    if (!recording) return onSelect(el.ref);
+    if (studio.busy) return;
+    const fits = (v: string) => el.steps.find((f) => verbIn(f.step) === v)?.step;
+    if (check && fits("see")) return studio.runAndAdd(fits("see") as Step);
+    // A field asks what to type; anything else is tapped.
+    const tap = fits("setText") ? undefined : fits("tap");
+    if (tap) studio.runAndAdd(tap);
+    else onSelect(el.ref);
+  }
+
+  // The wheel turns by many small steps: one scroll is taken once it rests.
+  const turned = useRef<{ by: number; timer: number }>({ by: 0, timer: 0 });
+  function wheel(by: number) {
+    if (!recording || pointing !== null) return;
+    const t = turned.current;
+    t.by += by;
+    window.clearTimeout(t.timer);
+    t.timer = window.setTimeout(() => {
+      const direction = t.by > 0 ? "down" : "up";
+      t.by = 0;
+      if (!studio.busy) studio.runAndAdd(forApp(studio, { scroll: direction }));
+    }, 250);
+  }
+
+  // Enter submits, as it would with the app's own window in front; a field of Studio's keeps its own.
+  const press = useRef<(key: string) => void>(() => {});
+  press.current = (key) => {
+    if (recording && studio.running && !studio.busy) studio.runAndAdd(forApp(studio, { key }));
+  };
+  useEffect(() => {
+    if (!recording) return;
+    const down = (e: KeyboardEvent) => {
+      const at = e.target instanceof HTMLElement ? e.target : null;
+      if (at?.closest("input, textarea, select, button, [contenteditable], dialog")) return;
+      const key = ({ Enter: "enter", Tab: "tab", Escape: "escape", Backspace: "backspace" } as Record<string, string>)[e.key];
+      if (!key || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault();
+      press.current(key);
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, [recording]);
+
+  const web = session.state === "running" && session.platform === "web";
+  const size = screen && SIZES.find((s) => s.width === screen.width && s.height === screen.height)?.name;
 
   const hoveredElement = screen?.elements.find((e) => e.ref === hovered);
   const selectedElement = screen?.elements.find((e) => e.ref === selected);
@@ -78,6 +157,34 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
               </TabsList>
             </Tabs>
           )}
+          {web && (
+            <select
+              aria-label="The page's size"
+              title="Shows the page in another size, and adds that to the flow"
+              value={size ?? ""}
+              disabled={studio.busy}
+              onChange={(e) => {
+                const s = SIZES.find((x) => x.name === e.target.value);
+                if (s) studio.runAndAdd(forApp(studio, { window: { width: s.width, height: s.height } }));
+              }}
+              className="h-7 cursor-pointer rounded-md border border-input bg-card px-1.5 text-xs disabled:opacity-60"
+            >
+              {!size && <option value="">{screen ? `${screen.width} × ${screen.height}` : "Size"}</option>}
+              {SIZES.map((s) => (
+                <option key={s.name}>{s.name}</option>
+              ))}
+            </select>
+          )}
+          <Button
+            variant={recording ? "destructive" : "outline"}
+            size="xs"
+            disabled={!studio.running}
+            onClick={() => onRecording(!recording)}
+            title={recording ? "Stop recording" : "Use the app here, and have what you do added as steps"}
+          >
+            <Circle className={cn("h-2.5 w-2.5", recording ? "animate-pulse fill-current" : "fill-rose-500 text-rose-500")} />
+            {recording ? "Recording" : "Record"}
+          </Button>
           <Button variant="ghost" size="icon" disabled={!studio.running} onClick={studio.look} title="Look again">
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
@@ -103,8 +210,19 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
       </div>
 
       {screen && studio.stale && (
-        <div className="shrink-0 border-b border-border bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
-          This may no longer be what the app shows. {studio.stale}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+          <span className="min-w-0 break-words">This is what the app last showed. {studio.stale}</span>
+          <Button size="xs" variant="outline" disabled={studio.busy} onClick={studio.start}>
+            Restart it
+          </Button>
+        </div>
+      )}
+      {pointing !== null && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-indigo-500/10 px-3 py-1.5 text-xs">
+          Click the element step {pointing + 1} is for.
+          <Button size="xs" variant="outline" onClick={() => studio.setPointing(null)}>
+            Cancel
+          </Button>
         </div>
       )}
       <div className="min-h-0 flex-1 bg-muted/40 p-3" onClick={() => onSelect(null)}>
@@ -114,6 +232,7 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
               className="relative shrink-0 select-none overflow-hidden rounded-md bg-white shadow-lg ring-1 ring-border"
               style={{ width: screen.width * scale, height: screen.height * scale }}
               onClick={(e) => e.stopPropagation()}
+              onWheel={(e) => wheel(e.deltaY)}
             >
               {screen.picture && (
                 <img src={screen.picture} alt={`${screen.app}'s screen`} className="pointer-events-none block h-full w-full" />
@@ -137,7 +256,7 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
                   }}
                   onMouseEnter={() => onHover(el.ref)}
                   onMouseLeave={() => onHover(null)}
-                  onClick={() => onSelect(el.ref)}
+                  onClick={(e) => click(el, e.altKey)}
                 />
               ))}
             </div>
@@ -153,16 +272,21 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
             key={selectedElement.ref}
             element={selectedElement}
             busy={studio.busy}
+            typing={recording}
+            variables={Object.keys(studio.vars)}
+            onSecret={(s, name, value) => (studio.typeSecret(s, name, value, () => onSecretSetup(name)), onSelect(null))}
             onClose={() => onSelect(null)}
             onRun={(s) => (studio.runAndAdd(s), onSelect(null))}
             onAdd={(s) => (studio.add(s), onSelect(null))}
           />
         ) : (
-          <div className="truncate font-mono text-xs text-muted-foreground">
+          <div className="line-clamp-3 font-mono text-xs text-muted-foreground">
             {hoveredElement
               ? describe(hoveredElement)
               : session.state === "running"
-                ? "Click an element for the steps that fit it."
+                ? recording
+                  ? "Recording: click to tap, click a field to type, scroll, press Enter. Alt-click checks that something is there."
+                  : "Click an element for the steps that fit it."
                 : "The app is not running."}
           </div>
         )}

@@ -102,7 +102,71 @@ export function addStep(text: string, step: string): { text: string; index: numb
   return { text: `${text.slice(0, colon)}\n${put("  ")}${text.slice(end)}`, index: 0 };
 }
 
-const PLAIN = /^[A-Za-z_][A-Za-z0-9_.\-/]*$/;
+/** A step as an item of a list this far in. */
+function item(step: string, pad: string): string {
+  return `${pad}- ${step.split("\n").join(`\n${pad}  `)}`;
+}
+
+/**
+ * The text in three: before the steps, each step's own lines, and after them. A step's lines
+ * begin with the comments over it, so they go where it goes.
+ */
+function parts(text: string): { before: string; steps: string[]; after: string; pad: string } {
+  const steps = stepsOf(text);
+  const first = steps[0];
+  if (!first) throw new Error("There are no steps.");
+  const whole = text.endsWith("\n") ? text : `${text}\n`;
+  const begin = whole.indexOf("\n", section(whole, "steps")?.from ?? 0) + 1;
+  let at = begin;
+  const own = steps.map((s) => {
+    const end = whole.indexOf("\n", s.to) + 1;
+    const lines = whole.slice(at, end);
+    at = end;
+    return lines;
+  });
+  return { before: whole.slice(0, begin), steps: own, after: whole.slice(at), pad: " ".repeat(column(text, first.from)) };
+}
+
+/** The text with its steps' lines as `change` leaves them. */
+function rearranged(text: string, change: (steps: string[], pad: string) => string[]): string {
+  const p = parts(text);
+  return p.before + change(p.steps, p.pad).join("") + p.after;
+}
+
+/** The text with a step put before the one at `index`, or after the last. */
+export function insertStep(text: string, index: number, step: string): string {
+  if (index >= stepsOf(text).length) return addStep(text, step).text;
+  return rearranged(text, (all, pad) => [...all.slice(0, index), `${item(step, pad)}\n`, ...all.slice(index)]);
+}
+
+export function removeSteps(text: string, from: number, to: number): string {
+  return rearranged(text, (all) => all.filter((_, i) => i < from || i > to));
+}
+
+/** The text with a step moved to be the `to`th. */
+export function moveStep(text: string, from: number, to: number): string {
+  return rearranged(text, (all) => {
+    const rest = all.filter((_, i) => i !== from);
+    return [...rest.slice(0, to), all[from], ...rest.slice(to)];
+  });
+}
+
+/** The text with a step written anew, its comments kept. */
+export function replaceStep(text: string, index: number, step: string): string {
+  const s = stepsOf(text)[index];
+  if (!s) throw new Error("That step is gone.");
+  const pad = " ".repeat(column(text, s.from));
+  return text.slice(0, s.from) + item(step, pad).slice(pad.length) + text.slice(s.to);
+}
+
+/** A steps file holding these. */
+export function stepsFile(name: string, steps: string[]): string {
+  return `name: ${scalar(name)}\nsteps:\n${steps.map((s) => item(s, "  ")).join("\n")}\n`;
+}
+
+/** A word, a path, or a length of time (`2s`): text in YAML with no quotes. */
+const PLAIN = /^([A-Za-z_][A-Za-z0-9_.\-/]*|\d+(\.\d+)?(ms|s|m|h))$/;
+const FIRST = ["id", "t", "text", "role", "file", "width"];
 /** Words YAML reads as something other than text, in one version of it or another. */
 const NOT_TEXT = /^(true|false|yes|no|on|off|y|n|null|nan|inf)$/i;
 
@@ -116,7 +180,9 @@ function value(v: Json, top: boolean): string {
   if (v === null) return top ? "" : "null";
   if (typeof v !== "object") return String(v);
   if (Array.isArray(v)) return `[${v.map((x) => value(x, false)).join(", ")}]`;
-  const parts = Object.entries(v).map(([k, x]) => `${scalar(k)}: ${value(x as Json, false)}`);
+  // The server gives keys by the alphabet; a person says which element first, and the width before the height.
+  const rank = (k: string) => (FIRST.includes(k) ? FIRST.indexOf(k) : FIRST.length);
+  const parts = Object.entries(v).sort(([a], [b]) => rank(a) - rank(b)).map(([k, x]) => `${scalar(k)}: ${value(x as Json, false)}`);
   return parts.length ? `{ ${parts.join(", ")} }` : "{}";
 }
 
@@ -149,6 +215,22 @@ export function withArgument(step: Step, name: string, given: string): Step {
   const args = argsOf(copy);
   if (args) args[name] = given;
   return copy;
+}
+
+/** The verb's arguments with these in place of those that say which element: `keys` are a selector's. */
+export function withSelector(step: Step, selector: { [k: string]: Json }, keys: string[]): Step {
+  const copy = structuredClone(step);
+  const args = argsOf(copy);
+  if (!args) return copy;
+  const own = Object.entries(args).filter(([k]) => !keys.includes(k));
+  for (const k of Object.keys(args)) delete args[k];
+  Object.assign(args, structuredClone(selector), Object.fromEntries(own));
+  return copy;
+}
+
+/** Whether a step says which element by a selector of its own. */
+export function hasSelector(step: Step, keys: string[]): boolean {
+  return Object.keys(argsOf(step) ?? {}).some((k) => keys.includes(k));
 }
 
 /** A new flow on another's apps, devices, setup and variables: its name, and no steps yet. */
@@ -207,4 +289,47 @@ export function addEnvironment(text: string, name: string): string {
   }
   const colon = text.indexOf(":", at.from) + 1;
   return `${text.slice(0, colon)}\n${fresh("  ")}${text.slice(at.value ? at.value.to : colon)}`;
+}
+
+/** A setting's list with another item, however it is written; as it is when it has the item. */
+function addToList(text: string, key: string, word: string): string {
+  const at = section(text, key);
+  if (!at || !at.value) {
+    const colon = at ? text.indexOf(":", at.from) + 1 : -1;
+    return at ? `${text.slice(0, colon)} [${word}]${text.slice(colon)}` : addSetting(text, key, `${key}: [${word}]`).text;
+  }
+  const { value } = at;
+  const items = childrenOf(value, "Item").map((i) => text.slice(i.from, i.to).trim().replace(/^["']|["']$/g, ""));
+  if (items.includes(word)) return text;
+  if (value.name === "FlowSequence") {
+    const inside = text.slice(value.from + 1, value.to - 1).trimEnd();
+    return `${text.slice(0, value.from + 1)}${inside}${inside.trim() ? ", " : ""}${word}${text.slice(value.to - 1)}`;
+  }
+  const pad = " ".repeat(column(text, value.from));
+  const end = value.from + text.slice(value.from, value.to).trimEnd().length;
+  return `${text.slice(0, end)}\n${pad}- ${word}${text.slice(end)}`;
+}
+
+/**
+ * The workspace's text with a secret in it: the variable `password` read from the environment
+ * variable `PASSWORD`, and hidden in what is written down.
+ */
+export function addSecret(text: string, name: string): string {
+  const variable = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+  const out = addToList(addToList(text, "env", variable), "secrets", name);
+  const pair = `${name}: "\${env.${variable}}"`;
+  const at = section(out, "vars");
+  if (!at) return addSetting(out, "vars", `vars:\n  ${pair}`).text;
+  if (at.value?.name === "FlowMapping") {
+    const inside = out.slice(at.value.from + 1, at.value.to - 1).trim();
+    return `${out.slice(0, at.value.from)}{ ${inside}${inside ? ", " : ""}${pair} }${out.slice(at.value.to)}`;
+  }
+  if (at.value?.name === "BlockMapping") {
+    const first = childrenOf(at.value, "Pair")[0];
+    const from = first?.from ?? at.value.from;
+    const pad = " ".repeat(column(out, from));
+    return `${out.slice(0, from)}${pair}\n${pad}${out.slice(from)}`;
+  }
+  const colon = out.indexOf(":", at.from) + 1;
+  return `${out.slice(0, colon)}\n  ${pair}${out.slice(colon)}`;
 }

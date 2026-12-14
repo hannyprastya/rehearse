@@ -42,6 +42,15 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "vars" if is(&Method::GET) => vars(&studio).await,
         "flow" if is(&Method::GET) => read(&studio, &req),
         "flow" if is(&Method::PUT) => save(&studio, req).await,
+        "flow" if is(&Method::DELETE) => delete(&studio, &req),
+        "flow/rename" if is(&Method::POST) => rename(&studio, req).await,
+        "step/read" if is(&Method::POST) => read_step(req).await,
+        "secret" if is(&Method::PUT) => keep(&studio, req).await,
+        "run" if is(&Method::POST) => run(&studio, req).await,
+        "run" if is(&Method::DELETE) => {
+            studio.stop_run();
+            Ok(json!({}))
+        }
         "flow/check" if is(&Method::POST) => check(&studio, req).await,
         "environment" if is(&Method::PUT) => choose(&studio, req).await,
         "workspace" if is(&Method::GET) => workspace(&studio, &req),
@@ -87,6 +96,8 @@ fn info(studio: &Studio) -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "session": session,
         "flows": studio.bench.flows(),
+        "shared": studio.bench.shared(),
+        "running": studio.runs(),
         "environments": studio.bench.environments(),
         "ai": {
             // Where the screen goes: to another's address, when the workspace gives one.
@@ -228,6 +239,67 @@ async fn choose(studio: &Studio, req: Request<Incoming>) -> Answer {
     Ok(json!({}))
 }
 
+/// Deletes the file the page read, and no newer one.
+fn delete(studio: &Studio, req: &Request<Incoming>) -> Answer {
+    let path = query(req, "path").ok_or_else(|| refused("which flow?"))?;
+    let now = studio.bench.read(&path).map_err(refused)?;
+    unchanged(&path, now.as_deref(), query(req, "version").as_deref())?;
+    studio.bench.delete(&path).map_err(refused)?;
+    Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+struct Rename {
+    from: String,
+    to: String,
+}
+
+async fn rename(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let r: Rename = body(req).await?;
+    studio.bench.rename(&r.from, &r.to).map_err(refused)?;
+    Ok(json!({}))
+}
+
+/// A step's YAML as data, for a form to change.
+async fn read_step(req: Request<Incoming>) -> Answer {
+    let t: Text = body(req).await?;
+    let step = crate::parse_step(&t.yaml, None).map_err(|f| refused(f.message))?;
+    Ok(json!(step))
+}
+
+#[derive(Deserialize)]
+struct Secret {
+    name: String,
+    value: String,
+}
+
+/// A password typed in Studio: kept here under a name, for the flow to hold only the name.
+async fn keep(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let s: Secret = body(req).await?;
+    rehearse_flow::steps::check_variable_name(&s.name).map_err(refused)?;
+    if s.value.is_empty() {
+        return Err(refused("the value is empty"));
+    }
+    if let Ok(session) = studio.session() {
+        session.keep(s.name.clone(), s.value.clone()).await.map_err(|f| failed(&f))?;
+    }
+    studio.bench.keep(&s.name, &s.value);
+    Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+struct Run {
+    /// The flows; with none, every one.
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+async fn run(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
+    let r: Run = body(req).await?;
+    studio.run(r.paths).map_err(|e| problem(StatusCode::CONFLICT, e))?;
+    Ok(json!({}))
+}
+
 #[derive(Deserialize)]
 struct Text {
     yaml: String,
@@ -249,6 +321,9 @@ struct Start {
 
 async fn start(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
     let s: Start = body(req).await?;
+    if studio.runs() {
+        return Err(refused("flows are being run: stop them first"));
+    }
     if let Some(why) = studio.bench.leaves_out(&s.yaml).filter(|_| s.run) {
         return Err(refused(format!("this flow does not run here: {why}")));
     }

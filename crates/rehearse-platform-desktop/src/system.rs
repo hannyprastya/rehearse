@@ -256,6 +256,7 @@ mod uia {
                 checked: toggle.and_then(|t| t.get_toggle_state().ok()).map(|s| s == ToggleState::On),
                 focused: el.has_keyboard_focus().ok(),
                 selected: selection.and_then(|s| s.is_selected().ok()),
+                obscured: password.then_some(true),
             },
             rect,
             hidden: offscreen || rect.width <= 0.0 || rect.height <= 0.0,

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use rehearse_flow::AppSpec;
-use rehearse_ports::{Device, DeviceError, Launch, Running};
+use rehearse_ports::{Device, DeviceError, DeviceStep, Launch, Running};
 use rehearse_protocol::launch;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -48,11 +48,13 @@ pub fn find_browser() -> Option<PathBuf> {
 #[derive(Debug)]
 pub struct Web {
     browser: PathBuf,
+    /// The outside drivers of the browsers started, each by its process: what resizes a page.
+    open: Mutex<Vec<(Option<u32>, std::sync::Weak<crate::browser::BrowserDriver>)>>,
 }
 
 impl Web {
     pub fn new(browser: PathBuf) -> Self {
-        Self { browser }
+        Self { browser, open: Mutex::default() }
     }
 
     /// The profile an app's browser keeps: a new one each launch, so a flow
@@ -258,6 +260,19 @@ impl Device for Web {
         Ok(())
     }
 
+    fn device_steps(&self) -> &[DeviceStep] {
+        &[DeviceStep::Window]
+    }
+
+    async fn resize(&self, _app: &AppSpec, running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
+        let driver =
+            crate::lock(&self.open).iter().find(|(pid, _)| *pid == running.pid()).and_then(|(_, d)| d.upgrade());
+        let driver = driver.ok_or_else(|| {
+            DeviceError("on the web only an app with `driver: outside` can be shown in another size".into())
+        })?;
+        driver.resize(width, height).await.map_err(DeviceError)
+    }
+
     async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
         let build = app.web.as_deref().ok_or_else(|| DeviceError("the app has no web build".into()))?;
         let (base, server) = if build.starts_with("http://") || build.starts_with("https://") {
@@ -319,7 +334,13 @@ impl Device for Web {
             }
             .await;
             match connected {
-                Ok(d) => running.driver = Some(Arc::new(d)),
+                Ok(d) => {
+                    let d = Arc::new(d);
+                    let mut open = crate::lock(&self.open);
+                    open.retain(|(_, d)| d.strong_count() > 0);
+                    open.push((running.browser.pid, Arc::downgrade(&d)));
+                    running.driver = Some(d);
+                }
                 Err(e) => {
                     let _ = running.stop().await;
                     return Err(DeviceError(format!("the browser's outside driver: {e}")));

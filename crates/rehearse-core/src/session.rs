@@ -79,6 +79,7 @@ enum Command {
     Vars(Reply<BTreeMap<String, Value>>),
     ForModel(Option<String>, Vec<String>, Reply<ModelView>),
     Written(Box<Step>, Reply<Step>),
+    Keep(String, String, Reply<()>),
     Stop(oneshot::Sender<()>),
 }
 
@@ -159,6 +160,11 @@ impl Session {
     /// The variables and what they hold now, secrets masked.
     pub async fn vars(&self) -> Result<BTreeMap<String, Value>, Failure> {
         self.ask(Command::Vars).await
+    }
+
+    /// Sets a variable whose value is a secret: steps use it by name, and it is masked from now on.
+    pub async fn keep(&self, name: String, value: String) -> Result<(), Failure> {
+        self.ask(|r| Command::Keep(name, value, r)).await
     }
 
     /// The app's screen as a model may see it, and `texts` (the flow, what was
@@ -322,6 +328,14 @@ async fn run_session(
                         }
                         Command::Inspect(app, known, reply) => {
                             let _ = reply.send(inspect(&mut run, app, known).await);
+                        }
+                        Command::Keep(name, value, reply) => {
+                            // A person's from now on, and a secret whatever it comes to hold.
+                            state.by_model.remove(&name);
+                            run.kept.insert(name.clone());
+                            run.bus.add_secret(&value);
+                            run.vars.set(&name, Value::String(value));
+                            let _ = reply.send(Ok(()));
                         }
                         Command::Vars(reply) => {
                             let _ = reply.send(Ok(masked_vars(&run)));
@@ -563,7 +577,7 @@ fn masked_vars(run: &FlowRun<'_>) -> BTreeMap<String, Value> {
     let secret = &run.opts.workspace.secrets;
     let mut out = run.vars.all().clone();
     for (name, v) in &mut out {
-        if secret.contains(name) {
+        if secret.contains(name) || run.kept.contains(name) {
             *v = Value::String(crate::bus::MASK.into());
         } else {
             run.bus.mask_value(v);

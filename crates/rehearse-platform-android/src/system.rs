@@ -606,6 +606,7 @@ fn element(node: NodeId, parent: Option<NodeId>, attrs: &[(String, String)]) -> 
             checked: if yes("checkable") { Some(yes("checked")) } else { None },
             focused: if yes("focusable") { Some(yes("focused")) } else { None },
             selected: Some(yes("selected")),
+            obscured: yes("password").then_some(true),
         },
         rect,
         hidden: rect.width <= 0.0 || rect.height <= 0.0,

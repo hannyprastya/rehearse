@@ -27,7 +27,7 @@ export interface ElementView {
   hint?: string;
   id?: string;
   t?: string;
-  states: { enabled?: boolean; checked?: boolean; focused?: boolean; selected?: boolean };
+  states: { enabled?: boolean; checked?: boolean; focused?: boolean; selected?: boolean; obscured?: boolean };
   rect: Rect;
   selector: { [key: string]: Json };
   steps: FittingStep[];
@@ -95,6 +95,10 @@ export interface StudioInfo {
   version: string;
   session: SessionState;
   flows: string[];
+  /** Steps files, which flows call. */
+  shared: string[];
+  /** Several flows are being run. */
+  running: boolean;
   environments: Environments;
   ai: AiInfo;
 }
@@ -156,7 +160,22 @@ export interface AgentEvent {
   end?: "done" | "stuck" | "stopped" | "failed";
 }
 
-export type FeedEvent = LogLine | AgentEvent | { type: "session" };
+/** How a run of several flows goes. */
+export type RunEvent =
+  | { type: "run"; state: "started" }
+  | {
+      type: "run";
+      state: "flow";
+      file: string;
+      /** Once it has ended. */
+      status?: "passed" | "failed" | "crashed" | "hung" | "error";
+      durationMs?: number;
+      message?: string | null;
+    }
+  | { type: "run"; state: "done"; ran: { run: string; passed: number; failed: number; leftOut: string[] } }
+  | { type: "run"; state: "failed"; message: string };
+
+export type FeedEvent = LogLine | AgentEvent | RunEvent | { type: "session" };
 
 export interface Proposal {
   why: string;
