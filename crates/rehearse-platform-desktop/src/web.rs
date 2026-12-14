@@ -69,6 +69,8 @@ impl Web {
         std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
         // A folder that can't be made is told of when the profile is prepared in it.
         let _ = made.create(&root);
+        // An app's name is a flow's to choose: as one part of a path, it names nothing above this folder.
+        let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
         if keep {
             return root.join(format!("kept-{name}"));
         }

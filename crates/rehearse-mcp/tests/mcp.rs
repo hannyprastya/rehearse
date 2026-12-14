@@ -226,6 +226,26 @@ async fn a_flow_written_in_a_call_starts_only_the_workspaces_apps_and_names_no_h
 }
 
 #[tokio::test]
+async fn a_flow_written_in_a_call_sets_no_variable_the_workspace_uses() {
+    // The workspace's app and setup are made of its variables: what sets those, chooses the program.
+    let ws = "vars: { build: app.exe, port: 4000, server: here }\napps: { app: { windows: \"${build}\", args: [\"--server=${server}\"] } }\n";
+    let (mut c, device, _dir) = start_in(false, Workspace::from_yaml(ws).unwrap());
+    for vars in ["build: C:/Windows/System32/cmd.exe", "server: x", "port: 1"] {
+        for tool in ["start_app", "run_flow"] {
+            let (err, out, _) = c.tool(tool, json!({ "yaml": format!("{APP}vars: {{ {vars} }}\n") })).await;
+            assert!(err && out.contains("which rehearse.yaml uses"), "{tool} {vars}: {out}");
+        }
+    }
+    assert!(device.log().is_empty(), "nothing was started: {:?}", device.log());
+    // One of its own, it may have; and a name that is only part of another's is its own.
+    let (err, out, _) =
+        c.tool("start_app", json!({ "yaml": format!("{APP}vars: {{ user: ada, buil: 1, server: x }}\n") })).await;
+    assert!(err && out.contains("`server`"), "{out}");
+    let (err, out, _) = c.tool("start_app", json!({ "yaml": format!("{APP}vars: {{ user: ada, buil: 1 }}\n") })).await;
+    assert!(!err, "{out}");
+}
+
+#[tokio::test]
 async fn the_protocol_edges() {
     let (mut c, _device, _dir) = start(true);
     let v = c.request("initialize", json!({ "protocolVersion": "1999-01-01" })).await;

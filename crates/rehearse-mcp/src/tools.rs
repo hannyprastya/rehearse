@@ -205,8 +205,8 @@ impl Server {
             Err(e) => return failed(e),
         };
         opened.options.allow_commands = self.allow_commands;
-        // A flow written in the call names no hosts of its own.
-        opened.options.flow_names_hosts = !given;
+        // A flow written in the call names no hosts of its own, and sets no variable the workspace uses.
+        opened.options.flow_is_a_file = !given;
         let results = opened.results.clone();
         let session = match opened.engine.start_session(source, opened.options, opened.bus).await {
             Ok(s) => s,
@@ -353,7 +353,7 @@ impl Server {
             // Written in the call, it is the agent's own: held as a step the agent sends is. A flow
             // file is its author's, and runs as `rehearse test` runs it.
             opened.options.allow_commands = self.allow_commands;
-            opened.options.flow_names_hosts = false;
+            opened.options.flow_is_a_file = false;
         }
         let notes = Arc::new(StdMutex::new(Notes::default()));
         opened.bus.add_sink(Box::new(Collect(notes.clone())));
