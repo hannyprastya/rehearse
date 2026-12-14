@@ -91,7 +91,15 @@ impl RemoteDriver {
                         Message::Binary(b) if b.len() >= SCREENSHOT_ID_BYTES => {
                             let mut id = [0u8; SCREENSHOT_ID_BYTES];
                             id.copy_from_slice(&b[..SCREENSHOT_ID_BYTES]);
-                            lock(&binaries).insert(u64::from_be_bytes(id), b[SCREENSHOT_ID_BYTES..].to_vec());
+                            let id = u64::from_be_bytes(id);
+                            // Only a picture that was asked for and is still waited on is kept, and
+                            // those no longer waited on go: an app can't fill the runner's memory with them.
+                            let waited: Vec<u64> = lock(&pending).keys().copied().collect();
+                            let mut kept = lock(&binaries);
+                            kept.retain(|k, _| waited.contains(k));
+                            if waited.contains(&id) {
+                                kept.insert(id, b[SCREENSHOT_ID_BYTES..].to_vec());
+                            }
                         }
                         Message::Close(_) => break,
                         _ => {}
