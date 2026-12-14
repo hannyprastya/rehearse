@@ -78,21 +78,19 @@ fn flow_file(base: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 /// A flow's text with a step that does nothing when it has none yet: a session takes none of them.
-fn startable(text: &str) -> String {
-    let Ok(serde_yaml_ng::Value::Mapping(mut m)) = serde_yaml_ng::from_str(text) else { return text.to_string() };
+/// `None` for any other text, which is to be read as it is, so that errors keep their lines.
+fn startable(text: &str) -> Option<String> {
+    let Ok(serde_yaml_ng::Value::Mapping(mut m)) = serde_yaml_ng::from_str(text) else { return None };
     let empty = match m.get("steps") {
         None | Some(serde_yaml_ng::Value::Null) => true,
         Some(serde_yaml_ng::Value::Sequence(s)) => s.is_empty(),
         _ => false,
     };
-    let wait: Result<serde_yaml_ng::Value, _> = serde_yaml_ng::from_str("[{ wait: 1ms }]");
-    match (empty, wait) {
-        (true, Ok(wait)) => {
-            m.insert("steps".into(), wait);
-            serde_yaml_ng::to_string(&m).unwrap_or_else(|_| text.to_string())
-        }
-        _ => text.to_string(),
+    if !empty {
+        return None;
     }
+    m.insert("steps".into(), serde_yaml_ng::from_str("[{ wait: 1ms }]").ok()?);
+    serde_yaml_ng::to_string(&m).ok()
 }
 
 /// Which of a flow's steps can't be read, when that is what is wrong with it.
@@ -139,6 +137,11 @@ impl Bench for Desk {
     }
 
     fn check(&self, text: &str) -> Vec<Problem> {
+        // One with no steps yet is no mistake here: it is being written.
+        let text = &match startable(text) {
+            Some(with_one) => with_one,
+            None => text.to_string(),
+        };
         match Flow::from_yaml_in(text, &self.ws) {
             Err(e) => {
                 let step = if e.line.is_none() { bad_step(text) } else { None };
@@ -154,7 +157,7 @@ impl Bench for Desk {
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure> {
         let fail = |code: ErrorCode, message: String| Failure { code, message, nearest: Vec::new() };
         let setup = |e: String| fail(ErrorCode::SetupFailed, e);
-        let source = prep::read_flow(path, &startable(text), &self.ws, &self.base)
+        let source = prep::read_flow(path, startable(text).as_deref().unwrap_or(text), &self.ws, &self.base)
             .map_err(|e| fail(ErrorCode::BadFlow, e.join("\n")))?;
         let devices = prep::devices_for(std::slice::from_ref(&source)).await;
         let unclear =
@@ -331,7 +334,7 @@ mod tests {
             ["name: x\napp: { web: http://localhost }\n", "name: x\napp: { web: http://localhost }\nsteps: []\n"]
         {
             assert!(Flow::from_yaml(none).is_err());
-            assert!(Flow::from_yaml(&startable(none)).is_ok(), "{none}");
+            assert!(Flow::from_yaml(&startable(none).unwrap()).is_ok(), "{none}");
         }
     }
 
@@ -342,5 +345,6 @@ mod tests {
         let p = desk.check("name: x\napp: shop\nsteps:\n  - tap: { id: a }\n  - tapp: { id: a }\n");
         assert_eq!((p[0].line, p[0].step), (None, Some(1)), "{p:?}");
         assert!(desk.check("name: x\napp: shop\nsteps:\n  - tap: { id: a }\n").is_empty());
+        assert!(desk.check("name: x\napp: shop\nsteps:\n").is_empty(), "no steps yet is no mistake");
     }
 }

@@ -7,10 +7,11 @@ import {
 } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { yaml as yamlLang } from "@codemirror/lang-yaml";
-import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
 import { FileCode2, PanelBottomClose, Play, SkipForward } from "lucide-react";
 import { scalar } from "../flow/yaml";
 import { cn } from "../lib/utils";
@@ -35,6 +36,22 @@ const SHAPES: Record<string, string> = {
   wait: "wait: ${1s}",
   network: "network: ${offline}",
 };
+
+/**
+ * Whether an app's own words may be offered as they are: a flow runs `${…}`, and
+ * reads `/…/` as a pattern. The core keeps the same from the selectors it writes.
+ */
+const plain = (s: string) => !s.includes("${") && !(s.length >= 2 && s.startsWith("/") && s.endsWith("/"));
+
+function colors(dark: boolean) {
+  return syntaxHighlighting(
+    HighlightStyle.define([
+      { tag: tags.definition(tags.propertyName), color: dark ? "#93c5fd" : "#1d4ed8" },
+      { tag: tags.string, color: dark ? "#86efac" : "#15803d" },
+      { tag: tags.comment, color: dark ? "#71717a" : "#71717a", fontStyle: "italic" },
+    ]),
+  );
+}
 
 /** The page's nonce: the styles the editor makes as it runs are let in by it. */
 const NONCE = document.querySelector<HTMLMetaElement>('meta[name="rehearse-nonce"]')?.content ?? "";
@@ -105,9 +122,10 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         const live = now.current.screen?.elements ?? [];
         if (/\bid:\s*[\w.-]*$/.test(before)) {
           const opts: Completion[] = live
-            .filter((e) => e.id)
+            .filter((e) => e.id && plain(e.id))
             .map((e) => ({
               label: e.id as string,
+              apply: scalar(e.id as string),
               type: "variable",
               detail: `${e.role} ${e.label ? `"${e.label}"` : ""}`,
             }));
@@ -115,9 +133,10 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         }
         if (/\bt:\s*[\w.-]*$/.test(before)) {
           const opts: Completion[] = live
-            .filter((e) => e.t)
+            .filter((e) => e.t && plain(e.t))
             .map((e) => ({
               label: e.t as string,
+              apply: scalar(e.t as string),
               type: "constant",
               detail: e.label ?? e.role,
             }));
@@ -126,7 +145,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         if (/\btext:\s*[^,{}]*$/.test(before)) {
           const at = line.from + before.lastIndexOf("text:") + 5;
           const start = at + (before.slice(at - line.from).match(/^\s*/)?.[0].length ?? 0);
-          const words = [...new Set(live.flatMap((e) => e.label?.split("\n")[0].trim() || []))];
+          const words = [...new Set(live.flatMap((e) => e.label?.split("\n")[0].trim() || []))].filter(plain);
           return { from: start, options: words.map((w) => ({ label: w, apply: scalar(w), type: "text" })) };
         }
         if (/[{,]\s*\w*$/.test(before)) {
@@ -154,8 +173,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         highlightActiveLine(),
         history(),
         yamlLang(),
-        themeRef.current.of(makeEditorTheme(dark)),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        themeRef.current.of([makeEditorTheme(dark), colors(dark)]),
         autocompletion({ override: [completionSource] }),
         lintGutter(),
         EditorView.cspNonce.of(NONCE),
@@ -190,7 +208,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    view.dispatch({ effects: themeRef.current.reconfigure(makeEditorTheme(dark)) });
+    view.dispatch({ effects: themeRef.current.reconfigure([makeEditorTheme(dark), colors(dark)]) });
   }, [dark]);
 
   useEffect(() => {

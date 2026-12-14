@@ -103,7 +103,7 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
       </div>
 
       <div className="min-h-0 flex-1 bg-muted/40 p-3" onClick={() => onSelect(null)}>
-        <div ref={room} className="flex h-full w-full items-center justify-center overflow-hidden">
+        <div ref={room} className="flex h-full w-full items-start justify-center overflow-hidden">
           {screen && scale > 0 ? (
             <div
               className="relative shrink-0 select-none overflow-hidden rounded-md bg-white shadow-lg ring-1 ring-border"
@@ -142,7 +142,7 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-border px-3 py-2.5">
+      <div className="min-h-28 shrink-0 border-t border-border px-3 py-2.5">
         {selectedElement ? (
           <ElementSteps
             key={selectedElement.ref}
@@ -175,7 +175,7 @@ function Waiting({ studio }: { studio: Studio }) {
     </Button>
   );
   return (
-    <div className="flex max-h-full max-w-sm flex-col items-center gap-3 overflow-y-auto text-center text-xs text-muted-foreground">
+    <div className="flex max-h-full max-w-sm flex-col items-center gap-3 overflow-y-auto pt-16 text-center text-xs text-muted-foreground">
       {session.state === "starting" && <div>Starting the app: its setup, then itself. The log shows how far it is.</div>}
       {session.state === "running" && <div>Looking at the screen…</div>}
       {session.state === "none" && (

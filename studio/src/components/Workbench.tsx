@@ -71,6 +71,7 @@ export function Workbench({ studio, hovered, selected, onHover, onSelect, onColl
                 <span className="font-semibold">{el.role}</span> {el.label && `"${el.label}"`}
                 <span className="opacity-60">
                   {el.value && ` value="${el.value}"`}
+                  {!el.label && !el.value && el.hint && ` hint="${el.hint}"`}
                   {el.id && ` id=${el.id}`}
                   {el.t && ` t=${el.t}`}
                 </span>

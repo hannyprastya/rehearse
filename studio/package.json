@@ -19,6 +19,7 @@
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.36.5",
     "@lezer/common": "^1.2.3",
+    "@lezer/highlight": "^1.2.1",
     "@radix-ui/react-separator": "^1.1.7",
     "@radix-ui/react-slot": "^1.2.3",
     "@radix-ui/react-tabs": "^1.1.12",
@@ -39,5 +40,6 @@
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "vitest": "^3.2.4"
-  }
+  },
+  "packageManager": "pnpm@11.8.0"
 }

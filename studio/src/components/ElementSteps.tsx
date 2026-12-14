@@ -95,7 +95,16 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd }: Props) {
               <Plus className="h-3 w-3" /> Only add
             </Button>
           </div>
-          <code className="block truncate font-mono text-[11px] text-muted-foreground">{writeStep(step)}</code>
+          <div className="truncate text-[11px] text-muted-foreground">
+            {name ? (
+              <code className="font-mono">{writeStep(step)}</code>
+            ) : (
+              <>
+                The flow keeps it as typed. For a real password, type{" "}
+                <code className="font-mono">{"${env.NAME}"}</code>, with NAME under the workspace's `env:`.
+              </>
+            )}
+          </div>
         </form>
       ) : (
         <div className="flex flex-wrap gap-1.5">
