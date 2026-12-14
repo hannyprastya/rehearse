@@ -3,6 +3,7 @@
 
 mod bench;
 mod console;
+mod dotenv;
 mod find;
 mod prep;
 mod sessions;

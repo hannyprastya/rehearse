@@ -25,7 +25,11 @@ pub fn workspace_file(given: Option<&Path>) -> Result<Option<PathBuf>, String> {
 pub fn load_workspace(given: Option<&Path>) -> Result<(Workspace, PathBuf), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     match workspace_file(given)? {
-        None => Ok((Workspace::default(), cwd)),
+        None => {
+            let mut ws = Workspace::default();
+            crate::dotenv::give_key(&mut ws, &cwd)?;
+            Ok((ws, cwd))
+        }
         Some(f) => {
             let ws = read_workspace(&f)?;
             let base = f.parent().map(Path::to_path_buf).unwrap_or(cwd);
@@ -44,6 +48,9 @@ pub fn read_workspace(file: &Path) -> Result<Workspace, String> {
         if ws.environments.insert(name.clone(), e).is_some() {
             return Err(written_twice(&name, file, &own));
         }
+    }
+    if let Some(dir) = file.parent() {
+        crate::dotenv::give_key(&mut ws, dir)?;
     }
     Ok(ws)
 }
@@ -334,7 +341,7 @@ pub fn options(
     vars: BTreeMap<String, String>,
     run: String,
 ) -> RunOptions {
-    let env: BTreeMap<String, Option<String>> = ws.env.iter().map(|n| (n.clone(), std::env::var(n).ok())).collect();
+    let env = crate::dotenv::variables(&ws, &base);
     let mut options = RunOptions::new(ws, base);
     options.platform = platform;
     options.vars = vars;

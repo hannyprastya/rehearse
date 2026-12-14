@@ -24,7 +24,7 @@ const KNOWN: Record<string, { what: string; start: string }> = {
   environment: { what: "The environment used when you don't choose one", start: "environment: dev" },
   agents: { what: "Whether an AI agent may take steps here. With false it can only look", start: "agents: false" },
   env: {
-    what: "The environment variables flows may read, as ${env.NAME}. Passwords and keys go there, not in this file",
+    what: "The environment variables flows may read, as ${env.NAME}. Set passwords and keys in the terminal or in .env, not in this file",
     start: "env: [MY_PASSWORD]",
   },
   secrets: {

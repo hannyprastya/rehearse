@@ -113,12 +113,13 @@ pub(crate) fn openai_answer(status: u16, reply: &Value) -> Result<Value, String>
 }
 
 /// The provider's key, from the variable the workspace names (or the
-/// provider's usual one). None only for an OpenAI-compatible server on this
+/// provider's usual one), set in the environment, else as `.env` had it. None only for an OpenAI-compatible server on this
 /// machine, which needs none.
 pub(crate) fn key(spec: &AiSpec) -> Result<Option<String>, String> {
     let openai = spec.provider.as_deref() == Some("openai");
-    let var = spec.key_env.clone().unwrap_or_else(|| (if openai { "OPENAI_API_KEY" } else { AiSpec::KEY_ENV }).into());
-    if let Some(k) = std::env::var(&var).ok().filter(|k| !k.is_empty()) {
+    let var = spec.key_var();
+    let set = std::env::var(&var).ok().filter(|k| !k.is_empty());
+    if let Some(k) = set.or_else(|| spec.key.as_ref().map(|k| k.reveal().to_string())) {
         return Ok(Some(k));
     }
     let local =
@@ -127,7 +128,7 @@ pub(crate) fn key(spec: &AiSpec) -> Result<Option<String>, String> {
         return Ok(None);
     }
     Err(format!(
-        "`ai:` steps need the model's key in ${var} (the workspace's `ai: {{ keyEnv: … }}` names another), \
+        "`ai:` steps need the model's key in ${var}, set in the environment or in .env beside rehearse.yaml (the workspace's `ai: {{ keyEnv: … }}` names another), \
          or `--no-ai` to skip them"
     ))
 }

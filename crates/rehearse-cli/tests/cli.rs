@@ -190,6 +190,31 @@ fn check_passes_good_flows() {
 }
 
 #[test]
+fn what_the_environment_lacks_comes_from_dotenv() {
+    let ws = Ws::new("env: [TILL_PIN]\nsecrets: [env.TILL_PIN]\nai: { keyEnv: TILL_KEY }\ntimeouts: { step: 1s }\n");
+    ws.flow("pin", "", &SIGN_IN.replace("1234", "${env.TILL_PIN}"));
+    let dotenv = ws.path().join(".env");
+    std::fs::write(&dotenv, "OTHER=\"not ours\nexport TILL_PIN='1234' # the till's\nTILL_KEY=sk-hidden\n").unwrap();
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let events = std::fs::read_to_string(ws.run_dir().join("events.jsonl")).unwrap();
+    assert!(!events.contains("1234") && !events.contains("sk-hidden"), "masked, and the key is nowhere: {events}");
+
+    // What is set in the environment wins, unless it is set to nothing.
+    let o = ws.rehearse_env(&["test"], &[("TILL_PIN", "0000")]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let o = ws.rehearse_env(&["test"], &[("TILL_PIN", "")]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+
+    // A line that can't be read is said by its number, never with what it holds.
+    std::fs::write(&dotenv, "TILL_PIN=\"hunter2\n").unwrap();
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("line 1: `TILL_PIN` has a quote that is not closed"), "{}", text(&o));
+    assert!(!text(&o).contains("hunter2"), "{}", text(&o));
+}
+
+#[test]
 fn json_prints_every_event() {
     let ws = Ws::new("screenshots: none\n");
     ws.flow("j", "", SIGN_IN);

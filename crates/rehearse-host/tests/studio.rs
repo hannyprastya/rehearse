@@ -500,7 +500,13 @@ async fn model(answers: Vec<Value>) -> (AiSpec, Arc<Mutex<Vec<String>>>) {
             c.write_all((head + &reply).as_bytes()).await.unwrap();
         }
     });
-    let spec = AiSpec { provider: Some("openai".into()), model: Some("fake".into()), key_env: None, url: Some(url) };
+    let spec = AiSpec {
+        provider: Some("openai".into()),
+        model: Some("fake".into()),
+        key_env: None,
+        url: Some(url),
+        key: None,
+    };
     (spec, asked)
 }
 
