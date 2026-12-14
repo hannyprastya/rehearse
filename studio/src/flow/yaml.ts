@@ -106,7 +106,8 @@ const PLAIN = /^[A-Za-z_][A-Za-z0-9_.\-/]*$/;
 /** Words YAML reads as something other than text, in one version of it or another. */
 const NOT_TEXT = /^(true|false|yes|no|on|off|y|n|null|nan|inf)$/i;
 
-function scalar(v: string): string {
+/** Text as YAML reads it back: plain where it can be, else quoted. */
+export function scalar(v: string): string {
   return PLAIN.test(v) && !NOT_TEXT.test(v) ? v : JSON.stringify(v);
 }
 

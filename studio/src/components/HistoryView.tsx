@@ -1,288 +1,275 @@
-import { useEffect, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  ExternalLink,
-  Timer,
-  XCircle,
-} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ExternalLink } from "lucide-react";
 import type { StudioClient } from "../api/client";
-import type { FlakyStepSummary, PastRunDetail, PastRunSummary, PastStepDoc } from "../api/types";
+import type { FlakyStep, PastRun, PastRunFull, PastStep } from "../api/types";
 import { cn } from "../lib/utils";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { Card, CardHeader, CardTitle } from "./ui/card";
 
 interface Props {
   client: StudioClient;
-  onOpenFlow: (flowPath: string) => void;
+  flows: string[];
+  onOpenFlow: (path: string) => void;
 }
 
-export function HistoryView({ client, onOpenFlow }: Props) {
-  const [runs, setRuns] = useState<PastRunSummary[]>([]);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<PastRunDetail | null>(null);
-  const [selectedStep, setSelectedStep] = useState<PastStepDoc | null>(null);
-  const [flaky, setFlaky] = useState<FlakyStepSummary[]>([]);
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const when = (time: string) => {
+  const d = new Date(time);
+  return Number.isNaN(d.getTime()) ? time : d.toLocaleString();
+};
+
+export function HistoryView({ client, flows, onOpenFlow }: Props) {
+  const [runs, setRuns] = useState<PastRun[] | null>(null);
+  const [flaky, setFlaky] = useState<FlakyStep[]>([]);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [full, setFull] = useState<PastRunFull | null>(null);
+  const [step, setStep] = useState<PastStep | null>(null);
+  const [sessions, setSessions] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    void (async () => {
-      const [r, f] = await Promise.all([client.getPastRuns(), client.getFlakySteps()]);
+    const fail = (e: unknown) => setProblem(e instanceof Error ? e.message : String(e));
+    Promise.all([client.runs(), client.flaky()]).then(([r, f]) => {
       setRuns(r);
       setFlaky(f);
-      if (r.length > 0) setSelectedRunId(r[0].run);
-    })();
+      setChosen((r.find((x) => !x.session) ?? r[0])?.run ?? null);
+    }, fail);
   }, [client]);
 
   useEffect(() => {
-    if (!selectedRunId) return;
-    void (async () => {
-      const d = await client.getPastRunDetail(selectedRunId);
-      setDetail(d);
-      const firstFailed = d.flows.flatMap((fl) => fl.steps).find((s) => s.status === "failed");
-      setSelectedStep(firstFailed ?? d.flows[0]?.steps[0] ?? null);
-    })();
-  }, [client, selectedRunId]);
+    if (!chosen) return;
+    let current = true;
+    client.run(chosen).then(
+      (d) => {
+        if (!current) return;
+        setFull(d);
+        const all = d.flows.flatMap((f) => f.steps);
+        setStep(all.find((s) => s.status === "failed") ?? all[0] ?? null);
+      },
+      (e: unknown) => current && setProblem(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, chosen]);
 
-  const totalFlows = runs.reduce((acc, r) => acc + r.passed + r.failed, 0);
-  const totalPassed = runs.reduce((acc, r) => acc + r.passed, 0);
-  const passRate = totalFlows > 0 ? Math.round((totalPassed / totalFlows) * 100) : 100;
-  const avgSec = runs.length > 0 ? (runs.reduce((a, r) => a + r.durationMs, 0) / runs.length / 1000).toFixed(1) : "0.0";
+  // A session's steps were taken by hand, so they say nothing of how the flows do.
+  const tests = useMemo(() => (runs ?? []).filter((r) => !r.session), [runs]);
+  const shown = sessions ? (runs ?? []) : tests;
+  const passed = tests.reduce((n, r) => n + r.passed, 0);
+  const all = tests.reduce((n, r) => n + r.passed + r.failed, 0);
+
+  const openFlow = (file: string) =>
+    flows.includes(file) && (
+      <Button variant="outline" size="xs" onClick={() => onOpenFlow(file)}>
+        <ExternalLink className="h-3 w-3" /> Open
+      </Button>
+    );
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-hidden p-3">
-      {/* KPI Stat Row (shadcn dashboard style) */}
-      <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card>
-          <CardContent className="flex items-center justify-between p-3.5">
-            <div>
-              <div className="text-[11px] font-medium text-muted-foreground">Recorded Runs</div>
-              <div className="mt-1 text-xl font-bold tracking-tight">{runs.length}</div>
-            </div>
-            <div className="rounded-lg bg-muted p-2 text-muted-foreground">
-              <Clock className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex items-center justify-between p-3.5">
-            <div>
-              <div className="text-[11px] font-medium text-muted-foreground">Pass Rate</div>
-              <div className="mt-1 text-xl font-bold tracking-tight">{passRate}%</div>
-            </div>
-            <div className="rounded-lg bg-emerald-500/10 p-2 text-emerald-600 dark:text-emerald-400">
-              <Activity className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex items-center justify-between p-3.5">
-            <div>
-              <div className="text-[11px] font-medium text-muted-foreground">Avg Duration</div>
-              <div className="mt-1 text-xl font-bold tracking-tight">{avgSec}s</div>
-            </div>
-            <div className="rounded-lg bg-muted p-2 text-muted-foreground">
-              <Timer className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex items-center justify-between p-3.5">
-            <div>
-              <div className="text-[11px] font-medium text-muted-foreground">Flaky Steps</div>
-              <div className="mt-1 text-xl font-bold tracking-tight">{flaky.length}</div>
-            </div>
-            <div className="rounded-lg bg-amber-500/10 p-2 text-amber-600 dark:text-amber-400">
-              <AlertTriangle className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      {problem && <div className="text-xs text-rose-600 dark:text-rose-400">{problem}</div>}
+      <div className="flex shrink-0 items-center justify-between text-xs text-muted-foreground">
+        <span>
+          {runs === null
+            ? "Reading past runs…"
+            : all === 0
+              ? "No runs yet. `rehearse test` adds them here."
+              : `${tests.length} runs: ${passed} of ${all} flows passed (${Math.round((passed / all) * 100)}%).`}
+        </span>
+        <label className="flex cursor-pointer items-center gap-1.5">
+          <input type="checkbox" checked={sessions} onChange={(e) => setSessions(e.target.checked)} /> Show sessions too
+        </label>
       </div>
 
-      {/* Main 3-Column History Dashboard */}
-      <div className="grid flex-1 min-h-0 grid-cols-1 gap-3 lg:grid-cols-[290px_1fr_320px]">
-        {/* Runs & Flaky List */}
+      <div className="grid min-h-0 flex-1 grid-cols-[270px_1fr_minmax(260px,32%)] gap-3">
         <Card className="flex flex-col overflow-hidden">
           <CardHeader>
-            <CardTitle>Past Runs</CardTitle>
-            <span className="font-mono text-[10.5px] text-muted-foreground">rehearse-results/</span>
+            <CardTitle>Runs</CardTitle>
           </CardHeader>
-          <div className="flex-1 min-h-0 space-y-2 overflow-y-auto p-3">
-            {runs.map((r) => (
-              <div
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+            {shown.map((r) => (
+              <button
+                type="button"
                 key={r.run}
-                onClick={() => setSelectedRunId(r.run)}
+                onClick={() => setChosen(r.run)}
                 className={cn(
-                  "cursor-pointer rounded-lg border border-border p-2.5 transition-colors hover:bg-accent/60",
-                  r.run === selectedRunId && "border-foreground/30 bg-accent"
+                  "block w-full cursor-pointer rounded-lg border border-border p-2.5 text-left text-[11px] hover:bg-accent/60",
+                  r.run === chosen && "border-foreground/30 bg-accent",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11.5px] font-semibold">{r.run}</span>
-                  <Badge variant={r.failed === 0 ? "success" : "destructive"}>
-                    {r.passed} ok · {r.failed} fail
-                  </Badge>
+                  <span className="truncate text-xs font-medium">{when(r.time)}</span>
+                  {r.session ? (
+                    <Badge variant="outline">session</Badge>
+                  ) : (
+                    <Badge variant={r.failed === 0 ? "success" : "destructive"}>
+                      {r.failed === 0 ? `${r.passed} passed` : `${r.failed} failed`}
+                    </Badge>
+                  )}
                 </div>
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>{r.platform}</span>
-                  <span>
-                    {(r.durationMs / 1000).toFixed(1)}s · seed {r.seed}
-                  </span>
+                <div className="mt-1 text-muted-foreground">
+                  {r.platform}, {seconds(r.durationMs)}
                 </div>
-              </div>
+              </button>
             ))}
-
-            <div className="pt-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Flaky Steps
-            </div>
-            {flaky.map((f, i) => (
-              <div key={i} className="rounded-lg border border-border bg-muted/25 p-2.5">
+            {flaky.length > 0 && <div className="pt-3 text-xs font-medium">Steps that pass only sometimes</div>}
+            {flaky.map((f) => (
+              <div key={`${f.file}${f.platform}${f.step.join(".")}${f.text}`} className="rounded-lg border border-border p-2.5 text-[11px]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold truncate">{f.flowName}</span>
-                  <Badge variant="warning">{f.flakinessPct}% flaky</Badge>
+                  <span className="truncate text-xs font-medium">{f.flow}</span>
+                  {openFlow(f.file)}
                 </div>
-                <div className="mt-1 font-mono text-[11px] text-foreground">{f.stepText}</div>
-                <div className="mt-2 flex gap-1">
-                  {f.recentStatuses.map((st, idx) => (
-                    <span
-                      key={idx}
-                      title={st}
-                      className={cn("h-2.5 w-2.5 rounded-[3px]", st === "passed" ? "bg-emerald-500" : "bg-rose-500")}
-                    />
+                <div className="mt-1 break-words font-mono">{f.text}</div>
+                <div className="mt-1 text-muted-foreground">
+                  On {f.platform}, failed {f.failed} of {f.failed + f.passed} times
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {f.results.slice(-24).map((ok, i) => (
+                    <span key={i} title={ok ? "passed" : "failed"} className={cn("h-2.5 w-2.5 rounded-[3px]", ok ? "bg-emerald-500" : "bg-rose-500")} />
                   ))}
                 </div>
-                {f.lastError && (
-                  <div className="mt-1.5 text-[11px] text-rose-600 dark:text-rose-400">{f.lastError}</div>
-                )}
-                <div className="mt-2">
-                  <Button variant="outline" size="xs" onClick={() => onOpenFlow(f.flowFile)}>
-                    <ExternalLink className="h-3 w-3" /> Open in Studio
-                  </Button>
-                </div>
+                {f.failure && <div className="mt-1.5 break-words text-rose-600 dark:text-rose-400">{f.failure}</div>}
               </div>
             ))}
           </div>
         </Card>
 
-        {/* Run Timeline */}
         <Card className="flex flex-col overflow-hidden">
           <CardHeader>
-            <CardTitle>Run Details {detail ? `· ${detail.run}` : ""}</CardTitle>
-            {detail && (
-              <Badge variant="outline">
-                Rehearse {detail.rehearse} · {detail.platform}
-              </Badge>
-            )}
+            <CardTitle>Flows and steps</CardTitle>
+            {full && <span className="truncate font-mono text-[11px] text-muted-foreground">{full.run}</span>}
           </CardHeader>
-          <div className="flex-1 min-h-0 space-y-5 overflow-y-auto p-3.5">
-            {detail?.flows.map((fl) => (
-              <div key={fl.index} className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {fl.status === "passed" ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    ) : (
-                      <XCircle className="h-4 w-4 text-rose-500" />
-                    )}
-                    <span className="font-semibold">{fl.name}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">{fl.file}</span>
-                  </div>
-                  <Button variant="outline" size="xs" onClick={() => onOpenFlow(fl.file)}>
-                    Open in Studio
-                  </Button>
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
+            {full?.flows.map((f) => (
+              <div key={f.index} className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Badge variant={f.status === "passed" ? "success" : "destructive"}>{f.status ?? "unfinished"}</Badge>
+                    <span className="truncate font-medium">{f.name}</span>
+                  </span>
+                  {openFlow(f.file)}
                 </div>
-
-                <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-                  {fl.steps.map((st) => {
-                    const isSel = selectedStep === st;
-                    return (
-                      <div
-                        key={st.step.join(".")}
-                        onClick={() => setSelectedStep(st)}
+                {f.failure && f.steps.every((s) => s.status !== "failed") && (
+                  <div className="whitespace-pre-wrap text-xs text-rose-600 dark:text-rose-400">{f.failure.message}</div>
+                )}
+                <div className="overflow-hidden rounded-lg border border-border">
+                  {f.steps.map((s) => (
+                    <button
+                      type="button"
+                      key={s.step.join(".")}
+                      onClick={() => setStep(s)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-start gap-2 border-b border-border px-3 py-1.5 text-left font-mono text-[11.5px] last:border-0 hover:bg-accent/60",
+                        step === s && "bg-accent",
+                      )}
+                    >
+                      <span
+                        title={s.status}
                         className={cn(
-                          "cursor-pointer px-3 py-2 transition-colors hover:bg-accent/60",
-                          isSel && "bg-accent"
+                          "mt-1 h-2 w-2 shrink-0 rounded-full",
+                          { passed: "bg-emerald-500", failed: "bg-rose-500", warned: "bg-amber-500", skipped: "bg-muted-foreground/35" }[
+                            s.status ?? "skipped"
+                          ],
                         )}
-                      >
-                        <div className="flex items-center justify-between gap-2 font-mono text-xs">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              className={cn(
-                                "h-2 w-2 shrink-0 rounded-full",
-                                st.status === "passed" ? "bg-emerald-500" : "bg-rose-500"
-                              )}
-                            />
-                            <span className="truncate">
-                              {st.step.join(".")}. {st.text}
-                            </span>
-                          </div>
-                          <span className="shrink-0 text-[11px] text-muted-foreground">{st.durationMs}ms</span>
-                        </div>
-                        {st.failure && (
-                          <div className="mt-1.5 rounded-md border border-rose-500/25 bg-rose-500/10 p-2 text-[11px] text-rose-700 dark:text-rose-300">
-                            <strong>{st.failure.code}:</strong> {st.failure.message}
-                            {st.failure.nearest?.map((n, idx) => (
-                              <div key={idx} className="mt-1 font-mono text-amber-700 dark:text-amber-400">
-                                nearest: {n}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                      />
+                      <span className="min-w-0 flex-1 break-words">
+                        {s.step.join(".")}. {s.text}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">{s.durationMs} ms</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             ))}
           </div>
         </Card>
 
-        {/* Step Screenshot & Tree Artifact */}
         <Card className="flex flex-col overflow-hidden">
           <CardHeader>
-            <CardTitle>Step Artifact & Tree</CardTitle>
+            <CardTitle>The step</CardTitle>
           </CardHeader>
-          <div className="flex-1 min-h-0 space-y-3 overflow-y-auto p-3.5">
-            {selectedStep ? (
-              <>
-                {selectedStep.screenshotUrl && (
-                  <div className="flex justify-center rounded-lg border border-border bg-muted/40 p-3">
-                    <img
-                      src={selectedStep.screenshotUrl}
-                      alt="Step screenshot"
-                      className="w-48 rounded-xl border-2 border-zinc-900 shadow-md"
-                    />
-                  </div>
-                )}
-                {selectedStep.treeLines && selectedStep.treeLines.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Tree Snapshot
-                    </div>
-                    <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-[11px] whitespace-pre-wrap">
-                      {selectedStep.treeLines.join("\n")}
-                    </pre>
-                  </div>
-                )}
-                {selectedStep.logs.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Step Logs
-                    </div>
-                    <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-[11px] whitespace-pre-wrap">
-                      {selectedStep.logs.join("\n")}
-                    </pre>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="text-xs text-muted-foreground">Select a step to inspect its screenshot and tree.</div>
-            )}
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {full && step && <StepDetail key={`${full.run} ${step.step.join(".")} ${step.text}`} client={client} run={full.run} step={step} />}
           </div>
         </Card>
       </div>
+    </div>
+  );
+}
+
+interface TreeFile {
+  elements?: Array<{ role?: string; label?: string; value?: string; id?: string; hidden?: boolean }>;
+}
+
+/** What a step's run left behind: its failure, the screen then, its log, and the elements there were. */
+function StepDetail({ client, run, step }: { client: StudioClient; run: string; step: PastStep }) {
+  const [picture, setPicture] = useState<string | null>(null);
+  const [tree, setTree] = useState<string[]>([]);
+  const files = step.files ?? [];
+  const image = step.screenshot ?? files.find((f) => f.endsWith(".png"));
+  const treeFile = files.find((f) => f.endsWith("tree.json"));
+
+  useEffect(() => {
+    let url: string | null = null;
+    let over = false;
+    if (image) {
+      client.runFile(run, image).then(
+        (b) => {
+          if (over) return;
+          url = URL.createObjectURL(b);
+          setPicture(url);
+        },
+        () => {},
+      );
+    }
+    if (treeFile) {
+      client
+        .runFile(run, treeFile)
+        .then((b) => b.text())
+        .then((t) => {
+          const found = (JSON.parse(t) as TreeFile).elements ?? [];
+          const lines = found
+            .filter((e) => !e.hidden && (e.label || e.id || e.value))
+            .map((e) => [e.role, e.label && JSON.stringify(e.label), e.value && `value=${JSON.stringify(e.value)}`, e.id && `id=${e.id}`].filter(Boolean).join(" "));
+          if (!over) setTree(lines);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      over = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [client, run, image, treeFile]);
+
+  return (
+    <div className="space-y-3 text-xs">
+      <div className="break-words font-mono">{step.text}</div>
+      {step.failure && (
+        <div className="whitespace-pre-wrap break-words rounded-md border border-rose-500/25 bg-rose-500/10 p-2 text-rose-700 dark:text-rose-300">
+          {step.failure.message}
+          {step.failure.nearest?.map((n) => (
+            <div key={n} className="mt-1 font-mono text-[11px]">
+              nearest: {n}
+            </div>
+          ))}
+        </div>
+      )}
+      {picture && <img src={picture} alt="The screen at this step" className="max-h-[480px] max-w-full rounded-md border border-border" />}
+      {(step.logs?.length ?? 0) > 0 && (
+        <div>
+          <div className="mb-1 font-medium">Log</div>
+          <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px]">{step.logs?.join("\n")}</pre>
+        </div>
+      )}
+      {tree.length > 0 && (
+        <div>
+          <div className="mb-1 font-medium">On the screen</div>
+          <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px]">{tree.join("\n")}</pre>
+        </div>
+      )}
+      {!image && !step.failure && (step.logs?.length ?? 0) === 0 && <div className="text-muted-foreground">Nothing more was kept for this step.</div>}
     </div>
   );
 }
