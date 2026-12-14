@@ -13,7 +13,7 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
     <dialog
       ref={ref}
       onClose={onClose}
-      className="m-auto w-[420px] max-w-[92vw] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl backdrop:bg-black/40"
+      className="m-auto w-[28rem] max-w-[92vw] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl backdrop:bg-black/40"
     >
       <div className="mb-3 text-sm font-semibold">{title}</div>
       {children}

@@ -61,7 +61,7 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd }: Props) {
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="secondary">{element.role}</Badge>
-            <code className="break-all font-mono text-[11px] text-muted-foreground" title="How the flow will name it">
+            <code className="break-all font-mono text-xs text-muted-foreground" title="How the flow will name it">
               {selectorText(element.selector)}
             </code>
           </div>
@@ -95,7 +95,7 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd }: Props) {
               <Plus className="h-3 w-3" /> Only add
             </Button>
           </div>
-          <div className="truncate text-[11px] text-muted-foreground">
+          <div className="truncate text-xs text-muted-foreground">
             {name ? (
               <code className="font-mono">{writeStep(step)}</code>
             ) : (

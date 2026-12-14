@@ -48,7 +48,7 @@
   --secondary: oklch(0.965 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.96 0 0);
-  --muted-foreground: oklch(0.505 0 0);
+  --muted-foreground: oklch(0.45 0 0);
   --accent: oklch(0.96 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -80,7 +80,7 @@
   --secondary: oklch(0.23 0 0);
   --secondary-foreground: oklch(0.97 0 0);
   --muted: oklch(0.22 0 0);
-  --muted-foreground: oklch(0.67 0 0);
+  --muted-foreground: oklch(0.74 0 0);
   --accent: oklch(0.24 0 0);
   --accent-foreground: oklch(0.97 0 0);
   --destructive: oklch(0.637 0.237 25.331);
@@ -99,13 +99,21 @@
   * {
     @apply border-border;
   }
+  /* Everything is sized from this, so the page grows and shrinks as one. */
+  html {
+    font-size: 17px;
+  }
   html,
   body,
   #root {
     height: 100%;
     margin: 0;
     overflow: hidden;
-    @apply bg-background text-foreground font-sans antialiased text-[13px];
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  /* Not on html too: a size there would change what every rem is. */
+  body {
+    @apply text-sm;
   }
 }
 
@@ -113,7 +121,7 @@
 .cm-host .cm-editor {
   height: 100%;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 14.5px;
   outline: none;
 }
 

@@ -48,18 +48,18 @@ export function AiPanel({ studio }: { studio: Studio }) {
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
         <Tabs value={mode} onValueChange={(v) => setMode(v as "chat" | "agent")}>
           <TabsList className="h-7">
-            <TabsTrigger value="chat" className="h-6 px-2 text-[11px]">
+            <TabsTrigger value="chat" className="h-6 px-2 text-xs">
               Ask
             </TabsTrigger>
-            <TabsTrigger value="agent" className="h-6 px-2 text-[11px]">
+            <TabsTrigger value="agent" className="h-6 px-2 text-xs">
               <Bot className="h-3 w-3" /> Agent
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <span className="truncate text-[11px] text-muted-foreground">{ai?.model}</span>
+        <span className="truncate text-xs text-muted-foreground">{ai?.model}</span>
       </div>
 
-      <div className="shrink-0 border-b border-border bg-muted/50 px-3 py-1.5 text-[11px] text-muted-foreground">
+      <div className="shrink-0 border-b border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
         Each message sends this screen and the flow to {ai?.provider}, with secrets covered.
         {mode === "agent" && " The agent runs steps on the app by itself, and adds those that pass to the flow."}
       </div>
@@ -86,7 +86,7 @@ export function AiPanel({ studio }: { studio: Studio }) {
             {m.turn && (
               <div className="mt-1.5 space-y-1">
                 <div className="flex items-start justify-between gap-2">
-                  <code className="whitespace-pre-wrap break-all font-mono text-[11px]">{m.turn.step}</code>
+                  <code className="whitespace-pre-wrap break-all font-mono text-xs">{m.turn.step}</code>
                   <Badge variant={m.turn.status === "failed" ? "destructive" : "success"} className="shrink-0">
                     {m.turn.status}
                   </Badge>
@@ -96,7 +96,7 @@ export function AiPanel({ studio }: { studio: Studio }) {
             )}
             {m.proposals?.map((p, i) => (
               <div key={i} className="mt-2 rounded-md border border-border bg-muted/40 p-2">
-                <code className="whitespace-pre-wrap break-all font-mono text-[11px]">
+                <code className="whitespace-pre-wrap break-all font-mono text-xs">
                   {p.written ? writeStep(p.written) : p.text}
                 </code>
                 <div className="mt-0.5 text-muted-foreground">{p.why}</div>
@@ -112,7 +112,7 @@ export function AiPanel({ studio }: { studio: Studio }) {
                       <Plus className="h-2.5 w-2.5" /> Only add
                     </Button>
                     {!p.runs && (
-                      <span className="text-[11px] text-muted-foreground">Does more than use the screen: read it first.</span>
+                      <span className="text-xs text-muted-foreground">Does more than use the screen: read it first.</span>
                     )}
                   </div>
                 )}

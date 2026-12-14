@@ -83,7 +83,7 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
         </label>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[270px_1fr_minmax(260px,32%)] gap-3">
+      <div className="grid min-h-0 flex-1 grid-cols-[18rem_1fr_minmax(260px,32%)] gap-3">
         <Card className="flex flex-col overflow-hidden">
           <CardHeader>
             <CardTitle>Runs</CardTitle>
@@ -95,7 +95,7 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
                 key={r.run}
                 onClick={() => setChosen(r.run)}
                 className={cn(
-                  "block w-full cursor-pointer rounded-lg border border-border p-2.5 text-left text-[11px] hover:bg-accent/60",
+                  "block w-full cursor-pointer rounded-lg border border-border p-2.5 text-left text-xs hover:bg-accent/60",
                   r.run === chosen && "border-foreground/30 bg-accent",
                 )}
               >
@@ -116,7 +116,7 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
             ))}
             {flaky.length > 0 && <div className="pt-3 text-xs font-medium">Steps that pass only sometimes</div>}
             {flaky.map((f) => (
-              <div key={`${f.file}${f.platform}${f.step.join(".")}${f.text}`} className="rounded-lg border border-border p-2.5 text-[11px]">
+              <div key={`${f.file}${f.platform}${f.step.join(".")}${f.text}`} className="rounded-lg border border-border p-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-xs font-medium">{f.flow}</span>
                   {openFlow(f.file)}
@@ -139,7 +139,7 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
         <Card className="flex flex-col overflow-hidden">
           <CardHeader>
             <CardTitle>Flows and steps</CardTitle>
-            {full && <span className="truncate font-mono text-[11px] text-muted-foreground">{full.run}</span>}
+            {full && <span className="truncate font-mono text-xs text-muted-foreground">{full.run}</span>}
           </CardHeader>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
             {full?.flows.map((f) => (
@@ -161,7 +161,7 @@ export function HistoryView({ client, flows, onOpenFlow }: Props) {
                       key={s.step.join(".")}
                       onClick={() => setStep(s)}
                       className={cn(
-                        "flex w-full cursor-pointer items-start gap-2 border-b border-border px-3 py-1.5 text-left font-mono text-[11.5px] last:border-0 hover:bg-accent/60",
+                        "flex w-full cursor-pointer items-start gap-2 border-b border-border px-3 py-1.5 text-left font-mono text-xs last:border-0 hover:bg-accent/60",
                         step === s && "bg-accent",
                       )}
                     >
@@ -250,7 +250,7 @@ function StepDetail({ client, run, step }: { client: StudioClient; run: string; 
         <div className="whitespace-pre-wrap break-words rounded-md border border-rose-500/25 bg-rose-500/10 p-2 text-rose-700 dark:text-rose-300">
           {step.failure.message}
           {step.failure.nearest?.map((n) => (
-            <div key={n} className="mt-1 font-mono text-[11px]">
+            <div key={n} className="mt-1 font-mono text-xs">
               nearest: {n}
             </div>
           ))}
@@ -260,13 +260,13 @@ function StepDetail({ client, run, step }: { client: StudioClient; run: string; 
       {(step.logs?.length ?? 0) > 0 && (
         <div>
           <div className="mb-1 font-medium">Log</div>
-          <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px]">{step.logs?.join("\n")}</pre>
+          <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2 font-mono text-xs">{step.logs?.join("\n")}</pre>
         </div>
       )}
       {tree.length > 0 && (
         <div>
           <div className="mb-1 font-medium">On the screen</div>
-          <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px]">{tree.join("\n")}</pre>
+          <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2 font-mono text-xs">{tree.join("\n")}</pre>
         </div>
       )}
       {!image && !step.failure && (step.logs?.length ?? 0) === 0 && <div className="text-muted-foreground">Nothing more was kept for this step.</div>}

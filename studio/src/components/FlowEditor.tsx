@@ -261,7 +261,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
       <div className="cm-host min-h-0 flex-1 overflow-hidden" ref={hostRef} />
 
       {problems.length > 0 && (
-        <div className="max-h-20 shrink-0 overflow-y-auto border-t border-border bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-700 dark:text-rose-300">
+        <div className="max-h-20 shrink-0 overflow-y-auto border-t border-border bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
           {problems.map((p, i) => (
             <div key={i}>
               {p.line !== null && `Line ${p.line}: `}
@@ -282,7 +282,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
             const r = results[s.index]?.text === s.text ? results[s.index] : undefined;
             return (
               <div key={s.index} className="rounded-md px-2 py-0.5 hover:bg-accent">
-                <div className="flex items-center justify-between gap-2 font-mono text-[11.5px]">
+                <div className="flex items-center justify-between gap-2 font-mono text-xs">
                   <div className="flex min-w-0 items-center gap-2">
                     <span
                       title={r?.status ?? "not run"}
@@ -300,7 +300,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5">
-                    {r?.ms !== undefined && <span className="mr-1 text-[10.5px] text-muted-foreground">{r.ms} ms</span>}
+                    {r?.ms !== undefined && <span className="mr-1 text-xs text-muted-foreground">{r.ms} ms</span>}
                     <Button
                       variant="ghost"
                       size="icon"
@@ -324,7 +324,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
                   </div>
                 </div>
                 {r?.failure && (
-                  <div className="mb-1 ml-9 whitespace-pre-wrap break-words text-[11px] text-rose-600 dark:text-rose-400">
+                  <div className="mb-1 ml-9 whitespace-pre-wrap break-words text-xs text-rose-600 dark:text-rose-400">
                     {r.failure.message}
                     {r.failure.nearest?.map((n) => (
                       <div key={n} className="font-mono text-muted-foreground">

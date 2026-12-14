@@ -52,7 +52,7 @@ export function Workbench({ studio, hovered, selected, onHover, onSelect, onColl
         </div>
 
         <TabsContent value="tree">
-          <div className="min-h-0 flex-1 overflow-auto p-2 font-mono text-[11.5px]">
+          <div className="min-h-0 flex-1 overflow-auto p-2 font-mono text-xs">
             {!screen && <div className="p-2 font-sans text-xs text-muted-foreground">No screen to read yet.</div>}
             {screen?.elements.map((el) => (
               <div
@@ -83,7 +83,7 @@ export function Workbench({ studio, hovered, selected, onHover, onSelect, onColl
         <TabsContent value="log" forceMount className="data-[state=inactive]:hidden">
           <div
             ref={logs}
-            className="min-h-0 flex-1 overflow-y-auto font-mono text-[11.5px]"
+            className="min-h-0 flex-1 overflow-y-auto font-mono text-xs"
             onScroll={(e) => {
               const b = e.currentTarget;
               atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 24;

@@ -71,7 +71,7 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
             <Tabs value={studio.app} onValueChange={(a) => (onSelect(null), studio.pickApp(a))}>
               <TabsList className="h-7">
                 {studio.apps.map((a) => (
-                  <TabsTrigger key={a} value={a} className="h-6 px-2 text-[11px]">
+                  <TabsTrigger key={a} value={a} className="h-6 px-2 text-xs">
                     {a}
                   </TabsTrigger>
                 ))}
@@ -103,7 +103,7 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
       </div>
 
       {screen && studio.stale && (
-        <div className="shrink-0 border-b border-border bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+        <div className="shrink-0 border-b border-border bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
           This may no longer be what the app shows. {studio.stale}
         </div>
       )}
@@ -158,7 +158,7 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
             onAdd={(s) => (studio.add(s), onSelect(null))}
           />
         ) : (
-          <div className="truncate font-mono text-[11px] text-muted-foreground">
+          <div className="truncate font-mono text-xs text-muted-foreground">
             {hoveredElement
               ? describe(hoveredElement)
               : session.state === "running"
