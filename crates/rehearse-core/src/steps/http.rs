@@ -297,7 +297,7 @@ impl FlowRun<'_> {
 
     /// Over MCP an agent's request may reach only this machine and the hosts
     /// the workspace and the flow name in their files.
-    fn host_allowed(&self, url: &str) -> Result<(), Failure> {
+    pub(super) fn host_allowed(&self, url: &str) -> Result<(), Failure> {
         if self.opts.allow_commands {
             return Ok(());
         }

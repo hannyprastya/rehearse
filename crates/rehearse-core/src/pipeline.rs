@@ -168,6 +168,14 @@ impl FlowRun<'_> {
                      `rehearse test`, or start `rehearse mcp` with --allow-commands",
                 ));
             }
+            if matches!(&step.kind, StepKind::Launch(l) if l.args.is_some()) && !self.opts.allow_commands {
+                return Err(fail(
+                    ErrorCode::Unsupported,
+                    "this session may not choose an app's arguments: `launch` without `args` starts it as it was \
+                     started first. Put the step in a flow file and run it with `rehearse test`, or start \
+                     `rehearse mcp` with --allow-commands",
+                ));
+            }
             if let Some(key) = app.as_deref().filter(|_| system) {
                 self.ensure_system(key).await?;
             }
