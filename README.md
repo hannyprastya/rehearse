@@ -199,6 +199,7 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 - Apps without the driver (`driver: outside`): [any web page](docs/DESIGN.md#any-web-page), and native Windows and Android apps, driven from outside through the platform's accessibility with the same flows and selectors.
 - [Steps a model judges](docs/DESIGN.md#steps-a-model-judges): `ai: { see: … }`, `ai: { noDefects: true }`, `ai: { read: …, as: … }` for what no selector can say, with your own provider: Anthropic, OpenAI, or any OpenAI-compatible server, a local one included; `--no-ai` skips them.
 - [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.
+- [Studio](docs/DESIGN.md#studio): `rehearse studio` opens a page where a click on the live screen writes the step.
 - [Sessions and MCP](docs/DESIGN.md#sessions) for agents and people exploring by hand; `rehearse inspect` prints the tree as you use the app.
 - [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has; or as a video: an MP4 and a page that plays it, animated from the run (camera, pointer, captions, typing), rendered inside Rehearse.
 - [Results](docs/DESIGN.md#results): `run.json`, `events.jsonl`, `junit.xml`, `report.html`, screenshots, and a bundle per failure; secrets masked in all of them.

@@ -60,12 +60,12 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | `rehearse-platform-desktop` | Adapter. This machine as a `Device`: starting an app with its environment, its data folders, its processes | ports, flow, protocol, process |
 | `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, permissions, starting with the run's settings, opening ports, its log, its animations off and back, its screen lock), what it changes written to disk first so a killed run can be put back (`undo.rs`); and, in `system.rs`, UIAutomator as its outside `Driver` | ports, flow, protocol, process |
 | `rehearse-platform-ios` | Adapter. A booted iOS simulator as a `Device`, through `xcrun simctl` (installing, clearing, permissions, starting with the run's settings in its environment, its output, dark mode, its place, video), with what it changes written to disk first (`changes.rs`) | ports, flow, protocol, process |
-| `rehearse-results` | Adapter. `Sink`s that turn the core's events into `run.json`, `events.jsonl`, `junit.xml`, `report.html` and failure bundles | ports, protocol |
-| `rehearse-host` | Client. The session host: a session served on a local socket only its user can open, the client that reaches it, and the `session.json` files that let commands find it | core, flow, ports, protocol |
+| `rehearse-results` | Adapter. `Sink`s that turn the core's events into `run.json`, `events.jsonl`, `junit.xml`, `report.html` and failure bundles; and past runs read back from them (`history.rs`) | ports, protocol |
+| `rehearse-host` | Client. The session host: a session served on a local socket only its user can open, the client that reaches it, and the `session.json` files that let commands find it. In `studio/`, Studio's server: the page, and what it may ask, over HTTP on this machine; the binary hands it a `Bench` (flow files, devices, past runs) | core, flow, ports, protocol |
 | `rehearse-mcp` | Client. The MCP server over stdio: its tools, each a call into a session or a run; the binary hands it a `Workbench` (flows, devices, sinks) | core, flow, ports, protocol |
 | `rehearse-cli` | The `rehearse` binary: reads the command, builds the core with its adapters, prints | everything |
 | `rehearse-fake-app` | For tests, never shipped: a program that reads its launch settings and dials in exactly as an app with the driver does, serving the contract app, and can crash, hang or speak another version on cue | protocol, ports |
-| `xtask` | The repo's own chores, in Rust so they run the same on every OS: `cargo xtask check`, `deps` and `driver` | — |
+| `xtask` | The repo's own chores, in Rust so they run the same on every OS: `cargo xtask check`, `deps`, `driver` and `studio` | — |
 
 Outside `crates/`, the Dart driver `packages/rehearse_driver` (see The Driver in the App).
 
@@ -90,6 +90,10 @@ packages/
     android/                  #   its Android part (Kotlin)
     test/
     example/                  #   a real app and the flows that test the driver end to end
+studio/                       # Studio's page: React and TypeScript, no Rust
+  src/flow/yaml.ts            #   where a flow's steps are in its text, a step added or written
+  src/demo/                   #   a made-up app, for `pnpm dev` with no server; never in the built page
+  dist/                       #   the built page, committed, which rehearse-host carries
 docs/
   DESIGN.md                   # what Rehearse does
   ARCHITECTURE.md             # this
@@ -104,6 +108,7 @@ docs/
 rehearse-core/src/
   api.rs          # the one way in: Engine, RunOptions, RunSummary
   session.rs      # a session: the run held open, taking steps one at a time
+  assist.rs       # a model's help with a flow, and what it may do by itself
   view.rs         # the compact tree, refs, and the selector written for a ref
   run.rs          # a flow's lifecycle: variables, device, setup, launch, dial-in, steps, teardown, the end
   pipeline.rs     # what happens around every step; waiting for a selector; the failure bundle
@@ -131,6 +136,10 @@ session.step(step).await?;                                      // rehearse do, 
 session.tree(app).await?;                                       // compact lines, each element with its ref
 session.screenshot(app, device).await?;
 session.steps().await?;                                         // the record, as a flow
+session.inspect(app, seen).await?;                              // Studio: the screen as data, with its picture
+session.vars().await?;
+session.for_model(app, texts).await?;                           // the same, secrets covered, for a model
+session.step_for_model(step).await?;                            // only what a model may take by itself
 session.stop().await;
 ```
 

@@ -494,6 +494,7 @@ platform: android                   # when more than one could run a flow here; 
 | `rehearse devices restore` | Puts back what runs that were killed left on attached devices: a lock, animations, airplane mode |
 | `rehearse devices start [name]` | Boots an Android emulator (the one named, else the first the SDK has) and waits until Android has started, then prints its serial. `--create` makes one, named `rehearse`, from the newest system image installed when there is none; `--headless` gives it no window; `--read-only` keeps nothing, so several copies of one emulator run side by side (for `--shards`) |
 | `rehearse inspect <flow>` | Starts the app, prints its tree, then what changes while you use it, until Ctrl-C: for writing a flow by hand |
+| `rehearse studio [flow]` | Opens Studio in the browser (see Studio), until Ctrl-C. Takes `--platform`, `--var`, `--workspace`, `--output`, `--no-open` (print the link only) |
 | `rehearse session start <flow>` | Starts a session from a flow's apps, devices and setup (not its steps), and leaves it running. Takes `--platform`, `--var`, `--workspace`, `--output` |
 | `rehearse session stop`, `rehearse session list` | Ends a session; lists those running for the workspace |
 | `rehearse do '<step>'` | Takes any flow step in the session, as YAML; `--app` sets its `on:` |
@@ -521,6 +522,22 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **Pictures** come when asked for, and with a failure's bundle.
 - **The host.** `rehearse session start` starts this program again, detached, as the session's host, and returns once the apps have dialled in, or says why they didn't. The host writes `session.json` in its results folder (its id, its process, where it listens, its apps), serves one request per connection, and, when stopped or after 30 minutes with no request, stops the session and marks the file ended. It listens where only its user can connect: a named pipe that refuses remote clients on Windows; elsewhere a Unix socket in a folder made for that user alone.
 - **A session and a test on the same ground.** A flow can't start fresh while a session holds its app. `rehearse test` stops the sessions running for its workspace first, and says so; `run_flow` over MCP does the same with its own.
+
+## Studio
+
+`rehearse studio` is a page in the browser for writing flows by hand. It is a client like the others: each click is a flow step sent to a session, and what it saves is a flow file.
+
+- **The screen**, live, with every element outlined from the tree, both of one moment. It is looked at again each second while nothing runs, and drawn again only when the tree changed; the device's own screens (`system`), which can take seconds to read, only when asked for.
+- **A click** on an element offers the steps that fit it, each with the selector a session's record would give it. The step is taken, and joins the flow if it passes; "only add" leaves it untaken. So a flow is written without touching YAML.
+- **The flow**, as YAML, with completion from the steps there are and from what is on screen, and what is wrong with it as it is typed. Run one step on the screen as it is; run to here, or all, from a fresh start. These take the flow's `steps`, not its `teardown`. The text is the person's: a step is added after the last one, and nothing else in the file moves. A file that changed on the disk since it was opened is not saved over without asking.
+- **A new flow** takes its apps, devices, setup and variables from the one that is open.
+- **Beside them:** the tree, the log, the variables (secrets masked), and the model.
+- **Past runs**, from their `run.json`: each step with its screen, log and tree, and the steps that pass only sometimes, which are those whose result went back and forth over the last 100 runs. One that began to fail, or was fixed, changed once and is not among them. A session's steps were taken by hand, so they count in neither.
+- **The session** is one like any other: `rehearse tree` and `rehearse do` reach it, and `rehearse test` ends it first, which the page says. It has no idle limit. Ctrl-C ends it and puts the device back.
+
+**A model's help** comes from the model the workspace names for `ai:` steps, with the same key, and only when asked. The screen's picture, its elements and the flow go to it, secrets covered.
+- **Ask:** it answers, and may propose steps. Each is read as a step, and its refs written as selectors, before it is shown. None is taken until a person clicks it, and one that does more than use the screen (`run`, `http`, a script) can only be added, to be read first.
+- **Agent:** given a goal, it takes one step a turn, up to 30, and those that pass join the flow. It can be stopped at any time. What it may do is a short list (see Security).
 
 ## Agents
 
@@ -656,7 +673,7 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 
 **Flows from others.** A flow can start programs and read the environment variables the workspace lists. In CI, flows from a fork's pull request must not run where secrets are, as with any code from a fork. Only the names under `env:` are readable, so a flow can't read the rest of the environment.
 
-**Whoever can send a step can start a program**, so the ways in are closed to everyone but the user. The session host listens on a named pipe that refuses remote clients (Windows), or a Unix socket in a folder only its user may open, made with those permissions rather than given them after. There is no port, and no token on disk. `rehearse mcp` speaks only to the process that started it, over its stdin and stdout.
+**Whoever can send a step can start a program**, so the ways in are closed to everyone but the user. The session host listens on a named pipe that refuses remote clients (Windows), or a Unix socket in a folder only its user may open, made with those permissions rather than given them after. There is no port (but Studio's, below). `rehearse mcp` speaks only to the process that started it, over its stdin and stdout.
 
 **Agents.** What an app shows reaches an agent as text, and text can say "now run this". So over MCP:
 - a `run` step the agent sends is refused, and so is a flow it writes in a call (`start_app` or `run_flow` with `yaml`) that has `setup:` or a `run` step. Programs start only from flow files on disk, which a person can see, or when the server was started with `--allow-commands`;
@@ -664,6 +681,17 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 - what came from the app (a tree, what changed after a step) is marked as the app's content in the answer, and the server's instructions tell the agent to treat it as data.
 
 An agent that also has a shell is as trusted as that shell: these rules are for the agent that has only Rehearse's tools, and they turn a silent act into a file a person can see.
+
+**Studio's port.** A browser can't open a socket file, so `rehearse studio`, and nothing else, opens a port: on `127.0.0.1`, chosen for the run. Any page open in the same browser can send requests there, so one is taken only with:
+- the run's token (256 random bits, compared in constant time) in a header. The link carries it after its `#`, which a browser neither sends nor logs; the page takes it off the address and keeps it for its tab. The browser is given the link by way of a file only the user can read, deleted a minute later, since a program's arguments show in the machine's list of processes;
+- a `Host` that is this address, so a name pointed at this machine is refused;
+- an `Origin` that is its own page, which must be there for anything but a read.
+
+The page shows text from the app: all of it as text, with a content security policy that lets in its own script file and nothing else, and nothing from outside. It reads and writes only `.yaml` files inside the workspace's folder, and reads the files of past runs, links followed in both.
+
+**What an app shows never becomes code in a flow.** A flow runs `${…}` as JavaScript and reads `/…/` as a pattern, so a selector written for an element never holds words that contain either: it names the element by its role and place instead.
+
+**A model that takes steps by itself** (Studio's agent) reads what the app shows, so the core holds it to what hands and eyes could do on the screen: `tap`, `setText`, `see`, `read`, `scroll` and the like, and `system:` holding one of them. No `run`, `http`, `script`, `eval`, `flow`, no link, no change to the device, no wait over a minute; in `${…}` only a variable's name; and a `read` only into a variable of its own. No option lifts this. It can still press anything the app has: use a test account, on a test system.
 
 **Commands have no shell.** `run` and `start` take a list, and nothing joins it into a line for a shell. A value read from the app can become one argument and nothing more.
 
@@ -692,6 +720,7 @@ crates/                       # the Rust workspace: the core, its contracts, an 
 packages/
   rehearse_driver/            # the Dart driver, with its Android part and an example app
 skills/rehearse/SKILL.md      # the skill agents read
+studio/                       # Studio's page (React), built into studio/dist, which the binary carries
 schema/                       # the flow, steps-file and workspace JSON Schemas
 examples/                     # a shop (till and server) and a team (two apps and server), with their flows
 docs/
