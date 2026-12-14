@@ -37,6 +37,19 @@ pub(crate) struct SystemDriver {
     helper: Option<std::sync::Arc<crate::helper::Helper>>,
 }
 
+/// A swipe as the helper reads one: from `x1`, `y1` to `x2`, `y2`.
+fn swipe_args(from: Point, to: Point, ms: u64) -> serde_json::Value {
+    serde_json::json!({ "x1": from.x, "y1": from.y, "x2": to.x, "y2": to.y, "ms": ms })
+}
+
+/// How long a field just tapped may take to accept text.
+const FIELD_READY: Duration = Duration::from_secs(3);
+
+/// Whether the helper says the field isn't there yet, or not yet taking text.
+fn field_not_ready(e: &str) -> bool {
+    e.contains("no field has the focus") || e.contains("the field would not take the text")
+}
+
 fn helper_failed(e: String) -> DriverError {
     DriverError::new(ErrorCode::Internal, e)
 }
@@ -182,12 +195,11 @@ impl Driver for SystemDriver {
                 self.input(&format!("swipe {x} {y} {x} {y} {ms}")).await
             }
             Action::Swipe { from, to, duration_ms } if self.helper.is_some() => {
-                let to = serde_json::json!({ "x2": to.x, "y2": to.y, "ms": duration_ms });
-                self.touch("swipe", from, to).await.map(|_| ())
+                self.touch("swipe", from, swipe_args(from, to, duration_ms)).await.map(|_| ())
             }
             Action::Scroll { node, direction } if self.helper.is_some() => {
                 let (from, to) = scroll_path(self.rect_of(node), direction);
-                self.touch("swipe", from, serde_json::json!({ "x2": to.x, "y2": to.y, "ms": 400 })).await.map(|_| ())
+                self.touch("swipe", from, swipe_args(from, to, 400)).await.map(|_| ())
             }
             // The helper sets the focused field's text whole: any language, and no keyboard to type it.
             Action::SetText { node, text } if self.helper.is_some() => {
@@ -195,7 +207,18 @@ impl Driver for SystemDriver {
                 self.touch("tap", p, serde_json::json!({})).await?;
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 let h = self.helper.as_ref().ok_or_else(|| helper_failed("no helper".into()))?;
-                h.call("setText", serde_json::json!({ "text": text })).await.map(|_| ()).map_err(helper_failed)
+                // While the keyboard slides up, a field that has just taken the
+                // focus can refuse: asked again until it takes the text.
+                let until = tokio::time::Instant::now() + FIELD_READY;
+                loop {
+                    match h.call("setText", serde_json::json!({ "text": text })).await {
+                        Ok(_) => return Ok(()),
+                        Err(e) if field_not_ready(&e) && tokio::time::Instant::now() < until => {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
+                        Err(e) => return Err(helper_failed(e)),
+                    }
+                }
             }
             Action::Type { text } if self.helper.is_some() => {
                 let h = self.helper.as_ref().ok_or_else(|| helper_failed("no helper".into()))?;
@@ -693,6 +716,19 @@ mod tests {
             assert!(key_codes(k).is_ok(), "every key a flow can name is one Android knows: {k}");
         }
         assert!(key_codes("hyperdrive").unwrap_err().message.contains("volumeUp"));
+    }
+
+    #[test]
+    fn a_swipe_says_where_it_starts_and_ends() {
+        let args = swipe_args(Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 }, 400);
+        assert_eq!(args, serde_json::json!({ "x1": 1.0, "y1": 2.0, "x2": 3.0, "y2": 4.0, "ms": 400 }));
+    }
+
+    #[test]
+    fn only_a_field_not_ready_is_asked_again() {
+        assert!(field_not_ready("the helper: java.lang.IllegalStateException: the field would not take the text"));
+        assert!(field_not_ready("the helper: java.lang.IllegalStateException: no field has the focus"));
+        assert!(!field_not_ready("the helper did not answer `setText`"));
     }
 
     #[test]

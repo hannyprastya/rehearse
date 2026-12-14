@@ -168,8 +168,12 @@ pub fn port_of(url: &str) -> Option<u16> {
 }
 
 /// What the device says of why it can't start an app now, if anything:
-/// from `dumpsys user` and `dumpsys trust`.
+/// from `dumpsys user` and `dumpsys trust`. Only the Android user in front
+/// counts: another one's screen is always locked while it is behind.
 pub fn locked_reason(users: &str, trust: &str) -> Option<String> {
+    let current = current_user(trust);
+    let users = current.and_then(|id| user_block(users, id)).unwrap_or(users);
+    let trust = trust.lines().find(|l| l.contains("(current)")).unwrap_or(trust);
     if users.contains("RUNNING_LOCKED") {
         return Some(
             "the device has not been unlocked since it started, so Android starts no app: unlock it once \
@@ -181,6 +185,20 @@ pub fn locked_reason(users: &str, trust: &str) -> Option<String> {
         return Some("the device's screen is locked: unlock it, or remove its screen lock".into());
     }
     None
+}
+
+/// The id of the user in front, from `dumpsys trust`: ` User "ani" (id=10, flags=0x410) (current): …`.
+fn current_user(trust: &str) -> Option<u32> {
+    let line = trust.lines().find(|l| l.contains("(current)"))?;
+    let digits: String = line.split_once("(id=")?.1.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// What `dumpsys user` says of one user: from its `UserInfo{10:` to the next user's.
+fn user_block(users: &str, id: u32) -> Option<&str> {
+    let rest = &users[users.find(&format!("UserInfo{{{id}:"))?..];
+    let end = rest[1..].find("UserInfo{").map_or(rest.len(), |i| i + 1);
+    Some(&rest[..end])
 }
 
 /// The shell line that puts a global setting back as it was: `settings get`
@@ -1148,6 +1166,16 @@ mod tests {
         let screen = " User \"Owner\" (id=0) (current): trustState=UNTRUSTED, deviceLocked=1, strongAuth=0";
         assert!(locked_reason("State: RUNNING_UNLOCKED", screen).unwrap().contains("screen is locked"));
         assert_eq!(locked_reason("State: RUNNING_UNLOCKED", "deviceLocked=0"), None);
+        // Two users: only the one in front counts, each way round.
+        let users = "Users:\n  UserInfo{0:null:4c13} serialNo=0\n    State: RUNNING_LOCKED\n  UserInfo{10:ani:410} serialNo=10\n    State: RUNNING_UNLOCKED\n";
+        let owner = " User \"Owner\" (id=0, flags=0x4c13)";
+        let ani = " User \"ani\" (id=10, flags=0x410)";
+        let in_front = format!("{owner}: deviceLocked=1\n{ani} (current): deviceLocked=0\n");
+        assert_eq!(locked_reason(users, &in_front), None);
+        let locked_screen = format!("{owner}: deviceLocked=0\n{ani} (current): deviceLocked=1\n");
+        assert!(locked_reason(users, &locked_screen).unwrap().contains("screen is locked"));
+        let behind = format!("{owner} (current): deviceLocked=0\n{ani}: deviceLocked=0\n");
+        assert!(locked_reason(users, &behind).unwrap().contains("not been unlocked since it started"));
     }
 
     #[test]
