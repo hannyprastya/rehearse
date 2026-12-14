@@ -86,9 +86,41 @@ pub(super) async fn clear_state(run: &mut FlowRun<'_>, step: &Step) -> StepResul
 pub(super) async fn open_link(run: &mut FlowRun<'_>, step: &Step, a: &OpenLink) -> StepResult {
     let (name, spec) = spec_of(run, step)?;
     let link = run.resolve(&a.link)?;
+    run.link_allowed(&link)?;
     let device = run.device_of(&name)?;
     device.open_link(&spec, &link).await.map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
     Ok(Done::default())
+}
+
+impl FlowRun<'_> {
+    /// A desktop's opener starts whatever it is given: a program by its path, or the one a scheme belongs
+    /// to. So where steps may not start programs, a link is a web address on a host that may be
+    /// reached, or has a scheme the workspace's (or the flow file's) own addresses have.
+    fn link_allowed(&self, link: &str) -> Result<(), Failure> {
+        if self.opts.allow_commands {
+            return Ok(());
+        }
+        let scheme = |s: &str| reqwest::Url::parse(s).ok().map(|u| u.scheme().to_string());
+        match scheme(link).as_deref() {
+            Some("http" | "https") => self.host_allowed(link),
+            Some(s)
+                if s != "file"
+                    && crate::run::named_hosts(self.opts, self.flow)
+                        .iter()
+                        .any(|n| scheme(n).as_deref() == Some(s)) =>
+            {
+                Ok(())
+            }
+            _ => Err(fail(
+                ErrorCode::Unsupported,
+                format!(
+                    "this session may not open `{link}`: only web addresses on the hosts the workspace names, and links \
+                     whose scheme it names, as in rehearse.yaml's `vars: {{ link: \"myapp://\" }}`; or start `rehearse mcp` \
+                     with --allow-commands"
+                ),
+            )),
+        }
+    }
 }
 
 pub(super) async fn back(run: &mut FlowRun<'_>, step: &Step) -> StepResult {

@@ -308,3 +308,27 @@ async fn an_agents_steps_change_no_argument_an_app_is_started_with() {
     let launches: Vec<String> = device.log().into_iter().filter(|l| l.starts_with("launch")).collect();
     assert_eq!(launches, ["launch app --server=here", "launch app --server=here"]);
 }
+
+#[tokio::test]
+async fn an_agent_opens_only_links_the_workspace_names() {
+    let ws = format!("vars: {{ site: https://example.com, link: \"myapp://\", doc: \"file:///x\" }}\n{APPS}");
+    let (mut c, device, _dir) = start_in(false, Workspace::from_yaml(&ws).unwrap());
+    let (err, out, _) = c.tool("start_app", json!({ "yaml": APP })).await;
+    assert!(!err, "{out}");
+    for link in [
+        "/System/Applications/Calculator.app",
+        "C:/Windows/System32/cmd.exe",
+        "file:///bin/sh",
+        "-a Calculator",
+        "other://x",
+        "https://elsewhere.invalid/",
+    ] {
+        let (err, out, _) = c.tool("step", json!({ "step": format!("openLink: \"{link}\"") })).await;
+        assert!(err && out.contains("unsupported"), "{link}: {out}");
+    }
+    assert!(!device.log().iter().any(|l| l.starts_with("link")), "{:?}", device.log());
+    for link in ["myapp://orders/42", "https://example.com/a", "http://localhost:1/"] {
+        let (err, out, _) = c.tool("step", json!({ "step": format!("openLink: \"{link}\"") })).await;
+        assert!(!err, "{link}: {out}");
+    }
+}
