@@ -59,6 +59,8 @@ export function useStudio(client: StudioClient) {
 
   const [app, setApp] = useState("app");
   const [screen, setScreen] = useState<ScreenView | null>(null);
+  /** Why the screen shown is not the app's of now, when the last look failed. */
+  const [stale, setStale] = useState<string | null>(null);
   const [vars, setVars] = useState<Record<string, Json>>({});
   const [log, setLog] = useState<LogLine[]>([]);
 
@@ -100,8 +102,15 @@ export function useStudio(client: StudioClient) {
     async (which?: string, always = false) => {
       const target = which ?? now.current.app;
       const seen = now.current.screen;
-      const s = await client.screen(target, !always && seen?.app === target ? seen.seen : undefined);
-      if (s && now.current.app === target) setScreen(s);
+      try {
+        const s = await client.screen(target, !always && seen?.app === target ? seen.seen : undefined);
+        if (now.current.app !== target) return;
+        if (s) setScreen(s);
+        setStale(null);
+      } catch (e) {
+        setStale(e instanceof Error ? e.message : String(e));
+        throw e;
+      }
     },
     [client],
   );
@@ -140,6 +149,7 @@ export function useStudio(client: StudioClient) {
   const apps = session.state === "running" ? session.apps.join("\n") : "";
   useEffect(() => {
     setScreen(null);
+    setStale(null);
     if (!apps) return;
     const first = apps.split("\n")[0];
     now.current.app = first;
@@ -269,7 +279,9 @@ export function useStudio(client: StudioClient) {
       try {
         const r = await client.step(step);
         show({ status: r.status, ms: Math.round(performance.now() - began), failure: r.failure });
-        await Promise.all([look().catch(() => {}), client.vars().then(setVars, () => {})]);
+        // Not waited for: a slow picture must not hold up the next step.
+        look().catch(() => {});
+        client.vars().then(setVars, () => {});
         return r;
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
@@ -421,6 +433,7 @@ export function useStudio(client: StudioClient) {
         ? [...session.apps, ...(["android", "windows"].includes(session.platform) ? [SYSTEM] : [])]
         : [],
     pickApp,
+    stale,
     screen,
     look: () => void look(undefined, true).catch(fail),
     vars,

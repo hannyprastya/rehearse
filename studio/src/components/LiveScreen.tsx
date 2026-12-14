@@ -102,6 +102,11 @@ export function LiveScreen({ studio, hovered, selected, onHover, onSelect, onCol
         {query.trim() && <Badge variant="outline">{matched.size} found</Badge>}
       </div>
 
+      {screen && studio.stale && (
+        <div className="shrink-0 border-b border-border bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+          This may no longer be what the app shows. {studio.stale}
+        </div>
+      )}
       <div className="min-h-0 flex-1 bg-muted/40 p-3" onClick={() => onSelect(null)}>
         <div ref={room} className="flex h-full w-full items-start justify-center overflow-hidden">
           {screen && scale > 0 ? (
