@@ -73,6 +73,8 @@ pub(crate) struct FlowRun<'r> {
     pub kept: std::collections::BTreeSet<String>,
     /// The flow's apps, with the variables in where their builds are put in.
     pub specs: BTreeMap<String, AppSpec>,
+    /// The arguments each app was first started with, before any step could change a variable.
+    pub first_args: BTreeMap<String, Vec<String>>,
     /// The flow's own device (its first app's), once chosen.
     pub device: Option<Arc<dyn Device>>,
     /// Where each app runs, once chosen.
@@ -208,6 +210,7 @@ impl<'r> FlowRun<'r> {
             opened: Vec::new(),
             kept: Default::default(),
             specs: BTreeMap::new(),
+            first_args: BTreeMap::new(),
             device: None,
             placement: None,
             file: String::new(),
@@ -530,6 +533,7 @@ impl FlowRun<'_> {
     async fn launch_apps(&mut self) -> Result<(), Failure> {
         for (name, spec) in self.specs.clone() {
             let args = self.resolve_all(&spec.args)?;
+            self.first_args.insert(name.clone(), args.clone());
             let device = self.device_of(&name)?;
             self.launch_one(&device, &name, &spec, !spec.keep_state, args).await?;
         }
@@ -897,7 +901,20 @@ pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
 /// `${…}` of its apps, its setup or its accounts could read it. Wider than need be, on purpose: no
 /// script is read to tell.
 fn used_by(ws: &rehearse_flow::Workspace, name: &str) -> bool {
-    let Ok(text) = serde_json::to_string(ws) else { return true };
+    // Each text as it is, not as JSON writes it: there a line's end before a name is `\n`, and its `n` a letter.
+    fn held(v: &serde_json::Value, name: &str) -> bool {
+        match v {
+            serde_json::Value::String(s) => holds_word(s, name),
+            serde_json::Value::Array(a) => a.iter().any(|x| held(x, name)),
+            serde_json::Value::Object(o) => o.iter().any(|(k, x)| holds_word(k, name) || held(x, name)),
+            _ => false,
+        }
+    }
+    serde_json::to_value(ws).map_or(true, |v| held(&v, name))
+}
+
+/// Whether a text holds a name with no letter, digit, `_` or `$` against either end.
+fn holds_word(text: &str, name: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     text.match_indices(name).any(|(at, _)| {
         let before = text[..at].chars().next_back();
@@ -967,5 +984,27 @@ impl FlowRun<'_> {
             level: rehearse_protocol::LogLevel::Info,
             message,
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_the_workspace_holds_is_found_however_it_is_written() {
+        let ws = |yaml: &str| rehearse_flow::Workspace::from_yaml(yaml).unwrap();
+        for yaml in [
+            "vars: { build: x }",
+            "apps: { a: { linux: \"${build}\" } }",
+            // After a line's end or a tab, which JSON writes with a letter.
+            "apps: { a: { linux: \"${\\nbuild\\n}\" } }",
+            "apps: { a: { linux: \"${\\tbuild}\" } }",
+            "setup: [{ run: [docker, \"${vars['build']}\"] }]",
+        ] {
+            assert!(used_by(&ws(yaml), "build"), "{yaml}");
+        }
+        assert!(!used_by(&ws("vars: { builds: x, rebuild: y, build_dir: z }"), "build"));
     }
 }

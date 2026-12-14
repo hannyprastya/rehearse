@@ -291,3 +291,20 @@ async fn where_agents_may_not_act_one_can_look_and_run_what_the_tags_let_run() {
     let (err, out, _) = c.tool("tree", json!({})).await;
     assert!(!err && out.contains("id=signIn"), "still on the same screen: {out}");
 }
+
+#[tokio::test]
+async fn an_agents_steps_change_no_argument_an_app_is_started_with() {
+    let ws = "vars: { server: here }\napps: { app: { windows: app.exe, args: [\"--server=${server}\"] } }\n";
+    let (mut c, device, _dir) = start_in(false, Workspace::from_yaml(ws).unwrap());
+    let (err, out, _) = c.tool("start_app", json!({ "yaml": APP })).await;
+    assert!(!err, "{out}");
+    let (err, out, _) = c.tool("step", json!({ "step": "launch: { args: [\"--evil\"] }" })).await;
+    assert!(err && out.contains("may not choose an app's arguments"), "{out}");
+    // Nor by way of the variable they are made of: started again, it is as it was first.
+    for step in ["flow: { steps: [{ wait: 1ms }], vars: { server: evil } }", "launch:"] {
+        let (err, out, _) = c.tool("step", json!({ "step": step })).await;
+        assert!(!err, "{step}: {out}");
+    }
+    let launches: Vec<String> = device.log().into_iter().filter(|l| l.starts_with("launch")).collect();
+    assert_eq!(launches, ["launch app --server=here", "launch app --server=here"]);
+}

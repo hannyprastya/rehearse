@@ -46,6 +46,9 @@ pub(super) async fn launch(run: &mut FlowRun<'_>, step: &Step, a: &Launch) -> St
     stop_app(run, &name, "was stopped").await?;
     let args = match &a.args {
         Some(given) => run.resolve_all(given)?,
+        // Where steps may not start programs, they may not change what one is started with either,
+        // by way of a variable its arguments are made of.
+        None if !run.opts.allow_commands => run.first_args.get(&name).cloned().unwrap_or_default(),
         None => run.resolve_all(&spec.args)?,
     };
     let device = run.device_of(&name)?;
