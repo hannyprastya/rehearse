@@ -93,7 +93,9 @@ impl Vars {
                         self.run(expr, false).map(|o| o.value).map_err(|e| format!("`${{{expr}}}`: {e}"))
                     }
                     Some(Some(v)) => Ok(Value::String(v.clone())),
-                    Some(None) => Err(format!("the environment variable `{name}` is not set")),
+                    Some(None) => {
+                        Err(format!("the environment variable `{name}` is not set, nor in .env beside rehearse.yaml"))
+                    }
                     None => {
                         Err(format!("`{name}` is not listed under `env:` in rehearse.yaml, so flows can't read it"))
                     }

@@ -27,7 +27,8 @@ export function AiPanel({ studio }: { studio: Studio }) {
         <div className="font-medium text-foreground">No model to ask yet</div>
         <div className="break-words">{ai.problem}</div>
         <div>
-          Set the key in the terminal, then start `rehearse studio` from there again. The workspace's{" "}
+          Put the key in a <code className="font-mono">.env</code> file beside rehearse.yaml, kept out of git: Studio
+          finds it within seconds. Or set it in the terminal, and start `rehearse studio` from there. The workspace's{" "}
           <code className="font-mono">ai:</code> in rehearse.yaml can name another provider, or a model on this machine.
         </div>
       </div>
