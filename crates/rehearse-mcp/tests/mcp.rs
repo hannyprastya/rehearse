@@ -57,6 +57,9 @@ impl Workbench for Bench {
     async fn devices(&self) -> Vec<String> {
         vec!["windows: this machine".into()]
     }
+    fn read_yaml(&self, yaml: &str) -> Result<Flow, String> {
+        Flow::from_yaml_in(yaml, &self.ws).map_err(|e| e.to_string())
+    }
 }
 
 struct Client {
@@ -90,7 +93,7 @@ impl Client {
 }
 
 fn start(allow_commands: bool) -> (Client, Arc<FakeDevice>, tempfile::TempDir) {
-    start_in(allow_commands, Workspace::default())
+    start_in(allow_commands, Workspace::from_yaml(APPS).unwrap())
 }
 
 fn start_in(allow_commands: bool, ws: Workspace) -> (Client, Arc<FakeDevice>, tempfile::TempDir) {
@@ -105,11 +108,15 @@ fn start_in(allow_commands: bool, ws: Workspace) -> (Client, Arc<FakeDevice>, te
     (Client { to: client_to, from: BufReader::new(client_from).lines(), next: 0 }, device, dir)
 }
 
-const APP: &str = "name: Contract\napp: { windows: app.exe }\n";
+/// The workspace's app, which a flow written in a call names.
+const APPS: &str = "apps: { app: { windows: app.exe } }\n";
+const APP: &str = "name: Contract\napp: app\n";
+/// A flow file's, written out.
+const FILE: &str = "name: Contract\napp: { windows: app.exe }\n";
 
 #[tokio::test]
 async fn an_agent_explores_and_gets_a_flow_that_runs() {
-    let (mut c, device, _dir) = start(false);
+    let (mut c, device, dir) = start(false);
     let init = c.request("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "0" } })).await;
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(init["result"]["serverInfo"]["name"], "rehearse");
@@ -151,7 +158,11 @@ async fn an_agent_explores_and_gets_a_flow_that_runs() {
 
     let (err, flow, _) = c.tool("steps_so_far", json!({})).await;
     assert!(!err && flow.contains("id: pin") && !flow.contains("ref:"), "{flow}");
+    // It writes the app out, as a flow file does: saved as one, it runs.
     let (err, out, _) = c.tool("run_flow", json!({ "yaml": flow })).await;
+    assert!(err && out.contains("save the flow as a file"), "{out}");
+    std::fs::write(dir.path().join("recorded.yaml"), &flow).unwrap();
+    let (err, out, _) = c.tool("run_flow", json!({ "path": "recorded.yaml" })).await;
     assert!(!err, "the recorded flow runs from a fresh start: {out}");
     assert!(out.contains("1 passed, 0 failed") && out.contains("session was stopped first"), "{out}");
 
@@ -170,13 +181,48 @@ async fn programs_are_refused_unless_the_server_allows_them() {
     assert!(err && out.contains("--allow-commands"), "{out}");
 
     // From a file on disk, setup is the file's author's: it runs. A `run` step sent by the agent does not.
-    std::fs::write(dir.path().join("f.yaml"), format!("{APP}steps:\n  - wait: 1ms\n")).unwrap();
+    std::fs::write(dir.path().join("f.yaml"), format!("{FILE}steps:\n  - wait: 1ms\n")).unwrap();
     let (err, out, _) = c.tool("start_app", json!({ "flow": "f.yaml" })).await;
     assert!(!err, "{out}");
     let (err, out, _) = c.tool("step", json!({ "step": "run: [echo, hi]" })).await;
     assert!(err && out.contains("may not start programs"), "{out}");
     let (err, _, _) = c.tool("stop_app", json!({})).await;
     assert!(!err);
+}
+
+#[tokio::test]
+async fn a_flow_written_in_a_call_starts_only_the_workspaces_apps_and_names_no_hosts() {
+    let (mut c, device, _dir) = start(false);
+    // An app written out is a program to start, with arguments, and folders to delete first.
+    for app in [
+        "app: { windows: 'C:/Windows/System32/cmd.exe', args: ['/c', 'echo hi'] }",
+        "app: { windows: app.exe, data: { windows: ['C:/Users/x/Documents'] } }",
+        "apps: { a: app, b: { linux: /bin/sh } }",
+    ] {
+        for tool in ["start_app", "run_flow"] {
+            let (err, out, _) = c.tool(tool, json!({ "yaml": format!("name: x\n{app}\n") })).await;
+            assert!(err && out.contains("--allow-commands"), "{tool} {app}: {out}");
+        }
+    }
+    assert!(device.log().is_empty(), "nothing was started: {:?}", device.log());
+
+    // A request in such a flow is held as one in a step the agent sends, and the hosts the flow names don't count.
+    let asks =
+        |vars: &str| format!("{APP}{vars}steps:\n  - http: {{ get: \"https://example.invalid/x\", timeout: 2s }}\n");
+    for vars in ["", "vars: { api: https://example.invalid }\n"] {
+        let (err, out, _) = c.tool("run_flow", json!({ "yaml": asks(vars) })).await;
+        assert!(err && out.contains("unsupported") && out.contains("example.invalid"), "{vars:?}: {out}");
+    }
+    let named = format!("{APP}vars: {{ api: https://example.invalid }}\n");
+    let (err, out, _) = c.tool("start_app", json!({ "yaml": named })).await;
+    assert!(!err, "{out}");
+    let (err, out, _) = c.tool("step", json!({ "step": "http: { get: \"https://example.invalid/x\" }" })).await;
+    assert!(err && out.contains("example.invalid"), "{out}");
+
+    // With --allow-commands, as before.
+    let (mut c, _device, _dir) = start(true);
+    let (err, out, _) = c.tool("start_app", json!({ "yaml": FILE })).await;
+    assert!(!err, "{out}");
 }
 
 #[tokio::test]
@@ -203,9 +249,9 @@ async fn where_agents_may_not_act_one_can_look_and_run_what_the_tags_let_run() {
     let ws = "environments: { prod: { agents: false, tags: { include: [smoke] } } }";
     let ws = Workspace::from_yaml(ws).unwrap().in_environment("prod").unwrap();
     let (mut c, device, dir) = start_in(true, ws);
-    std::fs::write(dir.path().join("smoke.yaml"), format!("{APP}tags: [smoke]\nsteps:\n  - see: {{ id: pin }}\n"))
+    std::fs::write(dir.path().join("smoke.yaml"), format!("{FILE}tags: [smoke]\nsteps:\n  - see: {{ id: pin }}\n"))
         .unwrap();
-    std::fs::write(dir.path().join("slow.yaml"), format!("{APP}steps:\n  - see: {{ id: pin }}\n")).unwrap();
+    std::fs::write(dir.path().join("slow.yaml"), format!("{FILE}steps:\n  - see: {{ id: pin }}\n")).unwrap();
 
     let (err, out, _) = c.tool("run_flow", json!({ "path": "slow.yaml" })).await;
     assert!(err && out.contains("slow.yaml left out"), "{out}");

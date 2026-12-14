@@ -136,7 +136,7 @@ rehearse test flows/new.yaml                # from a fresh start
 UI tests are Rehearse flows in flows/. Before writing or running one, read https://github.com/hannyprastya/rehearse/blob/main/skills/rehearse/SKILL.md.
 ```
 
-An agent that has only Rehearse's MCP tools can't start programs (a `run` step, a `setup:` it writes itself) or send requests beyond this machine and the hosts your files name, unless the server is started with `--allow-commands`: an app's screen can hold text written to steer it.
+An agent that has only Rehearse's MCP tools can't start programs (a `run` step, a `setup:` or an app's build it writes itself) or send requests beyond this machine and the hosts your files name, unless the server is started with `--allow-commands`: an app's screen can hold text written to steer it.
 
 ## Next to Flutter's `integration_test`
 
