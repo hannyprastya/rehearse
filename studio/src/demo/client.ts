@@ -78,6 +78,14 @@ export function demoClient(): StudioClient {
       return version(path);
     },
     checkFlow: async (yaml) => till.checkFlow(yaml).map((d) => ({ line: d.line, step: null, message: d.message })),
+    workspace: async () => ({
+      path: "rehearse.yaml",
+      yaml: "name: demo\nflows: [flows/*.yaml]\n",
+      version: "0",
+      settings: ["name", "flows", "apps", "env", "secrets", "ai"].map((name) => ({ name, detail: null })),
+    }),
+    saveWorkspace: async () => "0",
+    checkWorkspace: async () => [],
     startSession: async () => {
       await till.restart();
       on = true;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addStep, newFlow, stepsOf, withArgument, writeStep } from "./yaml";
+import { addSetting, addStep, hasKey, newFlow, stepsOf, withArgument, writeStep } from "./yaml";
 
 const FLOW = `# a comment
 name: Sign in
@@ -103,5 +103,15 @@ describe("newFlow", () => {
     expect(newFlow(FLOW, "Sign out: again")).toBe(
       'name: "Sign out: again"\napp:\n  web: site\n  driver: outside\nsteps:\n',
     );
+  });
+});
+
+describe("addSetting", () => {
+  it("adds one at the end, and finds one that is there", () => {
+    const text = "# mine\nname: shop\nenv: [A] # beside it\n";
+    expect(addSetting(text, "platform", "platform: web")).toEqual({ text: `${text}platform: web\n`, line: 4 });
+    expect(addSetting(text, "env", "env: []")).toEqual({ text, line: 3 });
+    expect(addSetting("", "name", "name: x")).toEqual({ text: "name: x\n", line: 1 });
+    expect(hasKey("apps:\n  name: {}\n", "name")).toBe(false);
   });
 });

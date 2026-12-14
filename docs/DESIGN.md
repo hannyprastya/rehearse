@@ -534,6 +534,8 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **A new flow** takes its apps, devices, setup and variables from the one that is open.
 - **Beside them:** the tree, the log, the variables (secrets masked), and the model.
 - **Past runs**, from their `run.json`: each step with its screen, log and tree, and the steps that pass only sometimes, which are those whose result went back and forth over the last 100 runs. One that began to fail, or was fixed, changed once and is not among them. A session's steps were taken by hand, so they count in neither.
+- **Settings:** the workspace's own file, `rehearse.yaml`, as YAML, beside a list of every setting with what it is for; a click adds one to start from. It is checked as it is typed, and one that can't be read is not saved. Studio goes by the file as it is on the disk, so an edit made in another editor counts too; the app that runs goes by the settings it was started with until it is started again.
+- **With another at work.** The open flow is read again every two seconds, so what an editor or an agent writes shows at once, unless the person has changes not saved. With Claude Code in a terminal beside it, steps it takes (`rehearse do`) are seen on the screen and in the log, and the flow it writes appears as it is saved. No key is needed for that: the model is Claude Code's own.
 - **The session** is one like any other: `rehearse tree` and `rehearse do` reach it, and `rehearse test` ends it first, which the page says. It has no idle limit. Ctrl-C ends it and puts the device back.
 
 **A model's help** comes from the model the workspace names for `ai:` steps, with the same key, and only when asked. The screen's picture, its elements and the flow go to it, secrets covered.
@@ -688,7 +690,7 @@ An agent that also has a shell is as trusted as that shell: these rules are for 
 - a `Host` that is this address, so a name pointed at this machine is refused;
 - an `Origin` that is its own page, which must be there for anything but a read.
 
-The page shows text from the app: all of it as text, with a content security policy that lets in its own script file and nothing else, and nothing from outside. It reads and writes only `.yaml` files inside the workspace's folder, and reads the files of past runs, links followed in both.
+The page shows text from the app: all of it as text, with a content security policy that lets in its own script file and nothing else, and nothing from outside. It reads and writes only `.yaml` files inside the workspace's folder, and the workspace's own file, and reads the files of past runs, links followed in both.
 
 **What an app shows never becomes code in a flow.** A flow runs `${…}` as JavaScript and reads `/…/` as a pattern, so a selector written for an element never holds words that contain either: it names the element by its role and place instead.
 

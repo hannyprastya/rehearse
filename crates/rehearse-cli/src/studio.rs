@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -47,9 +47,13 @@ const RUNS: usize = 100;
 
 #[derive(Debug)]
 struct Desk {
-    ws: Workspace,
+    /// The workspace's file, there or not yet.
+    file: PathBuf,
     base: PathBuf,
-    output: PathBuf,
+    /// The file as last read without fault, and its text: it may be edited while Studio runs, in it or not.
+    read: Mutex<(Option<String>, Workspace)>,
+    /// `--output` and `--platform`, which win over the workspace's.
+    output: Option<PathBuf>,
     platform: Option<String>,
     vars: BTreeMap<String, String>,
 }
@@ -100,18 +104,51 @@ fn bad_step(text: &str) -> Option<usize> {
 }
 
 impl Desk {
+    /// The file's text now; `None` when there is no file.
+    fn text(&self) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(&self.file) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", self.file.display())),
+        }
+    }
+
+    /// The workspace as its file says now, or what is wrong with the file.
+    fn now(&self) -> Result<Workspace, String> {
+        let text = self.text()?;
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if read.0 != text {
+            let ws = match &text {
+                Some(t) => Workspace::from_yaml(t).map_err(|e| format!("{}: {e}", self.file.display()))?,
+                None => Workspace::default(),
+            };
+            *read = (text, ws);
+        }
+        Ok(read.1.clone())
+    }
+
+    /// The workspace, as it last was without fault: what is only shown goes on while its file is half edited.
+    fn ws(&self) -> Workspace {
+        self.now().unwrap_or_else(|_| self.read.lock().unwrap_or_else(PoisonError::into_inner).1.clone())
+    }
+
+    fn output(&self) -> PathBuf {
+        prep::output(self.output.as_deref(), &self.ws(), &self.base)
+    }
+
     /// A file under the results folder, links followed, and nothing outside it.
     fn result(&self, run: &str, path: &str) -> Option<PathBuf> {
-        let dir = rehearse_results::safe_relative(&self.output, run)?;
+        let output = self.output();
+        let dir = rehearse_results::safe_relative(&output, run)?;
         let file = rehearse_results::safe_relative(&dir, path)?.canonicalize().ok()?;
-        (file.is_file() && file.starts_with(self.output.canonicalize().ok()?)).then_some(file)
+        (file.is_file() && file.starts_with(output.canonicalize().ok()?)).then_some(file)
     }
 }
 
 #[async_trait]
 impl Bench for Desk {
     fn flows(&self) -> Vec<String> {
-        find::flow_files(&[], &self.ws, &self.base)
+        find::flow_files(&[], &self.ws(), &self.base)
             .unwrap_or_default()
             .iter()
             // A steps file is called by flows, and has no apps to start.
@@ -142,7 +179,7 @@ impl Bench for Desk {
             Some(with_one) => with_one,
             None => text.to_string(),
         };
-        match Flow::from_yaml_in(text, &self.ws) {
+        match Flow::from_yaml_in(text, &self.ws()) {
             Err(e) => {
                 let step = if e.line.is_none() { bad_step(text) } else { None };
                 vec![Problem { line: e.line, step, message: e.message }]
@@ -154,32 +191,51 @@ impl Bench for Desk {
         }
     }
 
+    fn workspace(&self) -> Result<(String, Option<String>), String> {
+        let name = self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok((name, self.text()?))
+    }
+
+    fn check_workspace(&self, text: &str) -> Vec<Problem> {
+        Workspace::from_yaml(text)
+            .err()
+            .map(|e| Problem { line: e.line, step: None, message: e.message })
+            .into_iter()
+            .collect()
+    }
+
+    fn write_workspace(&self, text: &str) -> Result<(), String> {
+        Workspace::from_yaml(text).map_err(|e| format!("not saved, since no command could read it: {e}"))?;
+        std::fs::write(&self.file, text).map_err(|e| format!("{}: {e}", self.file.display()))
+    }
+
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure> {
         let fail = |code: ErrorCode, message: String| Failure { code, message, nearest: Vec::new() };
         let setup = |e: String| fail(ErrorCode::SetupFailed, e);
-        let source = prep::read_flow(path, startable(text).as_deref().unwrap_or(text), &self.ws, &self.base)
+        let ws = self.now().map_err(setup)?;
+        let platform = prep::platform(self.platform.as_deref(), &ws).map_err(setup)?;
+        let source = prep::read_flow(path, startable(text).as_deref().unwrap_or(text), &ws, &self.base)
             .map_err(|e| fail(ErrorCode::BadFlow, e.join("\n")))?;
         let devices = prep::devices_for(std::slice::from_ref(&source)).await;
-        let unclear =
-            prep::unclear(&devices, std::slice::from_ref(&source), self.platform.as_deref(), &BTreeMap::new());
+        let unclear = prep::unclear(&devices, std::slice::from_ref(&source), platform.as_deref(), &BTreeMap::new());
         if !unclear.is_empty() {
             return Err(setup(unclear.join("\n")));
         }
         let engine = prep::engine(devices).await.map_err(setup)?;
-        let (run, results) = prep::run_folder(&self.output).map_err(setup)?;
+        let (run, results) = prep::run_folder(&self.output()).map_err(setup)?;
         let mut sinks = prep::result_sinks(&results).map_err(setup)?;
         sinks.push(feed);
-        let options = prep::options(self.ws.clone(), self.base.clone(), self.platform.clone(), self.vars.clone(), run);
+        let options = prep::options(ws, self.base.clone(), platform, self.vars.clone(), run);
         let session = engine.start_session(source, options, Bus::new(sinks)).await?;
         Ok(Opened { session, results })
     }
 
     fn past_runs(&self) -> Value {
-        json!(rehearse_results::past_runs(&self.output, RUNS))
+        json!(rehearse_results::past_runs(&self.output(), RUNS))
     }
 
     fn past_run(&self, run: &str) -> Option<Value> {
-        rehearse_results::past_run(&self.output, run).map(|r| json!(r))
+        rehearse_results::past_run(&self.output(), run).map(|r| json!(r))
     }
 
     fn past_file(&self, run: &str, path: &str) -> Option<PathBuf> {
@@ -187,11 +243,11 @@ impl Bench for Desk {
     }
 
     fn flaky_steps(&self) -> Value {
-        json!(rehearse_results::flaky_steps(&self.output, RUNS))
+        json!(rehearse_results::flaky_steps(&self.output(), RUNS))
     }
 
     fn ai(&self) -> Option<AiSpec> {
-        self.ws.ai.clone()
+        self.ws().ai
     }
 }
 
@@ -227,10 +283,12 @@ pub async fn studio(a: StudioArgs) -> ExitCode {
 
 fn desk(a: &StudioArgs) -> Result<Desk, String> {
     let (ws, base) = prep::load_workspace(a.workspace.as_deref())?;
-    let platform = prep::platform(a.platform.as_deref(), &ws)?;
+    let platform = prep::platform(a.platform.as_deref(), &Workspace::default())?;
+    prep::platform(None, &ws)?;
     let vars = prep::parse_vars(&a.vars)?;
-    let output = prep::output(a.output.as_deref(), &ws, &base);
-    Ok(Desk { ws, base, output, platform, vars })
+    let file = prep::workspace_file(a.workspace.as_deref())?.unwrap_or_else(|| base.join(Workspace::FILE));
+    // Read again, with its text, the first time it is asked for.
+    Ok(Desk { file, base, read: Mutex::new((None, ws)), output: a.output.clone(), platform, vars })
 }
 
 /// The flow given on the command line, as its path in the workspace.
@@ -338,10 +396,44 @@ mod tests {
         }
     }
 
+    fn desk_in(dir: &Path, workspace: &str) -> Desk {
+        let file = dir.join(Workspace::FILE);
+        std::fs::write(&file, workspace).unwrap();
+        Desk {
+            file,
+            base: dir.into(),
+            read: Mutex::new((None, Workspace::default())),
+            output: None,
+            platform: None,
+            vars: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn the_workspace_is_gone_by_as_soon_as_its_file_is_saved_here_or_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "# mine\noutput: first\n");
+        assert!(desk.output().ends_with("first"));
+        assert_eq!(desk.workspace().unwrap().1.as_deref(), Some("# mine\noutput: first\n"));
+
+        let refused = desk.write_workspace("outputt: second\n").unwrap_err();
+        assert!(refused.contains("outputt"), "{refused}");
+        assert!(desk.output().ends_with("first"), "nothing was written");
+        desk.write_workspace("output: second\nai: { model: claude-opus-5-5 }\n").unwrap();
+        assert!(desk.output().ends_with("second") && desk.ai().is_some());
+
+        // Half edited in another editor: the last good one is shown by, and a session says what is wrong.
+        std::fs::write(&desk.file, "output: [\n").unwrap();
+        assert!(desk.output().ends_with("second"));
+        assert!(desk.now().is_err());
+        std::fs::write(&desk.file, "output: third\n").unwrap();
+        assert!(desk.output().ends_with("third"));
+    }
+
     #[test]
     fn a_problem_is_put_at_its_step_when_its_line_is_lost() {
-        let ws = Workspace::from_yaml("apps:\n  shop: { web: http://localhost }\n").unwrap();
-        let desk = Desk { ws, base: ".".into(), output: "x".into(), platform: None, vars: BTreeMap::new() };
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "apps:\n  shop: { web: http://localhost }\n");
         let p = desk.check("name: x\napp: shop\nsteps:\n  - tap: { id: a }\n  - tapp: { id: a }\n");
         assert_eq!((p[0].line, p[0].step), (None, Some(1)), "{p:?}");
         assert!(desk.check("name: x\napp: shop\nsteps:\n  - tap: { id: a }\n").is_empty());

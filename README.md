@@ -122,7 +122,7 @@ It can then start the app, read its screen (each element named by a ref, such as
 ```
 
 ```sh
-rehearse session start flows/sign-in.yaml   # the app, kept running
+rehearse session start flows/sign-in.yaml   # the app, kept running (or `rehearse studio`, to watch it work)
 rehearse tree                               # e1 textField "PIN" id=pin, e2 button "Sign in" id=signIn …
 rehearse setText e1 1234
 rehearse tap e2                             # answers with what changed: + new, - gone, ~ changed

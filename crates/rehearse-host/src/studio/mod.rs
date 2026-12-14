@@ -43,6 +43,12 @@ pub trait Bench: Send + Sync {
     fn write(&self, path: &str, text: &str) -> Result<(), String>;
     /// What is wrong with a flow.
     fn check(&self, text: &str) -> Vec<Problem>;
+    /// The workspace's own file: its name for a person, and its text; `None` when there is none yet.
+    fn workspace(&self) -> Result<(String, Option<String>), String>;
+    /// What is wrong with a workspace file's text.
+    fn check_workspace(&self, text: &str) -> Vec<Problem>;
+    /// Writes the workspace's file, and goes by it from then on. Refuses one that can't be read.
+    fn write_workspace(&self, text: &str) -> Result<(), String>;
     /// Starts a session from a flow's text as it stands in the editor, saved or not,
     /// with `feed` hearing its events beside the results.
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure>;

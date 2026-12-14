@@ -42,6 +42,8 @@ export interface Message {
 export const SYSTEM = "system";
 /** How often the app's screen is looked at again, in milliseconds. */
 const LOOK = 1000;
+/** How often the open flow and the list of flows are read again, in case another program changed them. */
+const FILES = 2000;
 const LOG_KEPT = 2000;
 
 export type Studio = ReturnType<typeof useStudio>;
@@ -49,6 +51,8 @@ export type Studio = ReturnType<typeof useStudio>;
 export function useStudio(client: StudioClient) {
   const [info, setInfo] = useState<StudioInfo | null>(null);
   const [words, setWords] = useState<Words | null>(null);
+  /** Whether Studio's server answers. */
+  const [online, setOnline] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const [path, setPath] = useState<string | null>(null);
@@ -195,10 +199,44 @@ export function useStudio(client: StudioClient) {
             client.vars().then(setVars, () => {});
           }
         },
-        () => setNotice({ kind: "error", text: "Studio's server has stopped. Run `rehearse studio` again for a new link." }),
+        setOnline,
       ),
     [client, refreshInfo, record, look, fail],
   );
+
+  // The flow, live too: an editor, or Claude Code working beside Studio, may write it. What
+  // the person has not saved is never replaced: a save says so, and lets them choose.
+  useEffect(() => {
+    if (path === null) return;
+    let over = false;
+    let timer = 0;
+    let turn = 0;
+    const again = async () => {
+      const at = now.current;
+      if (!document.hidden) {
+        try {
+          if (at.saved.version !== null) {
+            const f = await client.readFlow(path);
+            const same = now.current.path === path && now.current.yaml === at.saved.yaml;
+            if (!over && same && f.version !== at.saved.version && now.current.saved === at.saved) {
+              edit(f.yaml);
+              setSaved({ yaml: f.yaml, version: f.version });
+            }
+          }
+          // The whole folder is looked through for these, so less often.
+          if (++turn % 5 === 0) await refreshInfo();
+        } catch {
+          // Gone from the disk, or no server: a save, or the feed, says so.
+        }
+      }
+      if (!over) timer = window.setTimeout(again, FILES);
+    };
+    timer = window.setTimeout(again, FILES);
+    return () => {
+      over = true;
+      window.clearTimeout(timer);
+    };
+  }, [client, path, edit, refreshInfo]);
 
   // The screen, live. The device's own screens are read only when asked for: that can take seconds.
   useEffect(() => {
@@ -417,6 +455,7 @@ export function useStudio(client: StudioClient) {
     session,
     running,
     words,
+    online,
     notice,
     dismiss: () => setNotice(null),
     path,
@@ -445,6 +484,7 @@ export function useStudio(client: StudioClient) {
       stopRun.current = true;
     },
     open,
+    refreshInfo: () => void refreshInfo().catch(fail),
     save: () => void save(),
     start: () => void start(),
     stopSession: () => void client.stopSession().catch(fail),

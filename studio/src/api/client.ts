@@ -12,6 +12,7 @@ import type {
   StepReport,
   StudioInfo,
   Words,
+  WorkspaceFile,
 } from "./types";
 
 export interface StudioClient {
@@ -26,11 +27,15 @@ export interface StudioClient {
   /** Saves over the version last read, or as a new file when that is `null`; answers with the new version. */
   saveFlow(path: string, yaml: string, version: string | null): Promise<string>;
   checkFlow(yaml: string): Promise<Problem[]>;
+  workspace(): Promise<WorkspaceFile>;
+  /** As `saveFlow`, and the workspace is gone by from then on. */
+  saveWorkspace(yaml: string, version: string | null): Promise<string>;
+  checkWorkspace(yaml: string): Promise<Problem[]>;
   startSession(path: string, yaml: string): Promise<void>;
   stopSession(): Promise<void>;
   step(step: Step | string): Promise<StepReport>;
-  /** The log so far, then all that happens, until the answer is called. `onLost` when the server is gone. */
-  follow(onEvent: (e: FeedEvent) => void, onLost: () => void): () => void;
+  /** The log so far, then all that happens, until the answer is called. `onLine` tells whether the server answers. */
+  follow(onEvent: (e: FeedEvent) => void, onLine: (there: boolean) => void): () => void;
   runs(): Promise<PastRun[]>;
   run(run: string): Promise<PastRunFull>;
   runFile(run: string, path: string): Promise<Blob>;
@@ -80,7 +85,7 @@ export async function connect(): Promise<StudioClient> {
   return client;
 }
 
-function live(token: string): StudioClient {
+export function live(token: string): StudioClient {
   async function ask(path: string, init: RequestInit = {}): Promise<Response> {
     let res: Response;
     try {
@@ -114,28 +119,53 @@ function live(token: string): StudioClient {
     saveFlow: async (path, yaml, version) =>
       (await send<{ version: string }>("PUT", "flow", { path, yaml, version })).version,
     checkFlow: (yaml) => send("POST", "flow/check", { yaml }),
+    workspace: () => get("workspace"),
+    saveWorkspace: async (yaml, version) =>
+      (await send<{ version: string }>("PUT", "workspace", { yaml, version })).version,
+    checkWorkspace: (yaml) => send("POST", "workspace/check", { yaml }),
     startSession: async (path, yaml) => void (await send("POST", "session", { path, yaml })),
     stopSession: async () => void (await send("DELETE", "session")),
     step: (step) => send("POST", "step", { step }),
-    follow(onEvent, onLost) {
+    follow(onEvent, onLine) {
       const stop = new AbortController();
-      void (async () => {
-        try {
-          // `EventSource` can't send the token's header, so the stream is read by hand.
-          const res = await ask("events", { signal: stop.signal });
-          const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
-          let rest = "";
-          for (;;) {
-            const { value, done } = (await reader?.read()) ?? { done: true, value: undefined };
-            if (done) break;
-            const events = (rest + value).split("\n\n");
-            rest = events.pop() ?? "";
-            for (const e of events) if (e.startsWith("data: ")) onEvent(JSON.parse(e.slice(6)) as FeedEvent);
+      /** The last line told: the server gives the whole log again to each new connection. */
+      let told = 0;
+      const read = async () => {
+        // `EventSource` can't send the token's header, so the stream is read by hand.
+        const res = await ask("events", { signal: stop.signal });
+        onLine(true);
+        // Whatever happened while there was no line.
+        onEvent({ type: "session" });
+        const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
+        let rest = "";
+        for (;;) {
+          const { value, done } = (await reader?.read()) ?? { done: true, value: undefined };
+          if (done) return;
+          const events = (rest + value).split("\n\n");
+          rest = events.pop() ?? "";
+          for (const text of events) {
+            if (!text.startsWith("data: ")) continue;
+            const e = JSON.parse(text.slice(6)) as FeedEvent;
+            if (e.type === "log") {
+              if (e.id <= told) continue;
+              told = e.id;
+            }
+            onEvent(e);
           }
-        } catch {
-          // Told below, unless it was this page that stopped it.
         }
-        if (!stop.signal.aborted) onLost();
+      };
+      void (async () => {
+        // A line is lost when the machine sleeps, though the server goes on: only one that
+        // can't be had again means that it has stopped.
+        for (let failed = 0; !stop.signal.aborted; ) {
+          try {
+            await read();
+            failed = 0;
+          } catch {
+            if (++failed === 3) onLine(false);
+          }
+          await new Promise((r) => window.setTimeout(r, 1000));
+        }
       })();
       return () => stop.abort();
     },

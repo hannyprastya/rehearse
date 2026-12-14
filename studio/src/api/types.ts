@@ -90,6 +90,16 @@ export interface FlowText {
   version: string;
 }
 
+/** The workspace's own file. */
+export interface WorkspaceFile {
+  path: string;
+  /** Its text; `null` when there is no such file yet. */
+  yaml: string | null;
+  version: string | null;
+  /** Every setting it may hold. */
+  settings: Array<{ name: string; detail: string | null }>;
+}
+
 export interface Problem {
   line: number | null;
   step: number | null;

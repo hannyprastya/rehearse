@@ -46,6 +46,17 @@ impl Bench for Desk {
             .into_iter()
             .collect()
     }
+    fn workspace(&self) -> Result<(String, Option<String>), String> {
+        Ok(("rehearse.yaml".into(), self.read("rehearse.yaml")?))
+    }
+    fn check_workspace(&self, text: &str) -> Vec<Problem> {
+        let e = Workspace::from_yaml(text).err();
+        e.map(|e| Problem { line: e.line, step: None, message: e.message }).into_iter().collect()
+    }
+    fn write_workspace(&self, text: &str) -> Result<(), String> {
+        Workspace::from_yaml(text).map_err(|e| e.to_string())?;
+        self.write("rehearse.yaml", text)
+    }
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure> {
         let flow = Flow::from_yaml(text).map_err(|e| Failure {
             code: rehearse_protocol::ErrorCode::BadFlow,
@@ -287,6 +298,29 @@ async fn a_flow_is_saved_only_over_what_the_page_read() {
     assert_eq!(std::fs::read_to_string(p.desk.dir.path().join("a.yaml")).unwrap(), "name: edited elsewhere\n");
     assert_eq!(save("name: new\n", Value::Null).await.status, 409, "a new file never replaces one");
     assert_eq!(p.ask("GET", "/api/flow?path=..%2Fa.yaml", Value::Null).await.status, 400);
+    p.close().await;
+}
+
+#[tokio::test]
+async fn the_workspaces_own_file_is_made_and_changed() {
+    let p = Page::open(None).await;
+    let none = p.ask("GET", "/api/workspace", Value::Null).await.json();
+    assert_eq!((&none["path"], &none["yaml"], &none["version"]), (&json!("rehearse.yaml"), &Value::Null, &Value::Null));
+    assert!(none["settings"].as_array().unwrap().iter().any(|s| s["name"] == "secrets"));
+
+    let save = |yaml: &'static str, version: Value| {
+        p.ask("PUT", "/api/workspace", json!({ "yaml": yaml, "version": version }))
+    };
+    let bad = save("flowz: []\n", Value::Null).await;
+    assert_eq!(bad.status, 400);
+    let made = save("name: shop\n", Value::Null).await;
+    assert_eq!(made.status, 200, "{}", made.body);
+    assert_eq!(save("name: other\n", Value::Null).await.status, 409, "it is there now");
+    assert_eq!(save("name: other\n", made.json()["version"].clone()).await.status, 200);
+    let check = p.ask("POST", "/api/workspace/check", json!({ "yaml": "name: x\nflowz: []\n" })).await.json();
+    assert!(check[0]["message"].as_str().unwrap().contains("flowz"), "{check}");
+    let h = [("Host", p.host.as_str()), ("X-Rehearse-Token", p.token.as_str())];
+    assert_eq!(send(&p.host, "PUT", "/api/workspace", &h, "{}").await.status, 403, "no origin");
     p.close().await;
 }
 

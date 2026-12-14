@@ -163,3 +163,17 @@ export function newFlow(from: string, name: string): string {
   }
   return `${parts.join("\n")}\nsteps:\n`;
 }
+
+/** The workspace's text with a setting added at its end, and the line it is on; one that is there already is only found. */
+export function addSetting(text: string, name: string, written: string): { text: string; line: number } {
+  const there = section(text, name);
+  if (there) return { text, line: lineAt(text, there.from) };
+  const before = text.trimEnd();
+  const all = `${before}${before ? "\n" : ""}${written}\n`;
+  return { text: all, line: lineAt(all, before ? before.length + 1 : 0) };
+}
+
+/** Whether the text has this key at its top. */
+export function hasKey(text: string, name: string): boolean {
+  return section(text, name) !== null;
+}

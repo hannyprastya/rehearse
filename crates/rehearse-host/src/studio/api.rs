@@ -43,6 +43,9 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "flow" if is(&Method::GET) => read(&studio, &req),
         "flow" if is(&Method::PUT) => save(&studio, req).await,
         "flow/check" if is(&Method::POST) => check(&studio, req).await,
+        "workspace" if is(&Method::GET) => workspace(&studio),
+        "workspace" if is(&Method::PUT) => save_workspace(&studio, req).await,
+        "workspace/check" if is(&Method::POST) => check_workspace(&studio, req).await,
         "session" if is(&Method::POST) => start(&studio, req).await,
         "session" if is(&Method::DELETE) => end(&studio).await,
         "step" if is(&Method::POST) => step(&studio, req).await,
@@ -149,17 +152,57 @@ struct Save {
 
 async fn save(studio: &Studio, req: Request<Incoming>) -> Answer {
     let s: Save = body(req).await?;
-    let now = studio.bench.read(&s.path).map_err(refused)?.map(|t| version(&t));
-    if now != s.version {
-        let why = match (&now, &s.version) {
-            (Some(_), None) => format!("{} exists already", s.path),
-            (None, _) => format!("{} is gone from the disk", s.path),
-            _ => format!("{} was changed outside Studio since it was opened", s.path),
-        };
-        return Err(json_of(StatusCode::CONFLICT, &json!({ "message": why, "version": now })));
-    }
+    let now = studio.bench.read(&s.path).map_err(refused)?;
+    unchanged(&s.path, now.as_deref(), s.version.as_deref())?;
     studio.bench.write(&s.path, &s.yaml).map_err(refused)?;
     Ok(json!({ "version": version(&s.yaml) }))
+}
+
+/// Whether a file is still as the page knew it (`None`: not there), so that a save loses nobody's work.
+fn unchanged(path: &str, now: Option<&str>, known: Option<&str>) -> Result<(), Reply> {
+    let now = now.map(version);
+    if now.as_deref() == known {
+        return Ok(());
+    }
+    let why = match (&now, known) {
+        (Some(_), None) => format!("{path} exists already"),
+        (None, _) => format!("{path} is gone from the disk"),
+        _ => format!("{path} was changed outside Studio since it was opened"),
+    };
+    Err(json_of(StatusCode::CONFLICT, &json!({ "message": why, "version": now })))
+}
+
+/// The workspace's file, and the settings one may hold.
+fn workspace(studio: &Studio) -> Answer {
+    let (path, text) = studio.bench.workspace().map_err(refused)?;
+    let schema = schema::workspace();
+    let settings: Vec<Value> = schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, s)| json!({ "name": name, "detail": described(s) }))
+        .collect();
+    let version = text.as_deref().map(version);
+    Ok(json!({ "path": path, "yaml": text, "version": version, "settings": settings }))
+}
+
+#[derive(Deserialize)]
+struct SaveWorkspace {
+    yaml: String,
+    version: Option<String>,
+}
+
+async fn save_workspace(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let s: SaveWorkspace = body(req).await?;
+    let (path, now) = studio.bench.workspace().map_err(refused)?;
+    unchanged(&path, now.as_deref(), s.version.as_deref())?;
+    studio.bench.write_workspace(&s.yaml).map_err(refused)?;
+    Ok(json!({ "version": version(&s.yaml) }))
+}
+
+async fn check_workspace(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let t: Text = body(req).await?;
+    Ok(json!(studio.bench.check_workspace(&t.yaml)))
 }
 
 #[derive(Deserialize)]

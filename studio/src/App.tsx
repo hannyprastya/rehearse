@@ -12,6 +12,7 @@ import {
   Power,
   RotateCcw,
   Save,
+  Settings,
   Smartphone,
   Square,
   Sun,
@@ -33,9 +34,11 @@ import { LiveScreen } from "./components/LiveScreen";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Separator } from "./components/ui/separator";
+import { SettingsView } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
 import { cn } from "./lib/utils";
 import { useStudio, type Notice } from "./useStudio";
+import { useWorkspace } from "./useWorkspace";
 
 const nonce = document.querySelector<HTMLMetaElement>('meta[name="rehearse-nonce"]')?.content;
 if (nonce) setNonce(nonce);
@@ -72,7 +75,8 @@ function Desk({ client }: { client: StudioClient }) {
   const { session, path } = studio;
   const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const [sidebar, setSidebar] = useState(true);
-  const [view, setView] = useState<"studio" | "runs">("studio");
+  const [view, setView] = useState<"studio" | "runs" | "settings">("studio");
+  const workspace = useWorkspace(client, studio.refreshInfo);
   const [hovered, setHovered] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -102,7 +106,7 @@ function Desk({ client }: { client: StudioClient }) {
 
   // Saved wherever the cursor is, not only in the editor.
   const save = useRef(studio.save);
-  save.current = studio.save;
+  save.current = view === "settings" ? (workspace.problems.length === 0 ? workspace.save : () => {}) : studio.save;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s" && !e.defaultPrevented) {
@@ -142,6 +146,10 @@ function Desk({ client }: { client: StudioClient }) {
               </Entry>
               <Entry on={view === "runs"} onClick={() => setView("runs")}>
                 <History className="h-3.5 w-3.5" /> Past runs
+              </Entry>
+              <Entry on={view === "settings"} onClick={() => setView("settings")}>
+                <Settings className="h-3.5 w-3.5" /> Settings
+                {workspace.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
               </Entry>
             </div>
             <div className="space-y-0.5">
@@ -199,7 +207,7 @@ function Desk({ client }: { client: StudioClient }) {
             </Button>
             <Separator orientation="vertical" className="h-4" />
             <span className="truncate font-mono text-sm font-medium">
-              {view === "studio" ? (path ?? "No flow open") : "Past runs"}
+              {view === "studio" ? (path ?? "No flow open") : view === "runs" ? "Past runs" : "Settings"}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -234,14 +242,31 @@ function Desk({ client }: { client: StudioClient }) {
           </div>
         </header>
 
+        {!studio.online && (
+          <div role="alert" className="shrink-0 border-b border-border bg-rose-500/10 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-200">
+            Studio's server doesn't answer. If it was stopped, run `rehearse studio` again for a new link. What is not saved is
+            still here to copy.
+          </div>
+        )}
         {studio.notice && <NoticeBar notice={studio.notice} onClose={studio.dismiss} />}
+        {view === "settings" && workspace.notice && <NoticeBar notice={workspace.notice} onClose={workspace.dismiss} />}
         {other && view === "studio" && (
           <div className="shrink-0 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
             The app was started from {other}. Restart it to use this flow's own setup.
           </div>
         )}
 
-        {view === "runs" ? (
+        {view === "settings" ? (
+          <SettingsView
+            workspace={workspace}
+            studio={studio}
+            dark={dark}
+            onRestart={() => {
+              setView("studio");
+              studio.start();
+            }}
+          />
+        ) : view === "runs" ? (
           <HistoryView client={client} flows={flows} onOpenFlow={openFlow} />
         ) : (
           <main className="flex min-h-0 flex-1 flex-col gap-2 p-3">
