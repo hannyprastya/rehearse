@@ -162,8 +162,7 @@ final class States {
   /// A field that hides what is typed into it, as for a password.
   final bool? obscured;
 
-  bool get isEmpty =>
-      enabled == null && checked == null && focused == null && selected == null && obscured == null;
+  bool get isEmpty => enabled == null && checked == null && focused == null && selected == null && obscured == null;
 
   factory States.fromJson(Object? json) {
     if (json == null) return const States();
