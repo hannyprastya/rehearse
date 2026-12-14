@@ -48,9 +48,11 @@ pub struct RunOptions {
     /// Whether `run` steps may start programs. Off in a session an agent opened
     /// over MCP, where what the app shows could ask for one.
     pub allow_commands: bool,
-    /// Whether the hosts the flow itself names (`vars:`, `accounts:`) count among those a request may
-    /// reach where `allow_commands` is off. Off for a flow an agent wrote in a call: it would name its own.
-    pub flow_names_hosts: bool,
+    /// Whether the flow is a file, which a person can see. Off for one an agent wrote in a call, and
+    /// then, where `allow_commands` is off too, it is held to what the workspace says: the hosts it names
+    /// (`vars:`, `accounts:`) don't count among those a request may reach, and its `vars:` set nothing the
+    /// workspace's own text uses, since that is what its apps' builds, their arguments and its setup are made of.
+    pub flow_is_a_file: bool,
     /// `--no-ai`: `ai:` steps are skipped, so a run sends nothing to a model.
     pub no_ai: bool,
 }
@@ -67,7 +69,7 @@ impl RunOptions {
             run_id: "run".into(),
             cancel: None,
             allow_commands: true,
-            flow_names_hosts: true,
+            flow_is_a_file: true,
             no_ai: false,
             seed: fresh_seed(),
             video: false,

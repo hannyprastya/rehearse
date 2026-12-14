@@ -389,6 +389,18 @@ impl FlowRun<'_> {
 
     fn set_variables(&mut self, file: &str) -> Result<(), Failure> {
         let bad = |e: String| fail(ErrorCode::ScriptError, e);
+        if !self.opts.allow_commands && !self.opts.flow_is_a_file {
+            if let Some(name) = self.flow.vars.keys().find(|k| used_by(&self.opts.workspace, k)) {
+                return Err(fail(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "this flow sets `{name}`, which rehearse.yaml uses: a flow written in a call may add variables \
+                         of its own, but not change what the workspace's apps and setup are made of. Give it another \
+                         name, or save the flow as a file, or start `rehearse mcp` with --allow-commands"
+                    ),
+                ));
+            }
+        }
         self.vars.set_given("flow", file);
         self.vars.seed = vars::flow_seed(self.opts.seed, file);
         if let Some(n) = self.opts.shard {
@@ -868,7 +880,7 @@ pub fn place_apps(
 /// A flow that is no file (an agent wrote it in a call) names none: only the workspace's count.
 pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
     let ws = &opts.workspace;
-    let own = opts.flow_names_hosts;
+    let own = opts.flow_is_a_file;
     let mut named = Vec::new();
     for v in ws.vars.values().chain(flow.vars.values().filter(|_| own)) {
         if let serde_yaml_ng::Value::String(s) = v {
@@ -879,6 +891,19 @@ pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
         named.push(a.url.0.clone());
     }
     named
+}
+
+/// Whether the workspace's own text holds a name as a word: as a variable it sets, or anywhere a
+/// `${…}` of its apps, its setup or its accounts could read it. Wider than need be, on purpose: no
+/// script is read to tell.
+fn used_by(ws: &rehearse_flow::Workspace, name: &str) -> bool {
+    let Ok(text) = serde_json::to_string(ws) else { return true };
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    text.match_indices(name).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.is_some_and(word) && !after.is_some_and(word)
+    })
 }
 
 /// Whether an app name is a device's own screens: `system`, or `system:<device>`.
