@@ -865,15 +865,17 @@ pub fn place_apps(
 }
 
 /// The hosts the workspace's and the flow's files name, in `vars:` and `accounts:`.
+/// A flow that is no file (an agent wrote it in a call) names none: only the workspace's count.
 pub(crate) fn named_hosts(opts: &RunOptions, flow: &Flow) -> Vec<String> {
     let ws = &opts.workspace;
+    let own = opts.flow_names_hosts;
     let mut named = Vec::new();
-    for v in ws.vars.values().chain(flow.vars.values()) {
+    for v in ws.vars.values().chain(flow.vars.values().filter(|_| own)) {
         if let serde_yaml_ng::Value::String(s) = v {
             named.push(s.clone());
         }
     }
-    for a in ws.accounts.values().chain(flow.accounts.values()) {
+    for a in ws.accounts.values().chain(flow.accounts.values().filter(|_| own)) {
         named.push(a.url.0.clone());
     }
     named

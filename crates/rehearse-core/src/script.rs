@@ -302,10 +302,15 @@ fn request(method: &str, url: &str, headers: &str, body: Option<String>, mode: &
     }
     let headers: Map<String, Value> = serde_json::from_str(headers).unwrap_or_default();
     let (method, url) = (method.to_uppercase(), url.to_string());
+    let limited = reach.hosts.is_some();
     let work = std::thread::spawn(move || -> Result<Value, String> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
         rt.block_on(async move {
-            let client = reqwest::Client::builder().build().map_err(|e| e.to_string())?;
+            let mut client = reqwest::Client::builder();
+            if limited {
+                client = client.redirect(same_host_redirects());
+            }
+            let client = client.build().map_err(|e| e.to_string())?;
             let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
             let mut req = client.request(m, &url).timeout(Duration::from_secs(30));
             for (k, v) in &headers {
@@ -349,13 +354,43 @@ fn request(method: &str, url: &str, headers: &str, body: Option<String>, mode: &
     }
 }
 
-/// Whether a URL's host is this machine or one of those named.
+/// The host a value names: an address's (`https://api.example.com/v1`), or the value's own
+/// when it is a bare host (`api.example.com`, `api.example.com:8443`). None for any other text.
+fn host_of(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.contains(char::is_whitespace) {
+        return None;
+    }
+    let host = |s: &str| reqwest::Url::parse(s).ok().and_then(|u| u.host_str().map(str::to_lowercase));
+    match value.contains("://") {
+        true => host(value),
+        false => host(&format!("http://{value}")),
+    }
+}
+
+/// Redirects followed only while they stay on the host that was asked: one that was
+/// let through must not lead a request to one that would not be.
+pub(crate) fn same_host_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let from = attempt.previous().last().and_then(|u| u.host_str().map(str::to_lowercase));
+        let to = attempt.url().host_str().map(str::to_lowercase);
+        if attempt.previous().len() > 10 {
+            attempt.error("too many redirects")
+        } else if from == to {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
+/// Whether a URL's host is this machine or one of those named: the whole host, never a part of one.
 pub fn host_named(url: &str, named: &[String]) -> Result<(), String> {
     let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
     if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
         return Ok(());
     }
-    if !host.is_empty() && named.iter().any(|n| n.to_lowercase().contains(&host)) {
+    if !host.is_empty() && named.iter().any(|n| host_of(n).as_deref() == Some(host.as_str())) {
         return Ok(());
     }
     Err(format!(
@@ -440,5 +475,11 @@ mod tests {
         assert!(e.contains("not `elsewhere.invalid`"), "{e}");
         assert!(host_named("http://localhost:9/x", &[]).is_ok());
         assert!(host_named("https://api.example.com/v1", &["https://api.example.com".into()]).is_ok());
+        assert!(host_named("https://API.example.com:8443/v1", &["api.example.com".into()]).is_ok());
+        // The whole host, not a part of one a value happens to hold.
+        let named = ["https://api.myshop.io/v1".to_string(), "see https://other.example".to_string()];
+        for no in ["https://shop.io/", "https://pi.myshop.io/", "https://io/", "https://other.example/"] {
+            assert!(host_named(no, &named).is_err(), "{no}");
+        }
     }
 }

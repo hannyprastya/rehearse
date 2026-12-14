@@ -58,9 +58,17 @@ impl Web {
     }
 
     /// The profile an app's browser keeps: a new one each launch, so a flow
-    /// starts as a first visit; one that lasts for `keepState`.
+    /// starts as a first visit; one that lasts for `keepState`. Under this user's own state
+    /// folder, in a folder only they may open: in the machine's shared temporary folder another
+    /// user could make the folder first, and so own the profile a browser is then started with.
     fn profile(&self, name: &str, keep: bool) -> PathBuf {
-        let root = std::env::temp_dir().join("rehearse-browser");
+        let root = rehearse_process::state_dir().with_file_name("browsers");
+        let mut made = std::fs::DirBuilder::new();
+        made.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+        // A folder that can't be made is told of when the profile is prepared in it.
+        let _ = made.create(&root);
         if keep {
             return root.join(format!("kept-{name}"));
         }
@@ -315,8 +323,8 @@ impl Device for Web {
         }
         if outside {
             // Its DevTools protocol on a port of the loopback, which the browser picks and writes in its profile.
+            // No origin is let in: the runner's own connection names none, and a page in a browser always does.
             args.push("--remote-debugging-port=0".into());
-            args.push("--remote-allow-origins=*".into());
         }
         args.push(format!("--app={page}"));
         let mut child = rehearse_process::command(&self.browser, &args, &std::env::temp_dir())

@@ -36,12 +36,14 @@ struct Answer {
     json: Option<Value>,
 }
 
-fn client() -> Result<reqwest::Client, Failure> {
+fn client(limited: bool) -> Result<reqwest::Client, Failure> {
     // TLS through rustls, with certificates checked against the operating system's own store.
-    reqwest::Client::builder()
-        .user_agent(concat!("rehearse/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| fail(ErrorCode::Internal, format!("no HTTP client: {e}")))
+    let mut c = reqwest::Client::builder().user_agent(concat!("rehearse/", env!("CARGO_PKG_VERSION")));
+    if limited {
+        // Where only named hosts may be reached, a redirect must not lead to another.
+        c = c.redirect(crate::script::same_host_redirects());
+    }
+    c.build().map_err(|e| fail(ErrorCode::Internal, format!("no HTTP client: {e}")))
 }
 
 /// A YAML value with every `${…}` in its text resolved; a text that is only `${…}` keeps its type.
@@ -114,7 +116,7 @@ impl FlowRun<'_> {
         let client = match &self.http {
             Some(c) => c.clone(),
             None => {
-                let c = client()?;
+                let c = client(!self.opts.allow_commands)?;
                 self.http = Some(c.clone());
                 c
             }
@@ -186,6 +188,7 @@ impl FlowRun<'_> {
             }
         }
         let url = self.resolve(&account.url)?;
+        self.host_allowed(&url)?;
         let (answer, cookies) = self
             .send(path, &account.method, &url, &account.headers, account.body.as_ref(), None, REQUEST_LIMIT)
             .await?;

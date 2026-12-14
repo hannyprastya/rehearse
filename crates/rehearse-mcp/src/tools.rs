@@ -58,7 +58,7 @@ pub(crate) fn list() -> Value {
         { "name": "start_app", "description": "Starts a session: the apps of a flow (from its file, or YAML given here), after the flow's setup, without its steps. A running session is stopped first. Returns the apps and the first app's tree.",
           "inputSchema": schema(json!({
               "flow": { "type": "string", "description": "A flow file, relative to the workspace." },
-              "yaml": { "type": "string", "description": "A flow as YAML: `name`, and `app` or `apps`; `steps` may be left out." },
+              "yaml": { "type": "string", "description": "A flow as YAML: `name`, and `app` naming one of rehearse.yaml's `apps:` (`app: till`); `steps` may be left out. An app written out (its build, arguments) is taken only from a flow file." },
               "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android", "ios", "web"], "description": "Where to run, when more than one platform could." }
           }), &[]) },
         { "name": "tree", "description": "What is on screen, one line per element with its ref: `e12 button \"Pay\" id=pay`.",
@@ -74,7 +74,7 @@ pub(crate) fn list() -> Value {
         { "name": "run_flow", "description": "Runs flows from a fresh start, as `rehearse test` does, after stopping the session. Answers with each flow's result and, for a failure, the step, the error and its bundle's files.",
           "inputSchema": schema(json!({
               "path": { "type": "string", "description": "A flow file or a folder of them, relative to the workspace. Default: the workspace's flows." },
-              "yaml": { "type": "string", "description": "A flow as YAML." },
+              "yaml": { "type": "string", "description": "A flow as YAML, its `app` naming one of rehearse.yaml's `apps:`. One that writes its app out, as `steps_so_far` gives it, is saved as a file and run by `path`." },
               "tags": { "type": "array", "items": { "type": "string" } },
               "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android", "ios", "web"] }
           }), &[]) },
@@ -89,9 +89,25 @@ fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
 }
 
+/// Whether a flow's YAML writes an app out (its build, its arguments, its data folders),
+/// and does not only name one of the workspace's.
+fn writes_an_app(flow: &serde_yaml_ng::Value) -> bool {
+    let written = |app: &serde_yaml_ng::Value| !app.is_string() && !app.is_null();
+    flow.get("app").is_some_and(written)
+        || flow.get("apps").and_then(|a| a.as_mapping()).is_some_and(|apps| apps.values().any(written))
+}
+
+const OWN_APP: &str = "this flow writes its app out (a build to start, with its arguments and data folders), and starting \
+an app is starting a program: name one of rehearse.yaml's `apps:` (`app: till`), or save the flow as a file and pass \
+`flow`/`path`, or start `rehearse mcp` with --allow-commands";
+
 /// A flow given as YAML in a call, with a placeholder step when it has none.
-fn flow_from_yaml(bench: &dyn Workbench, yaml: &str) -> Result<Flow, String> {
+/// Unless the server lets steps start programs, its apps are the workspace's, by name.
+fn flow_from_yaml(bench: &dyn Workbench, yaml: &str, allow_commands: bool) -> Result<Flow, String> {
     let mut v: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+    if !allow_commands && writes_an_app(&v) {
+        return Err(OWN_APP.into());
+    }
     if let serde_yaml_ng::Value::Mapping(m) = &mut v {
         if !m.contains_key("steps") {
             let wait: serde_yaml_ng::Value = serde_yaml_ng::from_str("[{ wait: 1ms }]").map_err(|e| e.to_string())?;
@@ -163,6 +179,7 @@ impl Server {
     }
 
     async fn start(&self, args: &Value) -> Value {
+        let given = arg(args, "flow").is_none();
         let source = match (arg(args, "flow"), arg(args, "yaml")) {
             (Some(path), _) => match self.bench.read_flows(&[path.to_string()]) {
                 Ok(mut f) if f.len() == 1 => f.remove(0),
@@ -170,7 +187,7 @@ impl Server {
                 Err(e) => return failed(e),
             },
             (None, Some(_)) if !self.bench.agents() => return failed(LOOK_ONLY),
-            (None, Some(yaml)) => match flow_from_yaml(&*self.bench, yaml) {
+            (None, Some(yaml)) => match flow_from_yaml(&*self.bench, yaml, self.allow_commands) {
                 Err(e) => return failed(e),
                 Ok(flow) if starts_programs(&flow) && !self.allow_commands => return failed(REFUSED),
                 Ok(flow) => FlowSource { file: "(given in the call)".into(), flow },
@@ -188,6 +205,8 @@ impl Server {
             Err(e) => return failed(e),
         };
         opened.options.allow_commands = self.allow_commands;
+        // A flow written in the call names no hosts of its own.
+        opened.options.flow_names_hosts = !given;
         let results = opened.results.clone();
         let session = match opened.engine.start_session(source, opened.options, opened.bus).await {
             Ok(s) => s,
@@ -298,9 +317,10 @@ impl Server {
             .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect())
             .unwrap_or_default();
         let mut left_out = Vec::new();
+        let given = arg(args, "yaml").is_some();
         let flows = match arg(args, "yaml") {
             Some(_) if !self.bench.agents() => return failed(LOOK_ONLY),
-            Some(y) => match flow_from_yaml(&*self.bench, y) {
+            Some(y) => match flow_from_yaml(&*self.bench, y, self.allow_commands) {
                 Err(e) => return failed(e),
                 Ok(flow) if starts_programs(&flow) && !self.allow_commands => return failed(REFUSED),
                 Ok(flow) => match self.bench.leaves_out(&flow) {
@@ -329,6 +349,12 @@ impl Server {
             Ok(o) => o,
             Err(e) => return failed(e),
         };
+        if given {
+            // Written in the call, it is the agent's own: held as a step the agent sends is. A flow
+            // file is its author's, and runs as `rehearse test` runs it.
+            opened.options.allow_commands = self.allow_commands;
+            opened.options.flow_names_hosts = false;
+        }
         let notes = Arc::new(StdMutex::new(Notes::default()));
         opened.bus.add_sink(Box::new(Collect(notes.clone())));
         let summary = opened.engine.run_flows(&flows, &opened.options, &mut opened.bus).await;
