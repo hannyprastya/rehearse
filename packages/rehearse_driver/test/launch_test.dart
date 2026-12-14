@@ -80,6 +80,13 @@ void main() {
     test('the token is never shown', () {
       expect(readLaunch(env, []).settings.toString(), isNot(contains('secret')));
     });
+
+    test('the app\'s own arguments may come in the environment, as on iOS', () {
+      final read = readLaunch({...env, 'REHEARSE_ARGS': '["--server=http://localhost:8080","a b"]'}, ['--fast']);
+      expect(read.appArgs, ['--fast', '--server=http://localhost:8080', 'a b']);
+      expect(read.settings, isNotNull);
+      expect(readLaunch({...env, 'REHEARSE_ARGS': 'not a list'}, []).appArgs, isEmpty);
+    });
   });
 
   group('settings from an Android intent', () {

@@ -36,7 +36,7 @@ pub struct RunOptions {
     pub cancel: Option<watch::Receiver<bool>>,
     /// A guide run (`rehearse guide`): which steps go in, and how they are pictured.
     pub guide: Option<GuideOptions>,
-    /// The apps' language for this run (`--locale de`): set on Android, `${rehearse.locale}` for a desktop app's `args:`.
+    /// The apps' language for this run (`--locale de`): set on Android and iOS, `${rehearse.locale}` for a desktop app's `args:`.
     pub locale: Option<String>,
     /// Which shard this run is, from 1, when `--shards` split a suite: `${rehearse.shard}`.
     pub shard: Option<usize>,

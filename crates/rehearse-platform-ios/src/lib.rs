@@ -1,0 +1,557 @@
+//! An iOS simulator, through `xcrun simctl`, as a Rehearse device.
+//!
+//! An app is installed from its `.app` folder and started with the run's
+//! settings in its environment, as on a desktop: `simctl` hands an app the
+//! variables it was given under `SIMCTL_CHILD_…`. A simulator shares this
+//! machine's network, so the driver dials the run's address with no port to
+//! forward. What the app prints comes through `simctl launch --console`.
+//!
+//! `simctl` is Apple's and comes with Xcode, so there are simulators only on
+//! a Mac: elsewhere [`Simulator::booted`] finds none.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
+
+use async_trait::async_trait;
+use rehearse_flow::steps::Place;
+use rehearse_flow::{AppDriver, AppSpec, IosBuild, Permission};
+use rehearse_ports::{Device, DeviceError, DeviceStep, Launch, Recording, Running};
+use rehearse_protocol::launch;
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::process::Child;
+
+mod changes;
+
+use changes::Changes;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The variable that names the one simulator to use, by its UDID or its name.
+/// Needed when several are booted.
+pub const CHOSEN: &str = "REHEARSE_SIMULATOR";
+
+/// The longest one `simctl` command may take: the first install on a simulator just booted is the slow one.
+const SIMCTL_LIMIT: Duration = Duration::from_secs(120);
+
+/// The variable the app's own arguments travel in, a JSON list: Flutter on
+/// iOS hands Dart's entry point none of the process's.
+const ARGS: &str = "REHEARSE_ARGS";
+
+const KEEP_LINES: usize = 5000;
+
+/// A booted simulator, as `simctl list` tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Booted {
+    pub udid: String,
+    pub name: String,
+}
+
+/// The iOS simulators in `simctl list devices booted --json`: not the watches and televisions.
+pub fn parse_booted(json: &str) -> Vec<Booted> {
+    let list: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let Some(runtimes) = list["devices"].as_object() else { return Vec::new() };
+    runtimes
+        .iter()
+        .filter(|(runtime, _)| runtime.contains("SimRuntime.iOS"))
+        .flat_map(|(_, devices)| devices.as_array().into_iter().flatten())
+        .filter(|d| d["state"] == "Booted")
+        .filter_map(|d| Some(Booted { udid: d["udid"].as_str()?.to_string(), name: d["name"].as_str()?.to_string() }))
+        .collect()
+}
+
+/// The short names `permissions:` takes, each with `simctl privacy`'s own.
+pub const PERMISSIONS: &[(&str, &str)] = &[
+    ("microphone", "microphone"),
+    ("location", "location"),
+    ("backgroundLocation", "location-always"),
+    ("contacts", "contacts"),
+    ("calendar", "calendar"),
+    ("photos", "photos"),
+];
+
+/// What `simctl privacy` names beyond the short names.
+const SERVICES: &[&str] = &["contacts-limited", "photos-add", "media-library", "motion", "reminders", "siri"];
+
+/// The service of `simctl privacy` a name in `permissions:` stands for.
+pub fn service(name: &str) -> Result<&'static str, DeviceError> {
+    if let Some((_, s)) = PERMISSIONS.iter().find(|(short, _)| *short == name) {
+        return Ok(s);
+    }
+    SERVICES.iter().find(|s| **s == name).copied().ok_or_else(|| {
+        DeviceError(format!(
+            "permission `{name}` can't be set on an iOS simulator: it can set {}",
+            PERMISSIONS.iter().map(|(s, _)| *s).chain(SERVICES.iter().copied()).collect::<Vec<_>>().join(", ")
+        ))
+    })
+}
+
+/// `simctl privacy`'s word for an answer.
+pub fn action(answer: Permission) -> &'static str {
+    match answer {
+        Permission::Allow => "grant",
+        Permission::Deny => "revoke",
+        Permission::Ask => "reset",
+    }
+}
+
+/// Runs `xcrun simctl args…` to its end and returns its stdout.
+async fn simctl(args: &[&str]) -> Result<String, DeviceError> {
+    let all: Vec<String> = std::iter::once("simctl").chain(args.iter().copied()).map(str::to_string).collect();
+    let mut command = rehearse_process::command(Path::new("xcrun"), &all, &std::env::temp_dir());
+    let out = tokio::time::timeout(SIMCTL_LIMIT, command.output())
+        .await
+        .map_err(|_| DeviceError(format!("`simctl {}` took over {}s", args.join(" "), SIMCTL_LIMIT.as_secs())))?
+        .map_err(|e| DeviceError(format!("can't run xcrun, which comes with Xcode: {e}")))?;
+    if !out.status.success() {
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return Err(DeviceError(format!("`simctl {}` failed: {}", args.join(" "), text.trim())));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Runs one of the commands a record holds: its program, then its arguments.
+async fn put_back(command: &[String]) -> Result<(), DeviceError> {
+    let Some((program, args)) = command.split_first() else { return Ok(()) };
+    let out = rehearse_process::command(Path::new(program), args, &std::env::temp_dir())
+        .output()
+        .await
+        .map_err(|e| DeviceError(format!("can't run {program}: {e}")))?;
+    if let ("pkill", Some(pattern)) = (program.as_str(), args.last()) {
+        // What was found ends in its own time; nothing found is as it should be.
+        for _ in 0..100 {
+            let left = tokio::process::Command::new("pgrep").args(["-f", pattern]).output().await;
+            if !left.is_ok_and(|o| o.status.success()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        return Ok(());
+    }
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(DeviceError(format!("`{}` failed: {}", command.join(" "), String::from_utf8_lossy(&out.stderr).trim())))
+}
+
+/// One booted simulator.
+#[derive(Debug)]
+pub struct Simulator {
+    udid: String,
+    name: String,
+    /// The builds installed by this run, by bundle, with when they were made: a changed build is installed again.
+    installed: Mutex<BTreeMap<String, Option<SystemTime>>>,
+    changes: Changes,
+}
+
+impl Simulator {
+    pub fn new(found: Booted) -> Self {
+        let changes = Changes::new(&found.udid);
+        Self { udid: found.udid, name: found.name, installed: Mutex::default(), changes }
+    }
+
+    /// Every simulator booted, or only the one [`CHOSEN`] names. None on a machine that has no simulators.
+    pub async fn booted() -> Vec<Simulator> {
+        if !cfg!(target_os = "macos") {
+            return Vec::new();
+        }
+        let list = simctl(&["list", "devices", "booted", "--json"]).await.unwrap_or_default();
+        let only = std::env::var(CHOSEN).ok().filter(|v| !v.is_empty());
+        parse_booted(&list)
+            .into_iter()
+            .filter(|b| only.as_ref().is_none_or(|o| *o == b.udid || *o == b.name))
+            .map(Simulator::new)
+            .collect()
+    }
+
+    pub fn udid(&self) -> &str {
+        &self.udid
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn build(app: &AppSpec) -> Result<&IosBuild, DeviceError> {
+        app.ios.as_ref().ok_or_else(|| DeviceError("the app has no ios build".into()))
+    }
+
+    /// Installs the app, unless this run installed the same build already.
+    async fn install(&self, build: &IosBuild, base: &Path) -> Result<(), DeviceError> {
+        let app = if Path::new(&build.app).is_absolute() { PathBuf::from(&build.app) } else { base.join(&build.app) };
+        // The folder's own time stays as it was when a file in it is written anew: its Info.plist's doesn't.
+        let Ok(plist) = std::fs::metadata(app.join("Info.plist")) else {
+            return Err(DeviceError(format!(
+                "the app's build is not at {}: build it with \
+                 `flutter build ios --simulator --debug --target lib/main_rehearse.dart`",
+                app.display()
+            )));
+        };
+        let made = plist.modified().ok();
+        if lock(&self.installed).get(&build.bundle) == Some(&made) {
+            return Ok(());
+        }
+        simctl(&["install", &self.udid, &app.to_string_lossy()]).await?;
+        lock(&self.installed).insert(build.bundle.clone(), made);
+        Ok(())
+    }
+
+    async fn give_permissions(&self, bundle: &str, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
+        for (name, answer) in answers {
+            simctl(&["privacy", &self.udid, action(*answer), service(name)?, bundle]).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The arguments that set an app's own language for one start, as iOS reads them.
+pub fn language_args(locale: &str) -> Vec<String> {
+    let tag = locale.replace('_', "-");
+    vec!["-AppleLanguages".into(), format!("({tag})"), "-AppleLocale".into(), locale.replace('-', "_")]
+}
+
+/// The process id in `simctl launch`'s first line, `dev.example.till: 4242`.
+pub fn launched_pid(line: &str, bundle: &str) -> Option<u32> {
+    line.strip_prefix(bundle)?.strip_prefix(": ")?.trim().parse().ok()
+}
+
+#[async_trait]
+impl Device for Simulator {
+    fn platform(&self) -> &str {
+        "ios"
+    }
+
+    fn serial(&self) -> Option<&str> {
+        Some(&self.udid)
+    }
+
+    fn chosen_by(&self) -> Option<&str> {
+        Some(CHOSEN)
+    }
+
+    fn can_run(&self, app: &AppSpec) -> bool {
+        // Nothing reads an app from outside on iOS yet.
+        app.ios.is_some() && app.driver != AppDriver::Outside
+    }
+
+    fn device_steps(&self) -> &[DeviceStep] {
+        &[DeviceStep::Location, DeviceStep::DarkMode]
+    }
+
+    /// The app taken off and put on again, and the keychain emptied: what an
+    /// app keeps there outlives it. The keychain is the whole simulator's,
+    /// and `simctl` empties no part of it alone.
+    async fn clear_state(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError> {
+        let build = Self::build(app)?;
+        // Fine when it isn't there: `simctl uninstall` says nothing of it.
+        simctl(&["uninstall", &self.udid, &build.bundle]).await?;
+        lock(&self.installed).remove(&build.bundle);
+        simctl(&["keychain", &self.udid, "reset"]).await?;
+        self.install(build, base).await
+    }
+
+    async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
+        let build = Self::build(app)?;
+        self.install(build, &l.base).await?;
+        self.give_permissions(&build.bundle, &app.permissions).await?;
+
+        let mut args: Vec<String> =
+            ["simctl", "launch", "--console", "--terminate-running-process", &self.udid, &build.bundle]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        if let Some(locale) = &l.locale {
+            args.extend(language_args(locale));
+        }
+        let mut command = rehearse_process::command(Path::new("xcrun"), &args, &std::env::temp_dir());
+        let mut give = |name: &str, value: &str| {
+            command.env(format!("SIMCTL_CHILD_{name}"), value);
+        };
+        give(launch::URL, &l.endpoint.url);
+        give(launch::TOKEN, &l.endpoint.token);
+        give(launch::NAME, &l.name);
+        if !l.args.is_empty() {
+            give(ARGS, &serde_json::Value::from(l.args.clone()).to_string());
+        }
+        let mut child =
+            command.spawn().map_err(|e| DeviceError(format!("can't run xcrun, which comes with Xcode: {e}")))?;
+        let output: Arc<Mutex<VecDeque<String>>> = Arc::default();
+        let pid: Arc<Mutex<Option<u32>>> = Arc::default();
+        if let Some(out) = child.stdout.take() {
+            follow(out, output.clone(), Some((build.bundle.clone(), pid.clone())));
+        }
+        if let Some(err) = child.stderr.take() {
+            follow(err, output.clone(), None);
+        }
+        Ok(Box::new(SimulatorRunning {
+            udid: self.udid.clone(),
+            bundle: build.bundle.clone(),
+            pid,
+            child: Mutex::new(Some(child)),
+            output,
+        }))
+    }
+
+    async fn set_dark_mode(&self, on: bool) -> Result<(), DeviceError> {
+        let was = simctl(&["ui", &self.udid, "appearance"]).await?;
+        if let was @ ("light" | "dark") = was.trim() {
+            self.changes.keep("appearance", &["xcrun", "simctl", "ui", &self.udid, "appearance", was]);
+        }
+        simctl(&["ui", &self.udid, "appearance", if on { "dark" } else { "light" }]).await.map(|_| ())
+    }
+
+    async fn dark_mode(&self) -> Option<bool> {
+        match simctl(&["ui", &self.udid, "appearance"]).await.ok()?.trim() {
+            "dark" => Some(true),
+            "light" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// A simulator can't be asked where it says it is, so the end clears the
+    /// place: one set by hand before the run goes too.
+    async fn set_location(&self, place: Place) -> Result<(), DeviceError> {
+        self.changes.keep("location", &["xcrun", "simctl", "location", &self.udid, "clear"]);
+        let at = format!("{},{}", place.latitude, place.longitude);
+        simctl(&["location", &self.udid, "set", &at]).await.map(|_| ())
+    }
+
+    async fn restore(&self) {
+        for command in self.changes.take_all() {
+            let _ = put_back(&command).await;
+        }
+    }
+
+    async fn record(&self) -> Result<Box<dyn Recording>, DeviceError> {
+        SimulatorRecording::start(&self.udid, self.changes.clone()).await.map(|r| Box::new(r) as Box<dyn Recording>)
+    }
+
+    /// The system may ask before it opens an app's own scheme, as it does for a person.
+    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+        simctl(&["openurl", &self.udid, link]).await.map(|_| ())
+    }
+
+    async fn bring_forward(&self, app: &AppSpec) -> Result<(), DeviceError> {
+        // Launching an app that runs brings it to the front, as tapping its icon does.
+        simctl(&["launch", &self.udid, &Self::build(app)?.bundle]).await.map(|_| ())
+    }
+
+    async fn set_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
+        self.give_permissions(&Self::build(app)?.bundle, answers).await
+    }
+}
+
+/// Keeps what a stream says, line by line; the line that names the app's
+/// process id is `simctl`'s own, so it is taken out.
+fn follow(
+    stream: impl AsyncRead + Unpin + Send + 'static,
+    output: Arc<Mutex<VecDeque<String>>>,
+    mut told: Option<(String, Arc<Mutex<Option<u32>>>)>,
+) {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stream).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some((bundle, pid)) = &told {
+                if let Some(found) = launched_pid(&line, bundle) {
+                    *lock(pid) = Some(found);
+                    told = None;
+                    continue;
+                }
+            }
+            let mut q = lock(&output);
+            if q.len() == KEEP_LINES {
+                q.pop_front();
+            }
+            q.push_back(line);
+        }
+    });
+}
+
+#[derive(Debug)]
+struct SimulatorRunning {
+    udid: String,
+    bundle: String,
+    pid: Arc<Mutex<Option<u32>>>,
+    /// `simctl launch --console`, which lasts as long as the app does.
+    child: Mutex<Option<Child>>,
+    output: Arc<Mutex<VecDeque<String>>>,
+}
+
+#[async_trait]
+impl Running for SimulatorRunning {
+    fn pid(&self) -> Option<u32> {
+        *lock(&self.pid)
+    }
+
+    async fn exited(&self) -> Option<String> {
+        match lock(&self.child).as_mut() {
+            None => Some("stopped".into()),
+            Some(child) => match child.try_wait() {
+                Ok(Some(status)) => Some(status.to_string()),
+                Ok(None) => None,
+                Err(e) => Some(e.to_string()),
+            },
+        }
+    }
+
+    async fn stop(&self) -> Result<(), DeviceError> {
+        let Some(mut child) = lock(&self.child).take() else { return Ok(()) };
+        // It fails when the app has ended already, which is what was asked.
+        let _ = simctl(&["terminate", &self.udid, &self.bundle]).await;
+        rehearse_process::kill_tree(&mut child).await;
+        Ok(())
+    }
+
+    fn take_output(&self) -> Vec<String> {
+        lock(&self.output).drain(..).collect()
+    }
+}
+
+/// `simctl io recordVideo`, writing a file until it is interrupted.
+#[derive(Debug)]
+struct SimulatorRecording {
+    child: Child,
+    file: PathBuf,
+    changes: Changes,
+}
+
+impl SimulatorRecording {
+    /// The names its record goes by: first the recording ended, then its file removed.
+    const KEPT: [&str; 2] = ["video", "video file"];
+
+    async fn start(udid: &str, changes: Changes) -> Result<Self, DeviceError> {
+        let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let file = std::env::temp_dir().join(format!("rehearse-video-{udid}-{stamp}.mp4"));
+        // simctl outlives a run that is killed, and would go on recording. Interrupted, never
+        // killed: the simulator then takes it as recording still, and refuses another until it is restarted.
+        let name = file.to_string_lossy();
+        changes.keep(Self::KEPT[0], &["pkill", "-INT", "-f", &format!("recordVideo.*{name}")]);
+        changes.keep(Self::KEPT[1], &["rm", "-f", &name]);
+        // H.264, which every browser plays; its own choice, HEVC, few do.
+        let args: Vec<String> = ["simctl", "io", udid, "recordVideo", "--codec=h264", &file.to_string_lossy()]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut child = rehearse_process::command(Path::new("xcrun"), &args, &std::env::temp_dir())
+            .spawn()
+            .map_err(|e| DeviceError(format!("can't run xcrun, which comes with Xcode: {e}")))?;
+        let Some(err) = child.stderr.take() else { return Err(DeviceError("no output from simctl".into())) };
+        let mut lines = BufReader::new(err).lines();
+        let started = tokio::time::timeout(Duration::from_secs(15), async {
+            let mut said = Vec::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.contains("Recording started") {
+                    return Ok(());
+                }
+                said.push(line);
+            }
+            Err(DeviceError(format!("the recording ended as it started: {}", said.join(" "))))
+        })
+        .await
+        .map_err(|_| DeviceError("the recording did not start within 15s".into()))
+        .and_then(|r| r);
+        if let Err(e) = started {
+            rehearse_process::kill_tree(&mut child).await;
+            let _ = std::fs::remove_file(&file);
+            changes.forget(&Self::KEPT);
+            return Err(e);
+        }
+        // Read to its end, so what it says later never blocks it.
+        tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+        Ok(Self { child, file, changes })
+    }
+}
+
+#[async_trait]
+impl Recording for SimulatorRecording {
+    async fn finish(mut self: Box<Self>) -> Result<Vec<Vec<u8>>, DeviceError> {
+        if let Some(pid) = self.child.id() {
+            // An interrupt, not a kill: simctl then writes out the end of the
+            // file. To its whole group: the child is xcrun, or what it became.
+            let group = format!("-{pid}");
+            let _ = tokio::process::Command::new("kill").args(["-INT", "--", &group]).status().await;
+        }
+        let ended = tokio::time::timeout(Duration::from_secs(20), self.child.wait()).await;
+        if ended.is_err() {
+            rehearse_process::kill_tree(&mut self.child).await;
+        }
+        let video = std::fs::read(&self.file);
+        let _ = std::fs::remove_file(&self.file);
+        self.changes.forget(&Self::KEPT);
+        if ended.is_err() {
+            return Err(DeviceError("the recording did not stop".into()));
+        }
+        video.map(|v| vec![v]).map_err(|e| DeviceError(format!("no video was written: {e}")))
+    }
+}
+
+/// Puts back what runs that were killed left changed on the simulators booted
+/// now. Says what it did, a line each; nothing when there is nothing to do.
+pub async fn restore_left() -> Vec<String> {
+    let left = changes::pending(&rehearse_process::state_dir());
+    if left.is_empty() {
+        return Vec::new();
+    }
+    let booted = parse_booted(&simctl(&["list", "devices", "booted", "--json"]).await.unwrap_or_default());
+    let mut out = Vec::new();
+    for udid in left {
+        let Some(sim) = booted.iter().find(|b| b.udid == udid) else {
+            out.push(format!("simulator {udid}: not booted; boot it and run this again"));
+            continue;
+        };
+        let changes = Changes::new(&udid);
+        let mut failed = Vec::new();
+        for command in changes.take_all() {
+            if let Err(e) = put_back(&command).await {
+                failed.push(e.0);
+            }
+        }
+        out.push(if failed.is_empty() {
+            format!("{}: put back what a run left changed", sim.name)
+        } else {
+            format!("{}: could not put everything back: {}", sim.name, failed.join("; "))
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_booted_iphones_and_ipads_are_devices() {
+        let json = r#"{"devices":{
+          "com.apple.CoreSimulator.SimRuntime.iOS-27-0":[
+            {"udid":"A","name":"iPhone 17","state":"Booted"},
+            {"udid":"B","name":"iPad mini","state":"Shutdown"}],
+          "com.apple.CoreSimulator.SimRuntime.watchOS-27-0":[{"udid":"C","name":"Watch","state":"Booted"}]}}"#;
+        assert_eq!(parse_booted(json), [Booted { udid: "A".into(), name: "iPhone 17".into() }]);
+        assert!(parse_booted("not json").is_empty());
+    }
+
+    #[test]
+    fn permissions_by_their_short_names() {
+        assert_eq!(service("backgroundLocation").unwrap(), "location-always");
+        assert_eq!(service("reminders").unwrap(), "reminders");
+        let why = service("camera").unwrap_err().0;
+        assert!(why.contains("`camera` can't be set") && why.contains("microphone"), "{why}");
+        assert_eq!([Permission::Allow, Permission::Deny, Permission::Ask].map(action), ["grant", "revoke", "reset"]);
+    }
+
+    #[test]
+    fn the_process_id_simctl_prints() {
+        assert_eq!(launched_pid("dev.example.till: 4242", "dev.example.till"), Some(4242));
+        assert_eq!(launched_pid("dev.example.till.x: 4242", "dev.example.till"), None);
+        assert_eq!(launched_pid("dev.example.till: opened", "dev.example.till"), None);
+    }
+
+    #[test]
+    fn a_language_as_ios_takes_it() {
+        assert_eq!(language_args("pt_BR"), ["-AppleLanguages", "(pt-BR)", "-AppleLocale", "pt_BR"]);
+    }
+}

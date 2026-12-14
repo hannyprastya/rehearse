@@ -208,11 +208,11 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 
 | | Windows | Linux | Android | Web | macOS | iOS |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Flows on the app | ✅ | ✅ | ✅ | ✅ Chrome, Edge | ⚠️ built for, not yet run | planned |
+| Flows on the app | ✅ | ✅ | ✅ | ✅ Chrome, Edge | ✅ | ✅ simulators |
 | The system's own screens | ✅ | – | ✅ | – | – | planned |
 | Apps without the driver (`driver: outside`) | ✅ | – | ✅ | ✅ any page | – | planned |
 
-`cargo xtask driver` runs the example's flows end to end on Windows and Linux, in headless Chrome, and on an Android emulator (API 35); CI is set up to do the same for every change, macOS included.
+`cargo xtask driver` runs the example's flows end to end on this desktop (Windows, Linux or macOS), in headless Chrome, on an Android emulator (API 35), and on a Mac's booted iOS simulator; CI does the same for every change, all but iOS.
 
 ## Learn more
 

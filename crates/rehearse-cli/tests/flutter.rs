@@ -216,6 +216,31 @@ fn android_the_systems_own_screens_are_answered() {
     assert_eq!(mock_locations(), mocking, "mock locations as they were");
 }
 
+/// Both iOS runs in one test: they share the simulator, and a run clears the app the other drives.
+#[test]
+#[ignore = "needs the example built for the simulator, and one booted: cargo xtask driver"]
+fn ios_the_example_flows_pass_and_the_simulator_is_put_back() {
+    // Its own clipboard, but the Simulator app keeps it and this machine's the same.
+    let _clipboard = clipboard();
+    let app = example().join("build/ios/iphonesimulator/Runner.app");
+    assert!(app.is_dir(), "{} is not built: run `cargo xtask driver` with a simulator booted", app.display());
+    the_example_flows_pass_on("ios");
+
+    let out = tempfile::tempdir().unwrap();
+    let o = rehearse(&example(), &["test", "--platform", "ios", "flows/ios", "--output", out.path().to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    let video = std::fs::read(only_run(out.path()).join("01-a-simulator-darkened-and-moved-and-the-a/video.mp4"));
+    assert_eq!(&video.unwrap()[4..8], b"ftyp", "an MP4");
+    // Nothing is left to put back: the flow itself saw that it started out light.
+    let left = std::fs::read_dir(rehearse_process::state_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.path().extension().is_some_and(|x| x == "simulator"));
+    assert!(!left, "no record left");
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "needs the example app built with Flutter: cargo xtask driver"]

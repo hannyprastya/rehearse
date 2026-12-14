@@ -55,7 +55,20 @@ app:
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: com.example.my_app }
 ```
 
-A release build opens sockets only with `<uses-permission android:name="android.permission.INTERNET"/>` in `android/app/src/main/AndroidManifest.xml`; Flutter's template puts it only in the debug manifest. `rehearse` installs the APK, starts it, and carries the run's settings to it in the launching intent, which the driver's small Android part reads. Use a test device or an emulator: any app on the device can start a test build, and the device must be unlocked.
+On a booted iOS simulator, a debug build, the only kind Flutter makes for one; the driver needs nothing native there:
+
+```sh
+flutter build ios --simulator --debug --target lib/main_rehearse.dart
+```
+
+```yaml
+app:
+  ios: { app: build/ios/iphonesimulator/Runner.app, bundle: com.example.myApp }
+```
+
+`rehearse` empties the simulator's whole keychain before each flow, other apps' part of it too: use a simulator of its own, or `keepState: true`.
+
+On Android, a release build opens sockets only with `<uses-permission android:name="android.permission.INTERNET"/>` in `android/app/src/main/AndroidManifest.xml`; Flutter's template puts it only in the debug manifest. `rehearse` installs the APK, starts it, and carries the run's settings to it in the launching intent, which the driver's small Android part reads. Use a test device or an emulator: any app on the device can start a test build, and the device must be unlocked.
 
 What Android shows over the app (a permission dialog, the prompt for the device's PIN) is outside the driver's sight; `system:` steps answer it, as [the example's Android flows](example/flows/android) do, and `permissions:` in the app's block answers permissions before it starts.
 

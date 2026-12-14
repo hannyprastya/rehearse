@@ -71,6 +71,10 @@ pub trait Device: Send + Sync + fmt::Debug {
     fn serial(&self) -> Option<&str> {
         None
     }
+    /// The environment variable that names the one device of this kind to use, when several are there.
+    fn chosen_by(&self) -> Option<&str> {
+        None
+    }
     /// Whether this device can run the app (it has a build for the platform).
     fn can_run(&self, app: &AppSpec) -> bool;
     /// Clears what the app stored, so it starts fresh.

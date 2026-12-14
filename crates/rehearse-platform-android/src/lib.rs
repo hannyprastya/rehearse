@@ -520,6 +520,10 @@ impl Device for AndroidDevice {
         Some(&self.serial)
     }
 
+    fn chosen_by(&self) -> Option<&str> {
+        Some("ANDROID_SERIAL")
+    }
+
     fn can_run(&self, app: &AppSpec) -> bool {
         app.android.is_some()
     }

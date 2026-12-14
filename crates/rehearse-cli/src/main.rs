@@ -458,6 +458,9 @@ async fn devices(a: DevicesArgs) -> ExitCode {
             if let Some(line) = rehearse_platform_desktop::restore_left() {
                 println!("{line}");
             }
+            for line in rehearse_platform_ios::restore_left().await {
+                println!("{line}");
+            }
             for line in rehearse_platform_android::restore_left().await {
                 println!("{line}");
             }
@@ -486,6 +489,9 @@ async fn devices(a: DevicesArgs) -> ExitCode {
             println!("{}  this machine", std::env::consts::OS);
             for d in rehearse_platform_android::AndroidDevice::connected().await {
                 println!("android  {}", d.serial());
+            }
+            for s in rehearse_platform_ios::Simulator::booted().await {
+                println!("ios  {}  {}", s.udid(), s.name());
             }
             for (serial, lines, _) in rehearse_platform_android::pending(&rehearse_platform_android::state_dir()) {
                 println!(
@@ -633,7 +639,7 @@ struct GuideArgs {
     /// Each picture cut to the area around the element the step touches.
     #[arg(long)]
     crop: bool,
-    /// The apps' language: set on Android 13 and later; `${rehearse.locale}` for a desktop app's `args:`.
+    /// The apps' language: set on Android 13 and later and on iOS; `${rehearse.locale}` for a desktop app's `args:`.
     #[arg(long)]
     locale: Option<String>,
     /// md (the default), html, or video: an animated page that plays, and `guide.mp4` rendered from it.

@@ -8,6 +8,9 @@
 #
 # `flows/android/` holds flows only Android can run, since they answer the
 # system's own screens: `rehearse test --platform android flows/android`.
+#
+# `flows/ios/` holds what only a simulator does:
+# `rehearse test --platform ios flows/ios`.
 flows: [flows/*.yaml]
 screenshots: all
 timeouts: { step: 10s }

@@ -53,13 +53,13 @@ fn schema(props: Value, required: &[&str]) -> Value {
 pub(crate) fn list() -> Value {
     let app = json!({ "type": "string", "description": "Which app, by its name in the flow; `system` for the device's own screens. Not needed when there is one app." });
     json!([
-        { "name": "devices", "description": "What there is to run on: this desktop, and Android devices and emulators.",
+        { "name": "devices", "description": "What there is to run on: this desktop, Android devices and emulators, and booted iOS simulators.",
           "inputSchema": schema(json!({}), &[]) },
         { "name": "start_app", "description": "Starts a session: the apps of a flow (from its file, or YAML given here), after the flow's setup, without its steps. A running session is stopped first. Returns the apps and the first app's tree.",
           "inputSchema": schema(json!({
               "flow": { "type": "string", "description": "A flow file, relative to the workspace." },
               "yaml": { "type": "string", "description": "A flow as YAML: `name`, and `app` or `apps`; `steps` may be left out." },
-              "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android"], "description": "Where to run, when more than one platform could." }
+              "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android", "ios", "web"], "description": "Where to run, when more than one platform could." }
           }), &[]) },
         { "name": "tree", "description": "What is on screen, one line per element with its ref: `e12 button \"Pay\" id=pay`.",
           "inputSchema": schema(json!({ "app": app }), &[]) },
@@ -76,7 +76,7 @@ pub(crate) fn list() -> Value {
               "path": { "type": "string", "description": "A flow file or a folder of them, relative to the workspace. Default: the workspace's flows." },
               "yaml": { "type": "string", "description": "A flow as YAML." },
               "tags": { "type": "array", "items": { "type": "string" } },
-              "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android"] }
+              "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android", "ios", "web"] }
           }), &[]) },
         { "name": "schema", "description": "Every step, selector key and step modifier, with examples.",
           "inputSchema": schema(json!({}), &[]) },

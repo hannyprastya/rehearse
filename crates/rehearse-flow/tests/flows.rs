@@ -381,6 +381,10 @@ fn a_flow_names_a_workspace_app() {
             .unwrap();
     assert_eq!(f.apps["a"].android.as_ref().unwrap().package, "dev.t");
     assert_eq!(f.apps["b"].linux.as_deref(), Some("b"));
+    let f =
+        Flow::from_yaml("name: x\napp: { ios: { app: Runner.app, bundle: dev.t } }\nsteps:\n  - wait: 1ms\n").unwrap();
+    assert_eq!(f.app.as_ref().unwrap().platforms(), ["ios"]);
+    assert_eq!(f.app.unwrap().ios.unwrap().bundle, "dev.t");
     let e = Flow::from_yaml_in("name: x\napp: tills\nsteps:\n  - wait: 1ms\n", &ws).unwrap_err().to_string();
     assert!(e.contains("not in rehearse.yaml's `apps:`, which has: back, till"), "{e}");
     let e = Flow::from_yaml_in("name: x\napp: till\nsteps:\n  - wait: 1ms\n", &rehearse_flow::Workspace::default())

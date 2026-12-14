@@ -45,6 +45,7 @@ name: A person signs in and sees their home screen
 app:
   windows: build/windows/x64/runner/Release/my_app.exe
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: com.example.my_app }
+  ios: { app: build/ios/iphonesimulator/Runner.app, bundle: com.example.myApp }   # flutter build ios --simulator --debug
   web: build/web                         # flutter build web -t lib/main_rehearse.dart; runs in headless Chrome
   # An app without the driver inside: `driver: outside` (any web page: `id` is its data-testid; a Windows
   # or Android app: UI Automation or UIAutomator, where `role` and words find the same control on both).

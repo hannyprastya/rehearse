@@ -1,7 +1,9 @@
+import 'dart:convert';
+
 import 'protocol.dart';
 
 /// The names under which the runner hands an app its settings at launch:
-/// environment variables on a desktop, or `NAME=value` arguments to the
+/// environment variables on a desktop and an iOS simulator, or `NAME=value` arguments to the
 /// Dart entry point where there are no environment variables to set
 /// (Android, through the launch intent).
 abstract final class LaunchNames {
@@ -9,6 +11,10 @@ abstract final class LaunchNames {
   static const token = 'REHEARSE_TOKEN';
   static const name = 'REHEARSE_NAME';
   static const all = [url, token, name];
+
+  /// The app's own arguments as a JSON list, where the system hands Dart's
+  /// entry point none of them (iOS).
+  static const args = 'REHEARSE_ARGS';
 }
 
 /// Where to dial, and as whom.
@@ -62,6 +68,7 @@ LaunchRead readLaunch(Map<String, String> environment, List<String> args) {
     final v = environment[key];
     if (!found.containsKey(key) && v != null && v.isNotEmpty) found[key] = v;
   }
+  appArgs.addAll(_listed(environment[LaunchNames.args]));
   if (found.isEmpty) return LaunchRead(appArgs: appArgs);
 
   final missing = LaunchNames.all.where((k) => (found[k] ?? '').isEmpty).toList();
@@ -83,6 +90,17 @@ LaunchRead readLaunch(Map<String, String> environment, List<String> args) {
     appArgs: appArgs,
     settings: LaunchSettings(url: url, token: found[LaunchNames.token]!, name: found[LaunchNames.name]!),
   );
+}
+
+/// The arguments in a JSON list; none when there is no list.
+List<String> _listed(String? json) {
+  if (json == null || json.isEmpty) return const [];
+  try {
+    final list = jsonDecode(json);
+    return [if (list is List) ...list.whereType<String>()];
+  } on FormatException {
+    return const [];
+  }
 }
 
 /// Whether [host] is this machine.

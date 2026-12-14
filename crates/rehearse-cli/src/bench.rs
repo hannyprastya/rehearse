@@ -54,6 +54,9 @@ impl Workbench for Bench {
         for d in rehearse_platform_android::AndroidDevice::connected().await {
             out.push(format!("android: {}", d.serial()));
         }
+        for s in rehearse_platform_ios::Simulator::booted().await {
+            out.push(format!("ios: {} ({})", s.udid(), s.name()));
+        }
         out
     }
 }
