@@ -153,13 +153,16 @@ final class Size {
 /// An element's states. `null` means it has no such state: a label is
 /// neither checked nor unchecked.
 final class States {
-  const States({this.enabled, this.checked, this.focused, this.selected});
+  const States({this.enabled, this.checked, this.focused, this.selected, this.obscured});
   final bool? enabled;
   final bool? checked;
   final bool? focused;
   final bool? selected;
 
-  bool get isEmpty => enabled == null && checked == null && focused == null && selected == null;
+  /// A field that hides what is typed into it, as for a password.
+  final bool? obscured;
+
+  bool get isEmpty => enabled == null && checked == null && focused == null && selected == null && obscured == null;
 
   factory States.fromJson(Object? json) {
     if (json == null) return const States();
@@ -169,10 +172,17 @@ final class States {
       checked: _opt<bool>(j, 'checked'),
       focused: _opt<bool>(j, 'focused'),
       selected: _opt<bool>(j, 'selected'),
+      obscured: _opt<bool>(j, 'obscured'),
     );
   }
 
-  Json toJson() => {'enabled': ?enabled, 'checked': ?checked, 'focused': ?focused, 'selected': ?selected};
+  Json toJson() => {
+    'enabled': ?enabled,
+    'checked': ?checked,
+    'focused': ?focused,
+    'selected': ?selected,
+    'obscured': ?obscured,
+  };
 }
 
 /// One element on screen, as every driver reports it.

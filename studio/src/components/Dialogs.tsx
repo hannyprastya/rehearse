@@ -164,3 +164,119 @@ export function SwitchWhileRunning({ name, onClose, onSwitch }: { name: string; 
     </Dialog>
   );
 }
+
+/** Where steps taken out of a flow go: `flows/shared/sign-in.yaml`, beside the flow's own folder. */
+export function ShareSteps({
+  taken,
+  beside,
+  onClose,
+  onShare,
+}: {
+  taken: string[];
+  beside: string;
+  onClose: () => void;
+  onShare: (name: string, file: string) => void;
+}) {
+  const folder = beside.includes("/") ? beside.slice(0, beside.lastIndexOf("/") + 1) : "";
+  const [name, setName] = useState("");
+  const [own, setOwn] = useState<string | null>(null);
+  const file = own ?? folder + fileFor(name);
+  const there = taken.includes(file);
+  const ready = name.trim() !== "" && /\.ya?ml$/.test(file) && !there;
+  return (
+    <Dialog title="Share these steps" onClose={onClose}>
+      <form
+        className="space-y-3 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) onShare(name.trim(), file);
+        }}
+      >
+        <div className="text-xs text-muted-foreground">
+          They move to a file of their own. This flow calls it, and any other can: add it with “+ Step”.
+        </div>
+        <label className="block space-y-1">
+          <span>What they do</span>
+          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Sign in" />
+        </label>
+        <label className="block space-y-1">
+          <span>Their file, in the workspace</span>
+          <Input className="font-mono" value={file} onChange={(e) => setOwn(e.target.value)} />
+          {there && <span className="text-xs text-rose-600 dark:text-rose-400">That file exists already.</span>}
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!ready}>
+            Share
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Another path for the open file, or for a copy of it. */
+export function FilePath({
+  title,
+  from,
+  taken,
+  button,
+  onClose,
+  onDone,
+}: {
+  title: string;
+  from: string;
+  taken: string[];
+  button: string;
+  onClose: () => void;
+  onDone: (file: string) => void;
+}) {
+  const [file, setFile] = useState(from);
+  const there = taken.includes(file) && file !== from;
+  const ready = /\.ya?ml$/.test(file) && !taken.includes(file);
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <form
+        className="space-y-3 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) onDone(file);
+        }}
+      >
+        <label className="block space-y-1">
+          <span>Its file, in the workspace</span>
+          <Input autoFocus className="font-mono" value={file} onChange={(e) => setFile(e.target.value)} />
+          {there && <span className="text-xs text-rose-600 dark:text-rose-400">That file exists already.</span>}
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!ready}>
+            {button}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function DeleteFlow({ path, onClose, onDelete }: { path: string; onClose: () => void; onDelete: () => void }) {
+  return (
+    <Dialog title={`Delete ${path}?`} onClose={onClose}>
+      <div className="mb-4 text-sm text-muted-foreground">
+        The file is deleted from the disk, and Studio can't bring it back. Its past runs stay.
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" autoFocus onClick={onClose}>
+          Keep it
+        </Button>
+        <Button variant="destructive" onClick={onDelete}>
+          Delete
+        </Button>
+      </div>
+    </Dialog>
+  );
+}

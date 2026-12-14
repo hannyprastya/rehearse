@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type StudioClient } from "./api/client";
 import type { Problem, WorkspaceFile } from "./api/types";
-import { addEnvironment } from "./flow/yaml";
+import { addEnvironment, addSecret } from "./flow/yaml";
 import type { Notice } from "./useStudio";
 
 export type WorkspaceEdit = ReturnType<typeof useWorkspace>;
@@ -153,6 +153,24 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
     [client, files, read],
   );
 
+  /** Writes where a secret is read from, for the person to look at and save. */
+  const secret = useCallback(
+    async (name: string) => {
+      try {
+        const main = now.current.docs[files[0]] ? files[0] : (await read()).path;
+        const at = now.current.docs[main];
+        const text = addSecret(isDirty(at) ? at.text : ((await read(main)).yaml ?? ""), name);
+        setDocs((all) => ({ ...all, [main]: { ...all[main], text } }));
+        setFile(main);
+        const variable = text.match(new RegExp(`\\b${name}: "\\$\\{env\\.(\\w+)\\}"`))?.[1] ?? name.toUpperCase();
+        setNotice({ kind: "info", text: `Save this, then set ${variable} in the terminal where you run \`rehearse\`.` });
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [files, read],
+  );
+
   return {
     files,
     file,
@@ -172,6 +190,7 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
     refresh,
     open: (n: string) => void open(n),
     add: (n: string, own: boolean) => void add(n, own),
+    secret: (name: string) => void secret(name),
     save: () => void save(),
   };
 }

@@ -2016,3 +2016,34 @@ async fn a_build_named_by_a_variable_nobody_gave_starts_nothing() {
     assert_eq!(c.flow_status(), [FlowStatus::Error]);
     assert!(r.device.log().is_empty(), "{:?}", r.device.log());
 }
+
+#[tokio::test]
+async fn a_variable_given_needs_nothing_its_files_value_is_made_of() {
+    let r = rig();
+    let mut o = options();
+    o.workspace = Workspace::from_yaml("env: [NOT_SET]\nvars: { pin: \"${env.NOT_SET}\", both: \"${pin}!\" }").unwrap();
+    let yaml = flow("  - setText: { id: pin, to: \"${pin}\" }\n  - check: \"${both === '1234!'}\"\n");
+    let c = run(&r, &yaml, &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error], "nothing stands in for it");
+    o.vars.insert("pin".into(), "1234".into());
+    let c = run(&r, &yaml, &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
+
+#[tokio::test]
+async fn a_secret_kept_stays_one_and_is_no_models() {
+    let r = rig();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    s.step_for_model(step("read: { id: signIn, as: pw }")).await.unwrap();
+    s.keep("pw".into(), "4711".into()).await.unwrap();
+    assert!(s.step_for_model(step("read: { id: signIn, as: pw }")).await.is_err(), "a person's now");
+    s.step(step("setText: { id: pin, to: \"9999\" }")).await.unwrap();
+    s.step(step("read: { id: pin, as: pw }")).await.unwrap();
+    assert_eq!(s.vars().await.unwrap()["pw"], "***", "whatever it holds later");
+    assert!(!s.for_model(None, Vec::new()).await.unwrap().elements.contains("9999"));
+    s.stop().await;
+}

@@ -47,6 +47,17 @@ impl Feed {
         let _ = self.tx.send(what.to_string().into());
     }
 
+    /// How a run of several flows goes. Not kept: a page opened later asks, and has the past runs.
+    pub(super) fn run(&self, mut what: Value) {
+        what["type"] = "run".into();
+        let _ = self.tx.send(what.to_string().into());
+    }
+
+    /// A sink for such a run's events: its log, and each flow as it starts and ends.
+    pub(super) fn run_sink(&self) -> Box<dyn Sink> {
+        Box::new(RunSink { log: FeedSink { feed: self.clone(), steps: BTreeMap::new() }, files: BTreeMap::new() })
+    }
+
     fn log(&self, level: LogLevel, app: Option<&str>, message: &str) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.next += 1;
@@ -77,11 +88,37 @@ struct FeedSink {
     steps: BTreeMap<StepPath, (String, Option<String>)>,
 }
 
+#[derive(Debug)]
+struct RunSink {
+    log: FeedSink,
+    files: BTreeMap<usize, String>,
+}
+
+impl Sink for RunSink {
+    fn event(&mut self, e: &Event) -> std::io::Result<()> {
+        match e {
+            Event::FlowStarted { flow, file, .. } => {
+                self.files.insert(*flow, file.clone());
+                self.log.feed.run(json!({ "state": "flow", "file": file }));
+            }
+            Event::FlowFinished { flow, status, duration_ms, failure } => {
+                let file = self.files.remove(flow).unwrap_or_default();
+                let message = failure.as_ref().map(|f| &f.message);
+                self.log.feed.run(json!({
+                    "state": "flow", "file": file, "status": status, "durationMs": duration_ms, "message": message,
+                }));
+            }
+            _ => {}
+        }
+        self.log.event(e)
+    }
+}
+
 impl Sink for FeedSink {
     fn event(&mut self, e: &Event) -> std::io::Result<()> {
         let f = &self.feed;
         match e {
-            Event::RunStarted { run, .. } => f.log(LogLevel::Info, None, &format!("session {run} started")),
+            Event::RunStarted { run, .. } => f.log(LogLevel::Info, None, &format!("{run} started")),
             Event::SetupStarted { command, .. } => {
                 f.log(LogLevel::Info, None, &format!("setup: {}", command.join(" ")));
             }
@@ -109,7 +146,7 @@ impl Sink for FeedSink {
                 }
                 f.log(level, app.as_deref(), &line);
             }
-            Event::RunFinished { .. } => f.log(LogLevel::Info, None, "session ended"),
+            Event::RunFinished { .. } => f.log(LogLevel::Info, None, "ended"),
             _ => {}
         }
         Ok(())

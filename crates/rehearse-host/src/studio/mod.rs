@@ -26,7 +26,7 @@ use rehearse_ports::events::Failure;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 use feed::Feed;
 
@@ -41,6 +41,17 @@ pub trait Bench: Send + Sync {
     fn read(&self, path: &str) -> Result<Option<String>, String>;
     /// Writes a flow file, under the same rules.
     fn write(&self, path: &str, text: &str) -> Result<(), String>;
+    /// The steps files there are, which flows call with `flow:`.
+    fn shared(&self) -> Vec<String>;
+    /// Gives a flow file another place, under the same rules, over no other.
+    fn rename(&self, from: &str, to: &str) -> Result<(), String>;
+    /// Deletes a flow file.
+    fn delete(&self, path: &str) -> Result<(), String>;
+    /// Keeps a secret for the sessions and runs of this Studio, as `--var` would: in memory, and masked.
+    fn keep(&self, name: &str, value: &str);
+    /// Runs flows from a fresh start, as `rehearse test` does, with `feed` hearing too,
+    /// until they are done or `cancel` turns true.
+    async fn run(&self, paths: &[String], feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String>;
     /// What is wrong with a flow.
     fn check(&self, text: &str) -> Vec<Problem>;
     /// Why `Run all` would not run a flow in the environment chosen, by its tags, when it would not.
@@ -71,6 +82,18 @@ pub trait Bench: Send + Sync {
     fn flaky_steps(&self) -> Value;
     /// The model the workspace names.
     fn ai(&self) -> Option<AiSpec>;
+}
+
+/// What a run of several flows came to.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ran {
+    /// Its folder in the results.
+    pub run: String,
+    pub passed: usize,
+    pub failed: usize,
+    /// What its flows' tags left out, a line each.
+    pub left_out: Vec<String>,
 }
 
 /// The environments there are to choose from.
@@ -108,6 +131,13 @@ pub struct Problem {
     pub message: String,
 }
 
+impl Problem {
+    /// One with no place of its own.
+    pub fn of(message: String) -> Problem {
+        Problem { line: None, step: None, message }
+    }
+}
+
 /// What the session is doing.
 #[derive(Debug, Clone, Default)]
 enum State {
@@ -137,6 +167,8 @@ struct Studio {
     changing: Mutex<()>,
     feed: Feed,
     agent: agent::Agent,
+    /// Flows being run, and what stops them.
+    running: std::sync::Mutex<Option<watch::Sender<bool>>>,
     token: String,
     /// `127.0.0.1:<port>`, as the page's requests name it.
     host: String,
@@ -167,6 +199,44 @@ impl Studio {
             State::Running { session, .. } if session.is_alive() => Ok(session),
             _ => Err(crate::fail(rehearse_protocol::ErrorCode::NotConnected, "no session is running")),
         }
+    }
+
+    fn runs(&self) -> bool {
+        self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
+    }
+
+    /// Stops the flows being run, after the step they are at.
+    fn stop_run(&self) {
+        if let Some(stop) = &*self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+            let _ = stop.send(true);
+        }
+    }
+
+    /// Runs flows, as one after another from a fresh start: the session holding the
+    /// same apps ends first. What comes of it goes to the feed.
+    fn run(self: &Arc<Self>, paths: Vec<String>) -> Result<(), &'static str> {
+        let cancel = {
+            let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if running.is_some() {
+                return Err("flows are being run already");
+            }
+            let (stop, cancel) = watch::channel(false);
+            *running = Some(stop);
+            cancel
+        };
+        let studio = self.clone();
+        tokio::spawn(async move {
+            let _one = studio.changing.lock().await;
+            studio.end().await;
+            studio.feed.run(serde_json::json!({ "state": "started" }));
+            let ran = studio.bench.run(&paths, studio.feed.run_sink(), cancel).await;
+            *studio.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            studio.feed.run(match ran {
+                Ok(r) => serde_json::json!({ "state": "done", "ran": r }),
+                Err(e) => serde_json::json!({ "state": "failed", "message": e }),
+            });
+        });
+        Ok(())
     }
 
     /// Ends the session there is, if any, and waits until everything is put back.
@@ -238,6 +308,7 @@ impl Server {
             changing: Mutex::new(()),
             feed: Feed::new(),
             agent: agent::Agent::default(),
+            running: Default::default(),
             token: bytes.iter().map(|b| format!("{b:02x}")).collect(),
             host: listener.local_addr()?.to_string(),
         };
@@ -272,6 +343,7 @@ impl Server {
                 }
             }
         }
+        studio.stop_run();
         // A session still starting is let start, so that ending it puts back what it changed.
         let _one = studio.changing.lock().await;
         studio.end().await;

@@ -9,10 +9,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{AiSpec, Flow, Workspace};
-use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Server};
-use rehearse_ports::Sink;
+use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Ran, Server};
 use rehearse_ports::events::Failure;
 use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
+use rehearse_ports::{Event, Sink};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -25,6 +25,7 @@ struct Desk {
     device: Mutex<Option<Arc<FakeDevice>>>,
     ai: Option<AiSpec>,
     in_prod: AtomicBool,
+    kept: Mutex<Vec<(String, String)>>,
 }
 
 impl Desk {
@@ -47,6 +48,31 @@ impl Bench for Desk {
     }
     fn write(&self, path: &str, text: &str) -> Result<(), String> {
         std::fs::write(self.dir.path().join(path), text).map_err(|e| e.to_string())
+    }
+    fn shared(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        std::fs::rename(self.dir.path().join(from), self.dir.path().join(to)).map_err(|e| e.to_string())
+    }
+    fn delete(&self, path: &str) -> Result<(), String> {
+        std::fs::remove_file(self.dir.path().join(path)).map_err(|e| e.to_string())
+    }
+    fn keep(&self, name: &str, value: &str) {
+        self.kept.lock().unwrap().push((name.into(), value.into()));
+    }
+    async fn run(
+        &self,
+        paths: &[String],
+        mut feed: Box<dyn Sink>,
+        mut cancel: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<Ran, String> {
+        let (name, file) = ("x".to_string(), paths[0].clone());
+        feed.event(&Event::FlowStarted { flow: 1, name, file, time: String::new(), properties: Default::default() })
+            .unwrap();
+        // Until it is stopped, as a long one would go on.
+        let _ = cancel.wait_for(|c| *c).await;
+        Ok(Ran { run: "r".into(), passed: 0, failed: 1, left_out: Vec::new() })
     }
     fn check(&self, text: &str) -> Vec<Problem> {
         Flow::from_yaml(text)
@@ -166,7 +192,13 @@ impl Page {
     async fn open(ai: Option<AiSpec>) -> Page {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.yaml"), FLOW).unwrap();
-        let desk = Arc::new(Desk { dir, device: Mutex::new(None), ai, in_prod: AtomicBool::new(false) });
+        let desk = Arc::new(Desk {
+            dir,
+            device: Mutex::new(None),
+            ai,
+            in_prod: AtomicBool::new(false),
+            kept: Mutex::default(),
+        });
         let server = Server::bind(desk.clone()).await.unwrap();
         let url = server.url();
         let (host, token) = url.strip_prefix("http://").unwrap().split_once("/#token=").unwrap();
@@ -382,6 +414,60 @@ async fn an_environment_is_switched_and_keeps_its_rules() {
     assert_eq!(goal.status, 409);
     assert!(goal.json()["message"].as_str().unwrap().contains("agents: false"), "{}", goal.body);
     assert!(asked.lock().unwrap().is_empty(), "the model was not even asked");
+    p.close().await;
+}
+
+#[tokio::test]
+async fn a_password_typed_is_kept_under_a_name_and_shown_nowhere() {
+    let p = Page::open(None).await;
+    p.started().await;
+    let keep = |name: &str, value: &str| p.ask("PUT", "/api/secret", json!({ "name": name, "value": value }));
+    assert_eq!(keep("not a name", "x").await.status, 400);
+    assert_eq!(keep("pin", "1234").await.status, 200);
+    assert_eq!(*p.desk.kept.lock().unwrap(), [("pin".to_string(), "1234".to_string())]);
+    let typed = p.ask("POST", "/api/step", json!({ "step": { "setText": { "id": "pin", "to": "${pin}" } } })).await;
+    assert_eq!(typed.json()["status"], "passed", "{}", typed.body);
+    assert_eq!(typed.json()["written"]["setText"]["to"], "${pin}");
+    assert_eq!(p.ask("GET", "/api/vars", Value::Null).await.json()["pin"], "***");
+    let signed = p.ask("POST", "/api/step", json!({ "step": "tap: { id: signIn }" })).await;
+    assert_eq!(signed.json()["status"], "passed");
+    let seen = p.ask("POST", "/api/step", json!({ "step": "see: { text: Welcome back }" })).await;
+    assert_eq!(seen.json()["status"], "passed", "the value itself was typed");
+    p.close().await;
+}
+
+#[tokio::test]
+async fn flows_are_renamed_deleted_and_run_together() {
+    let p = Page::open(None).await;
+    p.started().await;
+    let read = p.ask("GET", "/api/flow?path=a.yaml", Value::Null).await.json();
+    let renamed = p.ask("POST", "/api/flow/rename", json!({ "from": "a.yaml", "to": "b.yaml" })).await;
+    assert_eq!(renamed.status, 200, "{}", renamed.body);
+
+    // The session ends first: it holds the same apps.
+    let run = p.ask("POST", "/api/run", json!({ "paths": ["b.yaml"] })).await;
+    assert_eq!(run.status, 200, "{}", run.body);
+    let info = p.ask("GET", "/api/info", Value::Null).await.json();
+    assert_eq!(info["running"], true);
+    assert_eq!(p.ask("POST", "/api/run", json!({ "paths": ["b.yaml"] })).await.status, 409, "one at a time");
+    let start = p.ask("POST", "/api/session", json!({ "path": "b.yaml", "yaml": FLOW })).await;
+    assert_eq!(start.status, 400, "{}", start.body);
+    p.ask("DELETE", "/api/run", Value::Null).await;
+    for _ in 0..100 {
+        if p.ask("GET", "/api/info", Value::Null).await.json()["running"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let info = p.ask("GET", "/api/info", Value::Null).await.json();
+    assert_eq!((&info["running"], &info["session"]["state"]), (&json!(false), &json!("none")));
+
+    let version = read["version"].as_str().unwrap();
+    assert_eq!(p.ask("DELETE", "/api/flow?path=b.yaml&version=old", Value::Null).await.status, 409);
+    assert_eq!(p.ask("DELETE", &format!("/api/flow?path=b.yaml&version={version}"), Value::Null).await.status, 200);
+    assert!(!p.desk.dir.path().join("b.yaml").exists());
+    let step = p.ask("POST", "/api/step/read", json!({ "yaml": "tap: { id: a }\ntimeout: 5s" })).await.json();
+    assert_eq!(step, json!({ "tap": { "id": "a" }, "timeout": "5s" }));
     p.close().await;
 }
 

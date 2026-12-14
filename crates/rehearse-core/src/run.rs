@@ -69,6 +69,8 @@ pub(crate) struct FlowRun<'r> {
     pub app_error: Option<String>,
     /// Ports of this machine opened to each device, to close at the end.
     pub opened: Vec<(Arc<dyn Device>, Vec<u16>)>,
+    /// Variables a client keeps as secrets, beside the workspace's `secrets:`.
+    pub kept: std::collections::BTreeSet<String>,
     /// The flow's apps, with the variables in where their builds are put in.
     pub specs: BTreeMap<String, AppSpec>,
     /// The flow's own device (its first app's), once chosen.
@@ -204,6 +206,7 @@ impl<'r> FlowRun<'r> {
             slug: slug(index, &flow.name),
             platform: String::new(),
             opened: Vec::new(),
+            kept: Default::default(),
             specs: BTreeMap::new(),
             device: None,
             placement: None,
@@ -397,7 +400,13 @@ impl FlowRun<'_> {
         // Empty with none, so a flow can ask in any workspace.
         self.vars.set_given("environment", self.opts.workspace.chosen.as_ref().map_or("", |c| c.name.as_str()));
         let ws = &self.opts.workspace;
-        for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()) {
+        // What the run was given wins, and stands in for what a file's value would be made of: one
+        // written `${env.NAME}` needs no such variable then.
+        let given = &self.opts.vars;
+        for (k, v) in given {
+            self.vars.set(k, serde_json::Value::String(v.clone()));
+        }
+        for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()).filter(|(k, _)| !given.contains_key(*k)) {
             let value = match v {
                 serde_yaml_ng::Value::String(s) => {
                     serde_json::Value::String(self.vars.resolve(&rehearse_flow::Text(s.clone())).map_err(bad)?)
@@ -405,9 +414,6 @@ impl FlowRun<'_> {
                 other => vars::from_yaml(other),
             };
             self.vars.set(k, value);
-        }
-        for (k, v) in &self.opts.vars {
-            self.vars.set(k, serde_json::Value::String(v.clone()));
         }
         for s in &ws.secrets {
             let value = match s.strip_prefix("env.") {
@@ -437,7 +443,7 @@ impl FlowRun<'_> {
         if !self.captured.iter().any(|c| c == name) {
             self.captured.push(name.to_string());
         }
-        if self.opts.workspace.secrets.iter().any(|s| s == name) {
+        if self.kept.contains(name) || self.opts.workspace.secrets.iter().any(|s| s == name) {
             self.bus.add_secret(&vars::to_text(&value));
         }
         self.vars.set(name, value);
