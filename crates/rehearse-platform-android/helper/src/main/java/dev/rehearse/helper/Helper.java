@@ -211,9 +211,18 @@ public class Helper extends Instrumentation {
         return c == null ? "" : c.toString();
     }
 
+    /** One finger's event. Said to be a finger: to a touch of no known kind, Flutter shows no Paste menu. */
     private void inject(int action, long down, long at, float x, float y) {
-        MotionEvent e = MotionEvent.obtain(down, at, action, x, y, 0);
-        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        MotionEvent.PointerProperties finger = new MotionEvent.PointerProperties();
+        finger.id = 0;
+        finger.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords place = new MotionEvent.PointerCoords();
+        place.x = x;
+        place.y = y;
+        place.pressure = 1;
+        place.size = 1;
+        MotionEvent e = MotionEvent.obtain(down, at, action, 1, new MotionEvent.PointerProperties[] {finger},
+                new MotionEvent.PointerCoords[] {place}, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         ui.injectInputEvent(e, true);
         e.recycle();
     }
