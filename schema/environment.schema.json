@@ -1,0 +1,36 @@
+{
+  "$id": "https://github.com/hannyprastya/rehearse/schema/environment.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "agents": {
+      "description": "Whether an agent may take steps here; true when not given",
+      "type": "boolean"
+    },
+    "tags": {
+      "additionalProperties": false,
+      "description": "Which flows run, by their tags",
+      "properties": {
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "vars": {
+      "description": "Over the workspace's own, by name",
+      "type": "object"
+    }
+  },
+  "title": "Rehearse environment (rehearse.<name>.yaml)",
+  "type": "object"
+}

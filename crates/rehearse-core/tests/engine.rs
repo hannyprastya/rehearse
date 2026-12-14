@@ -1985,3 +1985,34 @@ async fn ai_steps_ask_an_openai_compatible_server_on_this_machine_with_no_key() 
         req["messages"][1]["content"][0]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,")
     );
 }
+
+// Environments.
+
+#[tokio::test]
+async fn a_build_and_its_secrets_are_the_environments() {
+    let ws = "vars: { exe: shared.exe }\nsecrets: [pin]\nenvironments:\n  dev: { vars: { exe: dev.exe, pin: \"1234\" } }\n  stg: { vars: { exe: stg.exe, pin: \"0000\" } }\n";
+    let yaml = "name: x\napp: { windows: \"${exe}\" }\nsteps:\n  - setText: { id: pin, to: \"${pin}\" }\n  - tap: { id: signIn }\n  - see: { text: Welcome back }\n    when: ${rehearse.environment == 'dev'}\n";
+    for (name, exe, pin) in [("dev", "clear dev.exe", "1234"), ("stg", "clear stg.exe", "0000")] {
+        let r = rig();
+        let mut o = options();
+        o.workspace = Workspace::from_yaml(ws).unwrap().in_environment(name).unwrap();
+        let c = run(&r, yaml, &o).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{name}: {}", c.failure_message());
+        assert_eq!(r.device.log()[0], exe);
+        assert!(
+            matches!(&c.events()[0], Event::RunStarted { environment: Some(e), .. } if e == name),
+            "{:?}",
+            c.events()[0]
+        );
+        let said = format!("{:?}", c.events());
+        assert!(!said.contains(pin), "{name}: a secret of the environment's is masked");
+    }
+}
+
+#[tokio::test]
+async fn a_build_named_by_a_variable_nobody_gave_starts_nothing() {
+    let r = rig();
+    let c = run(&r, "name: x\napp: { windows: \"${exe}\" }\nsteps:\n  - wait: 1ms\n", &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    assert!(r.device.log().is_empty(), "{:?}", r.device.log());
+}

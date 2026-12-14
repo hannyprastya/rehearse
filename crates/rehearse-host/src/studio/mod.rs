@@ -43,12 +43,21 @@ pub trait Bench: Send + Sync {
     fn write(&self, path: &str, text: &str) -> Result<(), String>;
     /// What is wrong with a flow.
     fn check(&self, text: &str) -> Vec<Problem>;
-    /// The workspace's own file: its name for a person, and its text; `None` when there is none yet.
-    fn workspace(&self) -> Result<(String, Option<String>), String>;
-    /// What is wrong with a workspace file's text.
-    fn check_workspace(&self, text: &str) -> Vec<Problem>;
-    /// Writes the workspace's file, and goes by it from then on. Refuses one that can't be read.
-    fn write_workspace(&self, text: &str) -> Result<(), String>;
+    /// Why `Run all` would not run a flow in the environment chosen, by its tags, when it would not.
+    fn leaves_out(&self, text: &str) -> Option<String>;
+    /// The workspace's environments, as they are written now, and the one chosen.
+    fn environments(&self) -> Environments;
+    /// Sessions start in this one from now on.
+    fn choose_environment(&self, name: &str) -> Result<(), String>;
+    /// The files the workspace is written in: its own first, there or not yet, then its environments'.
+    fn workspace_files(&self) -> Vec<String>;
+    /// One of those files' text; `None` when there is none yet. An error for any other name than
+    /// the workspace's and those its environments' files can have.
+    fn workspace(&self, file: &str) -> Result<Option<String>, String>;
+    /// What is wrong with such a file's text.
+    fn check_workspace(&self, file: &str, text: &str) -> Vec<Problem>;
+    /// Writes one, and goes by it from then on. Refuses a text that can't be read.
+    fn write_workspace(&self, file: &str, text: &str) -> Result<(), String>;
     /// Starts a session from a flow's text as it stands in the editor, saved or not,
     /// with `feed` hearing its events beside the results.
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure>;
@@ -62,6 +71,24 @@ pub trait Bench: Send + Sync {
     fn flaky_steps(&self) -> Value;
     /// The model the workspace names.
     fn ai(&self) -> Option<AiSpec>;
+}
+
+/// The environments there are to choose from.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Environments {
+    pub all: Vec<Choice>,
+    /// The one sessions start in; none when there are several and none was chosen.
+    pub chosen: Option<String>,
+}
+
+/// One of them.
+#[derive(Debug, Clone, Serialize)]
+pub struct Choice {
+    pub name: String,
+    /// Whether an agent may take steps there.
+    pub agents: bool,
+    /// The file of its own it has, when it is not in the workspace's.
+    pub file: Option<String>,
 }
 
 /// A session started, and where its results go.

@@ -38,8 +38,18 @@ pub struct Opened {
 /// What the server needs from the binary.
 #[async_trait]
 pub trait Workbench: Send + Sync {
-    /// Flows from files or folders (relative to the workspace), with tags chosen.
-    fn read_flows(&self, paths: &[String], tags: &[String]) -> Result<Vec<FlowSource>, String>;
+    /// Flows from files or folders (relative to the workspace), whatever their tags.
+    fn read_flows(&self, paths: &[String]) -> Result<Vec<FlowSource>, String>;
+    /// Those of them to run, as the environment's tags and these say, and a line on each left out.
+    fn flows_to_run(&self, paths: &[String], tags: &[String]) -> Result<(Vec<FlowSource>, Vec<String>), String>;
+    /// Why a flow given in a call would not run here, when it would not.
+    fn leaves_out(&self, _flow: &rehearse_flow::Flow) -> Option<String> {
+        None
+    }
+    /// Whether an agent may act in this environment: with false it may look, and run the workspace's own flows.
+    fn agents(&self) -> bool {
+        true
+    }
     /// An engine that can run these flows, and a new run's options and results.
     async fn open_run(&self, flows: &[FlowSource], platform: Option<String>) -> Result<Opened, String>;
     /// What there is to run on, one line each.

@@ -381,7 +381,7 @@ fn schemas(write: bool) -> Result<()> {
     let dir = root().join("schema");
     std::fs::create_dir_all(&dir)?;
     let mut stale = Vec::new();
-    for which in ["flow", "steps", "workspace"] {
+    for which in ["flow", "steps", "workspace", "environment"] {
         let out = Command::new(&exe).args(["schema", which]).output()?;
         if !out.status.success() {
             bail!("rehearse schema {which} failed");

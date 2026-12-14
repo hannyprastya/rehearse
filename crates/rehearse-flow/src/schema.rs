@@ -474,13 +474,46 @@ pub fn workspace() -> Value {
             "screenshots": { "enum": ["all", "failures", "none"] },
             "continueOnFailure": { "type": "boolean" },
             "failOnAppError": { "type": "boolean" },
-            "includeTags": strings(),
-            "excludeTags": strings(),
+            "tags": tag_filter(),
+            "environment": text("The environment used when none is asked for"),
+            "environments": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$" }, "additionalProperties": environment_body(), "description": "Where the flows run, and what differs there; one may have a file of its own instead, rehearse.<name>.yaml" },
             "platform": { "enum": Workspace::PLATFORMS }
         },
         "additionalProperties": false,
         "$defs": defs()
     })
+}
+
+/// Which flows run, by their tags.
+fn tag_filter() -> Value {
+    json!({
+        "type": "object",
+        "description": "Which flows run, by their tags",
+        "properties": { "include": strings(), "exclude": strings() },
+        "additionalProperties": false
+    })
+}
+
+/// What differs in one environment.
+fn environment_body() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "vars": { "type": "object", "description": "Over the workspace's own, by name" },
+            "tags": tag_filter(),
+            "agents": { "type": "boolean", "description": "Whether an agent may take steps here; true when not given" }
+        },
+        "additionalProperties": false
+    })
+}
+
+/// An environment's own file, `rehearse.<name>.yaml`.
+pub fn environment() -> Value {
+    let mut s = environment_body();
+    s["$schema"] = DRAFT.into();
+    s["$id"] = "https://github.com/hannyprastya/rehearse/schema/environment.schema.json".into();
+    s["title"] = "Rehearse environment (rehearse.<name>.yaml)".into();
+    s
 }
 
 /// A flow's `guide:`, or the workspace's: a title and an opening, and how its video looks.

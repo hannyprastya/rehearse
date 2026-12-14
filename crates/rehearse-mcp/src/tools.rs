@@ -113,6 +113,9 @@ fn starts_programs(flow: &Flow) -> bool {
 const REFUSED: &str = "this flow starts programs (`setup:` or `run`), and the server takes those only from flow files on disk: \
 save it as a file and pass `flow`/`path`, or start `rehearse mcp` with --allow-commands";
 
+const LOOK_ONLY: &str = "this environment has `agents: false`: you can look, and run the workspace's own flows by `path`, \
+but not a flow given in a call";
+
 impl Server {
     pub fn new(bench: Arc<dyn Workbench>, allow_commands: bool) -> Self {
         Server { bench, allow_commands, session: Mutex::new(None) }
@@ -161,11 +164,12 @@ impl Server {
 
     async fn start(&self, args: &Value) -> Value {
         let source = match (arg(args, "flow"), arg(args, "yaml")) {
-            (Some(path), _) => match self.bench.read_flows(&[path.to_string()], &[]) {
+            (Some(path), _) => match self.bench.read_flows(&[path.to_string()]) {
                 Ok(mut f) if f.len() == 1 => f.remove(0),
                 Ok(f) => return failed(format!("`{path}` holds {} flows: name one file", f.len())),
                 Err(e) => return failed(e),
             },
+            (None, Some(_)) if !self.bench.agents() => return failed(LOOK_ONLY),
             (None, Some(yaml)) => match flow_from_yaml(&*self.bench, yaml) {
                 Err(e) => return failed(e),
                 Ok(flow) if starts_programs(&flow) && !self.allow_commands => return failed(REFUSED),
@@ -235,6 +239,9 @@ impl Server {
         if let Some(a) = arg(args, "app") {
             step.on = Some(a.to_string());
         }
+        if let Err(f) = s.agents() {
+            return failed(f.message);
+        }
         match s.step(step).await {
             Err(f) => failed(f.message),
             Ok(r) => {
@@ -272,7 +279,7 @@ impl Server {
 
     fn check(&self, args: &Value) -> Value {
         match (arg(args, "path"), arg(args, "yaml")) {
-            (Some(p), _) => match self.bench.read_flows(&[p.to_string()], &[]) {
+            (Some(p), _) => match self.bench.read_flows(&[p.to_string()]) {
                 Ok(f) => text(format!("{} flow{} read: no problems", f.len(), if f.len() == 1 { "" } else { "s" })),
                 Err(e) => failed(e),
             },
@@ -290,22 +297,30 @@ impl Server {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect())
             .unwrap_or_default();
+        let mut left_out = Vec::new();
         let flows = match arg(args, "yaml") {
+            Some(_) if !self.bench.agents() => return failed(LOOK_ONLY),
             Some(y) => match flow_from_yaml(&*self.bench, y) {
                 Err(e) => return failed(e),
                 Ok(flow) if starts_programs(&flow) && !self.allow_commands => return failed(REFUSED),
-                Ok(flow) => vec![FlowSource { file: "(given in the call)".into(), flow }],
+                Ok(flow) => match self.bench.leaves_out(&flow) {
+                    Some(why) => return failed(format!("this flow does not run here: {why}")),
+                    None => vec![FlowSource { file: "(given in the call)".into(), flow }],
+                },
             },
             None => {
                 let paths: Vec<String> = arg(args, "path").map(|p| vec![p.to_string()]).unwrap_or_default();
-                match self.bench.read_flows(&paths, &tags) {
-                    Ok(f) if f.is_empty() => return failed("no flows to run"),
-                    Ok(f) => f,
+                match self.bench.flows_to_run(&paths, &tags) {
+                    Ok((f, said)) if f.is_empty() => return failed(format!("no flows to run\n{}", said.join("\n"))),
+                    Ok((f, said)) => {
+                        left_out = said;
+                        f
+                    }
                     Err(e) => return failed(e),
                 }
             }
         };
-        let mut said = String::new();
+        let mut said: String = left_out.iter().map(|l| format!("{l}\n")).collect();
         if let Some(h) = self.session.lock().await.take() {
             h.session.stop().await;
             said.push_str("The session was stopped first, so the flows start fresh.\n");

@@ -69,6 +69,8 @@ pub(crate) struct FlowRun<'r> {
     pub app_error: Option<String>,
     /// Ports of this machine opened to each device, to close at the end.
     pub opened: Vec<(Arc<dyn Device>, Vec<u16>)>,
+    /// The flow's apps, with the variables in where their builds are put in.
+    pub specs: BTreeMap<String, AppSpec>,
     /// The flow's own device (its first app's), once chosen.
     pub device: Option<Arc<dyn Device>>,
     /// Where each app runs, once chosen.
@@ -202,6 +204,7 @@ impl<'r> FlowRun<'r> {
             slug: slug(index, &flow.name),
             platform: String::new(),
             opened: Vec::new(),
+            specs: BTreeMap::new(),
             device: None,
             placement: None,
             file: String::new(),
@@ -230,6 +233,7 @@ impl FlowRun<'_> {
     pub(crate) async fn prepare(&mut self, file: &str) -> Result<(), Failure> {
         self.file = file.to_string();
         self.set_variables(file)?;
+        self.resolve_apps()?;
         let placement = self.place()?;
         // The flow's own device: its first app's, which `${rehearse.platform}` names.
         let first = self.flow.all_apps().into_keys().next().unwrap_or_default();
@@ -390,6 +394,8 @@ impl FlowRun<'_> {
         if let Some(l) = &self.opts.locale {
             self.vars.set_given("locale", l);
         }
+        // Empty with none, so a flow can ask in any workspace.
+        self.vars.set_given("environment", self.opts.workspace.chosen.as_ref().map_or("", |c| c.name.as_str()));
         let ws = &self.opts.workspace;
         for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()) {
             let value = match v {
@@ -411,6 +417,17 @@ impl FlowRun<'_> {
             if let Some(v) = value {
                 self.bus.add_secret(&v);
             }
+        }
+        Ok(())
+    }
+
+    /// Where each app's build is, in this run's environment.
+    fn resolve_apps(&mut self) -> Result<(), Failure> {
+        for (name, spec) in self.flow.all_apps() {
+            let here = spec
+                .resolved(|s| self.vars.resolve(&rehearse_flow::Text(s.to_string())))
+                .map_err(|e| fail(ErrorCode::ScriptError, format!("app `{name}`: {e}")))?;
+            self.specs.insert(name, here);
         }
         Ok(())
     }
@@ -493,8 +510,7 @@ impl FlowRun<'_> {
     }
 
     async fn launch_apps(&mut self) -> Result<(), Failure> {
-        let apps: Vec<(String, AppSpec)> = self.flow.all_apps().into_iter().map(|(k, v)| (k, v.clone())).collect();
-        for (name, spec) in apps {
+        for (name, spec) in self.specs.clone() {
             let args = self.resolve_all(&spec.args)?;
             let device = self.device_of(&name)?;
             self.launch_one(&device, &name, &spec, !spec.keep_state, args).await?;

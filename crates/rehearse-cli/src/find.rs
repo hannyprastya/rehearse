@@ -9,7 +9,17 @@ use rehearse_flow::Workspace;
 pub const SKIP: &[&str] = &[".git", "target", "node_modules", "build", ".dart_tool", "rehearse-results"];
 
 fn is_flow_file(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e == "yaml" || e == "yml") && p.file_name().is_none_or(|n| n != Workspace::FILE)
+    p.extension().is_some_and(|e| e == "yaml" || e == "yml")
+        && !p.file_name().is_some_and(|n| is_workspace_name(&n.to_string_lossy()))
+}
+
+/// Whether a file is named as the workspace's is, or as one of its environments': `rehearse.yaml`, `rehearse.stg.yaml`.
+pub fn is_workspace_name(name: &str) -> bool {
+    name == Workspace::FILE
+        || name
+            .strip_prefix("rehearse.")
+            .and_then(|r| r.strip_suffix(".yaml").or_else(|| r.strip_suffix(".yml")))
+            .is_some_and(|env| !env.is_empty() && !env.contains('.'))
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {

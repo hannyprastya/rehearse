@@ -57,11 +57,12 @@ pub(crate) fn render(doc: &RunDoc) -> String {
         doc.passed, doc.failed
     ));
     s.push_str(&format!(
-        "<h1>{} passed, {} failed</h1><p>Run {} on {}, {}. Rehearse {}. Random data from seed <code>{}</code>: <code>--seed {}</code> makes it again.</p>",
+        "<h1>{} passed, {} failed</h1><p>Run {} on {}{}, {}. Rehearse {}. Random data from seed <code>{}</code>: <code>--seed {}</code> makes it again.</p>",
         doc.passed,
         doc.failed,
         esc(&doc.run),
         esc(&doc.platform),
+        doc.environment.as_deref().map(|e| format!(", in {}", esc(e))).unwrap_or_default(),
         esc(&doc.time),
         esc(&doc.rehearse),
         doc.seed,

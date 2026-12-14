@@ -27,7 +27,7 @@ import {
   type ImperativePanelHandle,
 } from "react-resizable-panels";
 import { connect, type StudioClient } from "./api/client";
-import { LeaveUnsaved, NewFlow } from "./components/Dialogs";
+import { LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhileRunning } from "./components/Dialogs";
 import { FlowEditor } from "./components/FlowEditor";
 import { HistoryView } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
@@ -68,6 +68,9 @@ export function App() {
   );
 }
 
+/** The menu's own last entry: no environment can have this name. */
+const ADD = "+";
+
 type Pane = "screen" | "editor" | "workbench";
 
 function Desk({ client }: { client: StudioClient }) {
@@ -80,6 +83,9 @@ function Desk({ client }: { client: StudioClient }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [addingEnvironment, setAddingEnvironment] = useState(false);
+  /** The environment to switch to, once the person agrees to stop what runs. */
+  const [switching, setSwitching] = useState<string | null>(null);
   /** What to do once the person agrees to lose what is not saved. */
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
 
@@ -106,7 +112,7 @@ function Desk({ client }: { client: StudioClient }) {
 
   // Saved wherever the cursor is, not only in the editor.
   const save = useRef(studio.save);
-  save.current = view === "settings" ? (workspace.problems.length === 0 ? workspace.save : () => {}) : studio.save;
+  save.current = view === "settings" ? (workspace.canSave ? workspace.save : () => {}) : studio.save;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s" && !e.defaultPrevented) {
@@ -127,6 +133,12 @@ function Desk({ client }: { client: StudioClient }) {
       void studio.open(p);
       setView("studio");
     });
+
+  const { all: environments, chosen } = studio.environments;
+  function pickEnvironment(name: string) {
+    if (studio.busy && session.state === "running") setSwitching(name);
+    else studio.switchTo(name);
+  }
 
   const flows = studio.info?.flows ?? [];
   const listed = path !== null && !flows.includes(path) ? [...flows, path] : flows;
@@ -184,7 +196,9 @@ function Desk({ client }: { client: StudioClient }) {
           </div>
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border px-3.5 py-2.5 text-xs">
             <span className="truncate text-muted-foreground" title={"flow" in session ? session.flow : undefined}>
-              {session.state === "running" ? `Running on ${session.platform}` : "App not running"}
+              {session.state === "running"
+                ? `Running on ${session.environment ? `${session.environment}, ` : ""}${session.platform}`
+                : "App not running"}
             </span>
             {client.demo ? (
               <Badge variant="warning">Demo, not real</Badge>
@@ -211,6 +225,30 @@ function Desk({ client }: { client: StudioClient }) {
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {environments.length > 0 && (
+              <select
+                aria-label="Environment"
+                title="Where the app runs: switching starts it again there"
+                value={chosen ?? ""}
+                disabled={session.state === "starting"}
+                onChange={(e) => {
+                  if (e.target.value === ADD) setAddingEnvironment(true);
+                  else pickEnvironment(e.target.value);
+                }}
+                className={cn(
+                  "h-7 cursor-pointer rounded-md border border-input bg-card px-2 text-xs font-medium disabled:opacity-60",
+                  chosen === null && "border-amber-500 text-amber-700 dark:text-amber-300",
+                )}
+              >
+                {chosen === null && <option value="">Choose environment</option>}
+                {environments.map((e) => (
+                  <option key={e.name} value={e.name}>
+                    {e.name}
+                  </option>
+                ))}
+                <option value={ADD}>Add environment…</option>
+              </select>
+            )}
             {view === "studio" && (
               <>
                 {studio.runInProgress ? (
@@ -220,9 +258,9 @@ function Desk({ client }: { client: StudioClient }) {
                 ) : (
                   <Button
                     size="sm"
-                    disabled={studio.busy || studio.steps.length === 0}
+                    disabled={studio.busy || studio.steps.length === 0 || studio.leftOut !== null}
                     onClick={() => studio.runTo(studio.steps.length - 1)}
-                    title="Start afresh, and run every step"
+                    title={studio.leftOut ?? "Start afresh, and run every step"}
                   >
                     <Play className="h-3 w-3" /> Run all
                   </Button>
@@ -265,6 +303,7 @@ function Desk({ client }: { client: StudioClient }) {
               setView("studio");
               studio.start();
             }}
+            onNewEnvironment={() => setAddingEnvironment(true)}
           />
         ) : view === "runs" ? (
           <HistoryView client={client} flows={flows} onOpenFlow={openFlow} />
@@ -336,6 +375,28 @@ function Desk({ client }: { client: StudioClient }) {
             setCreating(false);
             setView("studio");
             studio.createFlow(name, file);
+          }}
+        />
+      )}
+      {addingEnvironment && (
+        <NewEnvironment
+          taken={environments.map((e) => e.name)}
+          own={environments.length === 0 ? null : environments.some((e) => e.file !== null)}
+          onClose={() => setAddingEnvironment(false)}
+          onCreate={(name, own) => {
+            setAddingEnvironment(false);
+            setView("settings");
+            workspace.add(name, own);
+          }}
+        />
+      )}
+      {switching && (
+        <SwitchWhileRunning
+          name={switching}
+          onClose={() => setSwitching(null)}
+          onSwitch={() => {
+            setSwitching(null);
+            studio.switchTo(switching);
           }}
         />
       )}

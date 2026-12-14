@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Plus, RotateCcw, Save, Settings } from "lucide-react";
+import { Check, Plus, RotateCcw, Save } from "lucide-react";
 import { addSetting, hasKey } from "../flow/yaml";
+import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import type { WorkspaceEdit } from "../useWorkspace";
 import { Badge } from "./ui/badge";
@@ -16,6 +17,12 @@ const KNOWN: Record<string, { what: string; start: string }> = {
   },
   platform: { what: "Where flows run, when more than one place could", start: "platform: web" },
   vars: { what: "Values every flow can use, as ${server}", start: "vars:\n  server: http://localhost:8080" },
+  environments: {
+    what: "Where flows run, such as dev and stg, and what differs there. One can have a file of its own instead",
+    start: "environments:\n  dev:\n    vars:\n      site: https://example.com",
+  },
+  environment: { what: "The environment used when you don't choose one", start: "environment: dev" },
+  agents: { what: "Whether an AI agent may take steps here. With false it can only look", start: "agents: false" },
   env: {
     what: "The environment variables flows may read, as ${env.NAME}. Passwords and keys go there, not in this file",
     start: "env: [MY_PASSWORD]",
@@ -45,8 +52,7 @@ const KNOWN: Record<string, { what: string; start: string }> = {
   screenshots: { what: "When pictures are kept: all, failures or none", start: "screenshots: all" },
   name: { what: "The suite's name in reports", start: "name: my-app" },
   order: { what: "Flows that run first, by file name", start: "order: [sign-in]" },
-  includeTags: { what: "Run only flows with one of these tags", start: "includeTags: [smoke]" },
-  excludeTags: { what: "Leave out flows with any of these tags", start: "excludeTags: [slow]" },
+  tags: { what: "Which flows run, by their tags", start: "tags:\n  include: [smoke]\n  exclude: [slow]" },
   continueOnFailure: { what: "Go on to the next flow when one fails", start: "continueOnFailure: true" },
   failOnAppError: { what: "An error the app throws fails the step it came in", start: "failOnAppError: true" },
   output: { what: "Where results go", start: "output: rehearse-results" },
@@ -60,10 +66,11 @@ interface Props {
   dark: boolean;
   /** Starts the app afresh, where its screen can be seen. */
   onRestart: () => void;
+  onNewEnvironment: () => void;
 }
 
-export function SettingsView({ workspace, studio, dark, onRestart }: Props) {
-  const { file, text, problems, dirty } = workspace;
+export function SettingsView({ workspace, studio, dark, onRestart, onNewEnvironment }: Props) {
+  const { files, file, text, problems, dirtyFiles } = workspace;
   const [found, setFound] = useState<{ line: number } | null>(null);
   const { refresh } = workspace;
   useEffect(refresh, [refresh]);
@@ -72,8 +79,8 @@ export function SettingsView({ workspace, studio, dark, onRestart }: Props) {
   const settings = useMemo(() => {
     const order = Object.keys(KNOWN);
     const rank = (n: string) => (order.includes(n) ? order.indexOf(n) : order.length);
-    return [...(file?.settings ?? [])].sort((a, b) => rank(a.name) - rank(b.name));
-  }, [file]);
+    return [...workspace.settings].sort((a, b) => rank(a.name) - rank(b.name));
+  }, [workspace.settings]);
 
   function pick(name: string) {
     const r = addSetting(text, name, KNOWN[name]?.start ?? `${name}: `);
@@ -102,18 +109,33 @@ export function SettingsView({ workspace, studio, dark, onRestart }: Props) {
       <div className="grid min-h-0 flex-1 grid-cols-[1fr_minmax(18rem,36%)] gap-3">
         <Card className="flex flex-col overflow-hidden">
           <CardHeader className="shrink-0">
-            <CardTitle>
-              <Settings className="h-3.5 w-3.5 text-muted-foreground" />
-              {file?.path ?? "Settings"}
-              {file?.yaml === null && <Badge variant="outline">New file</Badge>}
-              {dirty && <Badge variant="warning">Not saved</Badge>}
-            </CardTitle>
-            <Button size="sm" disabled={!dirty || problems.length > 0} onClick={workspace.save}>
+            <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+              {files.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => workspace.open(f)}
+                  className={cn(
+                    "flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 font-mono text-sm",
+                    f === file ? "bg-accent font-medium" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {f}
+                  {dirtyFiles.includes(f) && <span title="Not saved" className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                </button>
+              ))}
+              <Button variant="ghost" size="sm" onClick={onNewEnvironment}>
+                <Plus className="h-3.5 w-3.5" /> Environment
+              </Button>
+              {workspace.fresh && <Badge variant="outline">New file</Badge>}
+            </div>
+            <Button size="sm" disabled={!workspace.canSave} onClick={workspace.save}>
               <Save className="h-3 w-3" /> Save
             </Button>
           </CardHeader>
           {file && (
             <YamlEditor
+              key={file}
               text={text}
               dark={dark}
               problems={placed}
@@ -133,7 +155,7 @@ export function SettingsView({ workspace, studio, dark, onRestart }: Props) {
               }}
               onChange={workspace.setText}
               onSave={() => {
-                if (problems.length === 0) workspace.save();
+                if (workspace.canSave) workspace.save();
               }}
             />
           )}
@@ -151,7 +173,7 @@ export function SettingsView({ workspace, studio, dark, onRestart }: Props) {
 
         <Card className="flex flex-col overflow-hidden">
           <CardHeader className="shrink-0">
-            <CardTitle>All settings</CardTitle>
+            <CardTitle>Settings for this file</CardTitle>
           </CardHeader>
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {settings.map((s) => {

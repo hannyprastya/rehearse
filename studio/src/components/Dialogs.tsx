@@ -94,3 +94,73 @@ export function LeaveUnsaved({ path, onClose, onLeave }: { path: string; onClose
     </Dialog>
   );
 }
+
+export function NewEnvironment({
+  taken,
+  own,
+  onClose,
+  onCreate,
+}: {
+  taken: string[];
+  /** Whether environments here have files of their own; `null` when there are none to go by. */
+  own: boolean | null;
+  onClose: () => void;
+  onCreate: (name: string, own: boolean) => void;
+}) {
+  const [name, setName] = useState("");
+  const [asked, setAsked] = useState(false);
+  const there = taken.includes(name);
+  const ready = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name) && !there;
+  return (
+    <Dialog title="New environment" onClose={onClose}>
+      <form
+        className="space-y-3 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) onCreate(name, own ?? asked);
+        }}
+      >
+        <label className="block space-y-1">
+          <span>Its name</span>
+          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="stg" />
+          {there && <span className="text-xs text-rose-600 dark:text-rose-400">There is one of that name.</span>}
+        </label>
+        {own === null && (
+          <fieldset className="space-y-1">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="radio" checked={!asked} onChange={() => setAsked(false)} /> In rehearse.yaml, with the rest
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="radio" checked={asked} onChange={() => setAsked(true)} /> In a file of its own, rehearse.
+              {name || "name"}.yaml
+            </label>
+          </fieldset>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!ready}>
+            Continue
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function SwitchWhileRunning({ name, onClose, onSwitch }: { name: string; onClose: () => void; onSwitch: () => void }) {
+  return (
+    <Dialog title={`Switch to ${name} now?`} onClose={onClose}>
+      <div className="mb-4 text-sm text-muted-foreground">
+        Steps are running. They stop where they are, and the app starts again in {name}.
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" autoFocus onClick={onClose}>
+          Stay
+        </Button>
+        <Button onClick={onSwitch}>Switch</Button>
+      </div>
+    </Dialog>
+  );
+}

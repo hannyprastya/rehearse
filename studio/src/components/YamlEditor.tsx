@@ -1,7 +1,7 @@
 /** The YAML editor: a flow's, and the workspace file's. */
 import { useEffect, useRef } from "react";
 import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { yaml as yamlLang } from "@codemirror/lang-yaml";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
@@ -98,6 +98,9 @@ export function YamlEditor(props: Props) {
         keymap.of([
           ...defaultKeymap,
           ...historyKeymap,
+          // With Control too on a Mac, where the keymap above has only Command.
+          { key: "Ctrl-z", run: undo, shift: redo },
+          { key: "Ctrl-y", run: redo },
           indentWithTab,
           {
             key: "Mod-s",
@@ -121,6 +124,24 @@ export function YamlEditor(props: Props) {
       view.destroy();
       viewRef.current = null;
     };
+  }, []);
+
+  // A step added by a click leaves the cursor out of the editor, and is undone all the same.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const view = viewRef.current;
+      if (!view || e.defaultPrevented || e.altKey || !(e.metaKey || e.ctrlKey)) return;
+      const at = e.target instanceof HTMLElement ? e.target : null;
+      // A field has its own undo, and a dialog is about something else.
+      if (at?.closest("input, textarea, select, [contenteditable], dialog") || document.querySelector("dialog[open]")) return;
+      const k = e.key.toLowerCase();
+      const run = k === "z" ? (e.shiftKey ? redo : undo) : k === "y" && e.ctrlKey ? redo : null;
+      if (!run) return;
+      e.preventDefault();
+      run(view);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
   }, []);
 
   useEffect(() => {

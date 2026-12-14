@@ -43,7 +43,8 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "flow" if is(&Method::GET) => read(&studio, &req),
         "flow" if is(&Method::PUT) => save(&studio, req).await,
         "flow/check" if is(&Method::POST) => check(&studio, req).await,
-        "workspace" if is(&Method::GET) => workspace(&studio),
+        "environment" if is(&Method::PUT) => choose(&studio, req).await,
+        "workspace" if is(&Method::GET) => workspace(&studio, &req),
         "workspace" if is(&Method::PUT) => save_workspace(&studio, req).await,
         "workspace/check" if is(&Method::POST) => check_workspace(&studio, req).await,
         "session" if is(&Method::POST) => start(&studio, req).await,
@@ -74,7 +75,8 @@ fn info(studio: &Studio) -> Value {
         State::Starting { flow } => json!({ "state": "starting", "flow": flow }),
         State::Running { flow, session } => {
             let i = session.info();
-            json!({ "state": "running", "flow": flow, "apps": i.apps, "platform": i.platform })
+            json!({ "state": "running", "flow": flow, "apps": i.apps, "platform": i.platform,
+                "environment": i.environment, "agents": i.agents })
         }
         State::Failed { flow, failure } => json!({ "state": "failed", "flow": flow, "failure": failure }),
         State::Ended { flow } => json!({ "state": "ended", "flow": flow }),
@@ -85,6 +87,7 @@ fn info(studio: &Studio) -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "session": session,
         "flows": studio.bench.flows(),
+        "environments": studio.bench.environments(),
         "ai": {
             // Where the screen goes: to another's address, when the workspace gives one.
             "provider": spec.as_ref().and_then(|s| s.url.clone()).unwrap_or(provider),
@@ -172,10 +175,12 @@ fn unchanged(path: &str, now: Option<&str>, known: Option<&str>) -> Result<(), R
     Err(json_of(StatusCode::CONFLICT, &json!({ "message": why, "version": now })))
 }
 
-/// The workspace's file, and the settings one may hold.
-fn workspace(studio: &Studio) -> Answer {
-    let (path, text) = studio.bench.workspace().map_err(refused)?;
-    let schema = schema::workspace();
+/// The files the workspace is written in, the one asked for (its own, when none is), and the settings one may hold.
+fn workspace(studio: &Studio, req: &Request<Incoming>) -> Answer {
+    let files = studio.bench.workspace_files();
+    let file = query(req, "file").or_else(|| files.first().cloned()).unwrap_or_default();
+    let text = studio.bench.workspace(&file).map_err(refused)?;
+    let schema = if files.first() == Some(&file) { schema::workspace() } else { schema::environment() };
     let settings: Vec<Value> = schema["properties"]
         .as_object()
         .into_iter()
@@ -183,26 +188,44 @@ fn workspace(studio: &Studio) -> Answer {
         .map(|(name, s)| json!({ "name": name, "detail": described(s) }))
         .collect();
     let version = text.as_deref().map(version);
-    Ok(json!({ "path": path, "yaml": text, "version": version, "settings": settings }))
+    Ok(json!({ "files": files, "path": file, "yaml": text, "version": version, "settings": settings }))
 }
 
 #[derive(Deserialize)]
 struct SaveWorkspace {
+    file: String,
     yaml: String,
     version: Option<String>,
 }
 
 async fn save_workspace(studio: &Studio, req: Request<Incoming>) -> Answer {
     let s: SaveWorkspace = body(req).await?;
-    let (path, now) = studio.bench.workspace().map_err(refused)?;
-    unchanged(&path, now.as_deref(), s.version.as_deref())?;
-    studio.bench.write_workspace(&s.yaml).map_err(refused)?;
+    let now = studio.bench.workspace(&s.file).map_err(refused)?;
+    unchanged(&s.file, now.as_deref(), s.version.as_deref())?;
+    studio.bench.write_workspace(&s.file, &s.yaml).map_err(refused)?;
     Ok(json!({ "version": version(&s.yaml) }))
 }
 
+#[derive(Deserialize)]
+struct CheckWorkspace {
+    file: String,
+    yaml: String,
+}
+
 async fn check_workspace(studio: &Studio, req: Request<Incoming>) -> Answer {
-    let t: Text = body(req).await?;
-    Ok(json!(studio.bench.check_workspace(&t.yaml)))
+    let t: CheckWorkspace = body(req).await?;
+    Ok(json!(studio.bench.check_workspace(&t.file, &t.yaml)))
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+async fn choose(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let n: Named = body(req).await?;
+    studio.bench.choose_environment(&n.name).map_err(refused)?;
+    Ok(json!({}))
 }
 
 #[derive(Deserialize)]
@@ -212,17 +235,23 @@ struct Text {
 
 async fn check(studio: &Studio, req: Request<Incoming>) -> Answer {
     let t: Text = body(req).await?;
-    Ok(json!(studio.bench.check(&t.yaml)))
+    Ok(json!({ "problems": studio.bench.check(&t.yaml), "leftOut": studio.bench.leaves_out(&t.yaml) }))
 }
 
 #[derive(Deserialize)]
 struct Start {
     path: String,
     yaml: String,
+    /// Its steps are to be run, not only its apps started: as `rehearse test`, only where its tags let it.
+    #[serde(default)]
+    run: bool,
 }
 
 async fn start(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
     let s: Start = body(req).await?;
+    if let Some(why) = studio.bench.leaves_out(&s.yaml).filter(|_| s.run) {
+        return Err(refused(format!("this flow does not run here: {why}")));
+    }
     // In a task of its own: a page closed meanwhile must not leave a session half started.
     let studio = studio.clone();
     match tokio::spawn(async move { studio.start(s.path, s.yaml).await }).await {
@@ -346,6 +375,7 @@ async fn set_goal(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
     let g: Goal = body(req).await?;
     let assistant = Assistant::new(studio.bench.ai().as_ref()).map_err(refused)?;
     let session = studio.session().map_err(|f| failed(&f))?;
+    session.agents().map_err(|f| failed(&f))?;
     agent::start(studio, session, assistant, g.app, g.goal).map_err(|e| problem(StatusCode::CONFLICT, e))?;
     Ok(json!({}))
 }

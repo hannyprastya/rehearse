@@ -96,3 +96,34 @@ async fn a_host_nobody_speaks_to_stops_itself() {
     serve(session, endpoint, &path, Duration::from_millis(300)).await.unwrap();
     assert_eq!(device.log(), ["clear app.exe", "launch app", "stop app"]);
 }
+
+#[tokio::test]
+async fn where_agents_may_not_act_the_socket_only_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = FakeHub::new();
+    let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))));
+    let flow = Flow::from_yaml("name: Contract\napp: { windows: app.exe }\nsteps:\n  - wait: 1ms\n").unwrap();
+    let ws = Workspace::from_yaml("environments: { prod: { agents: false } }").unwrap().in_environment("prod").unwrap();
+    let session = Engine::new(hub, vec![device])
+        .start_session(
+            FlowSource { file: "flow.yaml".into(), flow },
+            RunOptions::new(ws, dir.path().into()),
+            Bus::new(Vec::new()),
+        )
+        .await
+        .unwrap();
+    let endpoint = Endpoint::for_session(&format!("t3-{}", std::process::id()));
+    let host = tokio::spawn({
+        let (e, p) = (endpoint.clone(), dir.path().join(SessionFile::NAME));
+        async move { serve(session, e, &p, Duration::from_secs(60)).await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let Reply::Failed(f) = ask(&endpoint, Request::Step { step: "tap: { id: signIn }".into(), app: None }).await else {
+        panic!("taken")
+    };
+    assert!(f.message.contains("prod has `agents: false`"), "{f:?}");
+    let Reply::Tree(lines) = ask(&endpoint, Request::Tree { app: None }).await else { panic!() };
+    assert!(lines.iter().any(|l| l.contains("id=signIn")));
+    ask(&endpoint, Request::Stop).await;
+    host.await.unwrap().unwrap();
+}

@@ -98,10 +98,9 @@ pub(super) async fn window(run: &mut FlowRun<'_>, step: &Step, a: &Window) -> St
     on.on = Some(name.clone());
     let device = device_for(run, &on, DeviceStep::Window)?;
     let spec = run
-        .flow
-        .all_apps()
+        .specs
         .get(&name)
-        .map(|s| (*s).clone())
+        .cloned()
         .ok_or_else(|| fail(ErrorCode::BadFlow, format!("app `{name}` is not one of the flow's")))?;
     let app =
         run.apps.get(&name).ok_or_else(|| fail(ErrorCode::NotConnected, format!("app `{name}` is not running")))?;

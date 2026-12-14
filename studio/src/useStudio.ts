@@ -59,6 +59,8 @@ export function useStudio(client: StudioClient) {
   const [yaml, setYaml] = useState("");
   const [saved, setSaved] = useState<{ yaml: string; version: string | null }>({ yaml: "", version: null });
   const [problems, setProblems] = useState<Problem[]>([]);
+  /** Why the flow would not run here, by its tags. */
+  const [leftOut, setLeftOut] = useState<string | null>(null);
   const [results, setResults] = useState<Record<number, StepResult>>({});
 
   const [app, setApp] = useState("app");
@@ -71,6 +73,8 @@ export function useStudio(client: StudioClient) {
   /** What the page itself is waiting for: a step, or a run of them. */
   const [busy, setBusy] = useState(false);
   const stopRun = useRef(false);
+  /** Counts the app's starts: what a step of an earlier one comes to says nothing of this one. */
+  const starts = useRef(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [thinking, setThinking] = useState(false);
   const [agentBusy, setAgentBusy] = useState(false);
@@ -256,9 +260,26 @@ export function useStudio(client: StudioClient) {
 
   useEffect(() => {
     if (path === null) return;
-    const t = window.setTimeout(() => client.checkFlow(yaml).then(setProblems, () => {}), 250);
-    return () => window.clearTimeout(t);
-  }, [client, path, yaml]);
+    let current = true;
+    const t = window.setTimeout(
+      () =>
+        client.checkFlow(yaml).then(
+          (c) => {
+            if (!current) return;
+            // The same problems are left be, so the marks in the editor stay where they moved to.
+            setProblems((p) => (JSON.stringify(p) === JSON.stringify(c.problems) ? p : c.problems));
+            setLeftOut(c.leftOut);
+          },
+          () => {},
+        ),
+      250,
+    );
+    return () => {
+      current = false;
+      window.clearTimeout(t);
+    };
+    // `info`, since what is right depends on the workspace and its environment too.
+  }, [client, path, yaml, info]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -292,13 +313,14 @@ export function useStudio(client: StudioClient) {
     [client, refreshInfo, fail, open],
   );
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (run = false) => {
     const { path: p, yaml: text } = now.current;
     if (p === null) return false;
     setNotice(null);
     setResults({});
+    starts.current++;
     try {
-      await client.startSession(p, text);
+      await client.startSession(p, text, run);
       const i = await refreshInfo();
       return i.session.state === "running";
     } catch (e) {
@@ -366,8 +388,11 @@ export function useStudio(client: StudioClient) {
     async (index: number) => {
       const s = stepsOf(now.current.yaml)[index];
       if (!s) return false;
-      const r = await take(s.text, (x) => setResults((all) => ({ ...all, [index]: { ...x, text: s.text } })));
-      return r !== null && r.status !== "failed";
+      const of = starts.current;
+      const r = await take(s.text, (x) => {
+        if (starts.current === of) setResults((all) => ({ ...all, [index]: { ...x, text: s.text } }));
+      });
+      return starts.current === of && r !== null && r.status !== "failed";
     },
     [take],
   );
@@ -386,12 +411,28 @@ export function useStudio(client: StudioClient) {
     async (last: number) => {
       setBusy(true);
       stopRun.current = false;
-      if (await start()) {
+      if (await start(true)) {
         for (let i = 0; i <= last && !stopRun.current; i++) if (!(await runStep(i))) break;
       }
       setBusy(false);
     },
     [start, runStep],
+  );
+
+  /** The app starts in another environment from now on: at once, if it was running or had failed to. */
+  const switchTo = useCallback(
+    async (name: string) => {
+      stopRun.current = true;
+      try {
+        const before = (await refreshInfo()).session.state;
+        await client.chooseEnvironment(name);
+        await refreshInfo();
+        if (before !== "none" && before !== "ended") await start();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [client, refreshInfo, start, fail],
   );
 
   const createFlow = useCallback(
@@ -464,7 +505,12 @@ export function useStudio(client: StudioClient) {
     dirty,
     steps,
     problems,
+    leftOut,
     results,
+    environments: info?.environments ?? { all: [], chosen: null },
+    switchTo: (name: string) => void switchTo(name),
+    /** Whether an agent may take steps where the app runs now. */
+    agents: session.state !== "running" || session.agents,
     app,
     /** The apps whose screens can be shown, and the device's own where it has any to show. */
     apps:

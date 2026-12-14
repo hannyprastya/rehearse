@@ -388,3 +388,61 @@ fn walk_count(dir: &Path, ext: &str) -> usize {
     }
     n
 }
+
+/// The same two environments, all in one file or with a file each: they run alike.
+#[test]
+fn flows_run_in_the_environment_asked_for_however_it_is_written() {
+    let app = fake_app().to_string_lossy().replace('\\', "/");
+    let shared = format!("environment: dev\napps: {{ shop: {{ {}: \"${{exe}}\" }} }}\n", platform());
+    let dev = format!("vars: {{ exe: \"{app}\", pin: \"1234\" }}\n");
+    let prod = format!("vars: {{ exe: \"{app}\", pin: \"0000\" }}\ntags: {{ include: [smoke] }}\n");
+    let indent = |s: &str| s.lines().map(|l| format!("    {l}\n")).collect::<String>();
+
+    let one = Ws::new(&format!("{shared}environments:\n  dev:\n{}  prod:\n{}", indent(&dev), indent(&prod)));
+    let each = Ws::new(&shared);
+    std::fs::write(each.path().join("rehearse.dev.yaml"), &dev).unwrap();
+    std::fs::write(each.path().join("rehearse.prod.yaml"), &prod).unwrap();
+
+    for ws in [one, each] {
+        let steps = "  - setText: { id: pin, to: \"${pin}\" }\n  - tap: { id: signIn }\n";
+        let flow = |file: &str, rest: &str| {
+            std::fs::write(ws.path().join("flows").join(file), format!("name: {file}\napp: shop\n{rest}")).unwrap();
+        };
+        flow("in.yaml", &format!("steps:\n{steps}  - see: {{ text: Welcome back }}\n"));
+        flow("smoke.yaml", "tags: [smoke]\nsteps:\n  - see: { id: pin }\n");
+
+        let o = ws.rehearse(&["test"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+        assert!(text(&o).contains("2 passed") && text(&o).contains("environment: dev"), "{}", text(&o));
+        assert_eq!(ws.run_json()["environment"], "dev");
+
+        let o = ws.rehearse(&["test", "--environment", "prod"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+        assert!(text(&o).contains("1 passed"), "{}", text(&o));
+        assert!(text(&o).contains("1 flow left out, since on prod, only flows tagged `smoke` run"), "{}", text(&o));
+        assert!(std::fs::read_to_string(ws.run_dir().join("junit.xml")).unwrap().contains("value=\"prod\""));
+
+        // Neither its name nor a tag asked for gets a flow around the environment's rule.
+        for args in [&["test", "flows/in.yaml"][..], &["test", "--include-tags", "x", "flows/in.yaml"]] {
+            let o = ws.rehearse_env(args, &[("REHEARSE_ENVIRONMENT", "prod")]);
+            assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+            assert!(text(&o).contains("no flows to run"), "{}", text(&o));
+        }
+        let o = ws.rehearse(&["test", "-e", "stg"]);
+        assert!(text(&o).contains("no environment `stg`: this workspace has dev, prod"), "{}", text(&o));
+        let o = ws.rehearse(&["check"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    }
+}
+
+#[test]
+fn check_finds_a_variable_one_environment_forgot_and_a_name_written_twice() {
+    let ws = Ws::new("environments:\n  dev: { vars: { site: a, email: x } }\n  stg: { vars: { site: b } }\n");
+    ws.flow("a", "", "  - wait: 1ms\n");
+    let o = ws.rehearse(&["check"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(text(&o).contains("environment `stg` has no `email`, which `dev` has"), "{}", text(&o));
+    std::fs::write(ws.path().join("rehearse.stg.yaml"), "vars: {}\n").unwrap();
+    let o = ws.rehearse(&["check"]);
+    assert!(text(&o).contains("`stg` is in both rehearse.yaml and rehearse.stg.yaml"), "{}", text(&o));
+}

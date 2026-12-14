@@ -1,5 +1,6 @@
 import type {
   Advice,
+  Checked,
   FeedEvent,
   FlakyStep,
   FlowText,
@@ -26,12 +27,16 @@ export interface StudioClient {
   readFlow(path: string): Promise<FlowText>;
   /** Saves over the version last read, or as a new file when that is `null`; answers with the new version. */
   saveFlow(path: string, yaml: string, version: string | null): Promise<string>;
-  checkFlow(yaml: string): Promise<Problem[]>;
-  workspace(): Promise<WorkspaceFile>;
+  checkFlow(yaml: string): Promise<Checked>;
+  /** A file the workspace is written in: its own, when none is named. */
+  workspace(file?: string): Promise<WorkspaceFile>;
   /** As `saveFlow`, and the workspace is gone by from then on. */
-  saveWorkspace(yaml: string, version: string | null): Promise<string>;
-  checkWorkspace(yaml: string): Promise<Problem[]>;
-  startSession(path: string, yaml: string): Promise<void>;
+  saveWorkspace(file: string, yaml: string, version: string | null): Promise<string>;
+  checkWorkspace(file: string, yaml: string): Promise<Problem[]>;
+  /** The app starts in this one from now on. */
+  chooseEnvironment(name: string): Promise<void>;
+  /** `run` when its steps are to be run, which its tags may forbid, and not only its app started. */
+  startSession(path: string, yaml: string, run: boolean): Promise<void>;
   stopSession(): Promise<void>;
   step(step: Step | string): Promise<StepReport>;
   /** The log so far, then all that happens, until the answer is called. `onLine` tells whether the server answers. */
@@ -119,11 +124,12 @@ export function live(token: string): StudioClient {
     saveFlow: async (path, yaml, version) =>
       (await send<{ version: string }>("PUT", "flow", { path, yaml, version })).version,
     checkFlow: (yaml) => send("POST", "flow/check", { yaml }),
-    workspace: () => get("workspace"),
-    saveWorkspace: async (yaml, version) =>
-      (await send<{ version: string }>("PUT", "workspace", { yaml, version })).version,
-    checkWorkspace: (yaml) => send("POST", "workspace/check", { yaml }),
-    startSession: async (path, yaml) => void (await send("POST", "session", { path, yaml })),
+    workspace: (file) => get(`workspace?${q({ file })}`),
+    saveWorkspace: async (file, yaml, version) =>
+      (await send<{ version: string }>("PUT", "workspace", { file, yaml, version })).version,
+    checkWorkspace: (file, yaml) => send("POST", "workspace/check", { file, yaml }),
+    chooseEnvironment: async (name) => void (await send("PUT", "environment", { name })),
+    startSession: async (path, yaml, run) => void (await send("POST", "session", { path, yaml, run })),
     stopSession: async () => void (await send("DELETE", "session")),
     step: (step) => send("POST", "step", { step }),
     follow(onEvent, onLine) {

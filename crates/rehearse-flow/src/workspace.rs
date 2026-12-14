@@ -79,6 +79,16 @@ fn yes() -> bool {
     true
 }
 
+/// The keys `tags:` took the place of, with what to write now.
+fn renamed(mut e: FlowError) -> FlowError {
+    for (old, new) in [("includeTags", "include"), ("excludeTags", "exclude")] {
+        if e.message.contains(&format!("unknown field `{old}`")) {
+            e.message = format!("`{old}:` is now `tags: {{ {new}: [...] }}`");
+        }
+    }
+    e
+}
+
 /// `rehearse.yaml`: what a project's flows share.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -116,10 +126,18 @@ pub struct Workspace {
     /// An uncaught error in the app fails the step it came during.
     #[serde(default)]
     pub fail_on_app_error: bool,
-    #[serde(default)]
-    pub include_tags: Vec<String>,
-    #[serde(default)]
-    pub exclude_tags: Vec<String>,
+    /// Which flows run, by their tags.
+    #[serde(default, skip_serializing_if = "crate::TagFilter::is_empty")]
+    pub tags: crate::TagFilter,
+    /// The environment used when none is asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    /// Where the flows run, and what differs there. Those with a file of their own join these as they are read.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub environments: BTreeMap<String, crate::Environment>,
+    /// The environment of this run, once chosen: never written in the file.
+    #[serde(skip)]
+    pub chosen: Option<crate::Chosen>,
     /// The platform to run on when more than one could: `windows`, `macos`,
     /// `linux`, `android`, `ios` or `web`. `--platform` wins over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,8 +174,10 @@ impl Default for Workspace {
             screenshots: Screenshots::default(),
             continue_on_failure: true,
             fail_on_app_error: false,
-            include_tags: Vec::new(),
-            exclude_tags: Vec::new(),
+            tags: crate::TagFilter::default(),
+            environment: None,
+            environments: BTreeMap::new(),
+            chosen: None,
             platform: None,
             apps: BTreeMap::new(),
             setup: Vec::new(),
@@ -180,7 +200,7 @@ impl Workspace {
     }
 
     pub fn from_yaml(text: &str) -> Result<Workspace, FlowError> {
-        let w: Workspace = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
+        let w: Workspace = serde_yaml_ng::from_str(text).map_err(|e| renamed(FlowError::from_yaml(&e)))?;
         w.validate().map_err(FlowError::new)?;
         Ok(w)
     }
@@ -214,7 +234,12 @@ impl Workspace {
         if self.flows.is_empty() {
             return Err("`flows` needs at least one pattern".into());
         }
+        for (name, e) in &self.environments {
+            crate::Environment::check_name(name)?;
+            e.validate().map_err(|m| format!("environment `{name}`: {m}"))?;
+        }
         for (name, app) in &self.apps {
+            app.check_data().map_err(|e| format!("app `{name}`: {e}"))?;
             if app.platforms().is_empty() {
                 return Err(format!(
                     "app `{name}` has no build: give `windows`, `macos`, `linux`, `android`, `ios` or `web`"
@@ -267,6 +292,14 @@ mod tests {
         assert_eq!(Workspace::from_yaml("platform: android").unwrap().platform.as_deref(), Some("android"));
         let e = Workspace::from_yaml("platform: amiga").unwrap_err().to_string();
         assert!(e.contains("not a platform"), "{e}");
+    }
+
+    #[test]
+    fn a_renamed_key_says_what_it_is_now() {
+        let e = Workspace::from_yaml("includeTags: [smoke]").unwrap_err().to_string();
+        assert!(e.contains("`includeTags:` is now `tags: { include: [...] }`"), "{e}");
+        let e = Workspace::from_yaml("env: [PASSWORD]\nsecrets: [PASSWORD]").unwrap_err().to_string();
+        assert!(e.contains("`env.PASSWORD`"), "{e}");
     }
 
     #[test]

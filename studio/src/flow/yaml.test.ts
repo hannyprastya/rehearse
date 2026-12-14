@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSetting, addStep, hasKey, newFlow, stepsOf, withArgument, writeStep } from "./yaml";
+import { addEnvironment, addSetting, addStep, hasKey, newFlow, stepsOf, withArgument, writeStep } from "./yaml";
 
 const FLOW = `# a comment
 name: Sign in
@@ -113,5 +113,23 @@ describe("addSetting", () => {
     expect(addSetting(text, "env", "env: []")).toEqual({ text, line: 3 });
     expect(addSetting("", "name", "name: x")).toEqual({ text: "name: x\n", line: 1 });
     expect(hasKey("apps:\n  name: {}\n", "name")).toBe(false);
+  });
+});
+
+describe("addEnvironment", () => {
+  it("copies the first one, after the last, so its variables are there to change", () => {
+    const text =
+      "name: x\nenvironments:\n  dev:\n    vars: { site: a } # here\n  stg:\n    vars:\n      site: b\n      email: c\napps: {}\n";
+    expect(addEnvironment(text, "prod")).toBe(
+      text.replace("apps:", "  prod:\n    vars: { site: a }\napps:"),
+    );
+  });
+
+  it("starts them where there are none", () => {
+    const first = "environments:\n  dev:\n    vars:\n      site: https://example.com\n";
+    expect(addEnvironment("name: x\n", "dev")).toBe(`name: x\n${first}`);
+    expect(addEnvironment("environments: {}\n", "dev")).toBe(first);
+    expect(addEnvironment("environments:\n", "dev")).toBe(first);
+    expect(() => addEnvironment("environments: { a: {} }\n", "dev")).toThrow(/one line/);
   });
 });

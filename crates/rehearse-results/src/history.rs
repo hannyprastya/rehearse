@@ -17,6 +17,8 @@ pub struct PastRun {
     pub run: String,
     pub time: String,
     pub platform: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     pub rehearse: String,
     pub seed: u64,
     pub passed: usize,
@@ -36,6 +38,8 @@ pub struct FlakyStep {
     pub file: String,
     pub flow: String,
     pub platform: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     pub step: Vec<usize>,
     pub text: String,
     pub passed: usize,
@@ -95,6 +99,7 @@ pub fn past_runs(output: &Path, last: usize) -> Vec<PastRun> {
                 run,
                 time: d.time,
                 platform: d.platform,
+                environment: d.environment,
                 rehearse: d.rehearse,
                 seed: d.seed,
                 passed: d.passed,
@@ -117,7 +122,7 @@ pub fn past_run(output: &Path, run: &str) -> Option<RunDoc> {
 /// and passed again, or the other way. One that began to fail, or was fixed, changed once and is
 /// not among them. A step edited since is another step.
 pub fn flaky_steps(output: &Path, last: usize) -> Vec<FlakyStep> {
-    type Key = (String, String, Vec<usize>, String);
+    type Key = (String, String, Option<String>, Vec<usize>, String);
     let mut seen: BTreeMap<Key, FlakyStep> = BTreeMap::new();
     let mut runs: Vec<RunDoc> = folders(output)
         .into_iter()
@@ -134,11 +139,13 @@ pub fn flaky_steps(output: &Path, last: usize) -> Vec<FlakyStep> {
                     Some(StepStatus::Failed | StepStatus::Warned) => false,
                     _ => continue,
                 };
-                let key = (flow.file.clone(), run.platform.clone(), s.step.clone(), s.text.clone());
+                let key =
+                    (flow.file.clone(), run.platform.clone(), run.environment.clone(), s.step.clone(), s.text.clone());
                 let f = seen.entry(key).or_insert_with(|| FlakyStep {
                     file: flow.file.clone(),
                     flow: flow.name.clone(),
                     platform: run.platform.clone(),
+                    environment: run.environment.clone(),
                     step: s.step,
                     text: s.text,
                     passed: 0,

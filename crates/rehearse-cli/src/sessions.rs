@@ -35,6 +35,10 @@ pub struct StartArgs {
     flow: PathBuf,
     #[command(flatten)]
     common: Common,
+    /// The environment to run in (`dev`, `stg`): one under `environments:`, or with a file of its own.
+    /// Default: REHEARSE_ENVIRONMENT, else the workspace's `environment:`.
+    #[arg(long, short = 'e', value_name = "NAME")]
+    environment: Option<String>,
     /// windows, macos, linux or android.
     #[arg(long)]
     platform: Option<String>,
@@ -111,6 +115,10 @@ pub struct HostArgs {
     results: PathBuf,
     #[arg(long)]
     workspace: Option<PathBuf>,
+    /// The environment to run in (`dev`, `stg`): one under `environments:`, or with a file of its own.
+    /// Default: REHEARSE_ENVIRONMENT, else the workspace's `environment:`.
+    #[arg(long, short = 'e', value_name = "NAME")]
+    environment: Option<String>,
     #[arg(long)]
     platform: Option<String>,
     #[arg(long = "var")]
@@ -184,7 +192,11 @@ async fn start(a: StartArgs) -> ExitCode {
         Err(e) => return bad(e),
     };
     // Read it here too, so a broken flow is reported at once and not by a host.
-    if let Err(e) = prep::flows(std::slice::from_ref(&a.flow), &ws, &base) {
+    let ws = match prep::settle(ws, a.environment.as_deref()) {
+        Ok(w) => w,
+        Err(e) => return bad(e),
+    };
+    if let Err(e) = prep::one_flow(&a.flow, &ws, &base) {
         return bad(e);
     }
     let output = prep::output(a.output.as_deref(), &ws, &base);
@@ -197,6 +209,9 @@ async fn start(a: StartArgs) -> ExitCode {
     args.extend(["--id".into(), id.clone(), "--results".into(), dir.to_string_lossy().into()]);
     if let Some(w) = &a.common.workspace {
         args.extend(["--workspace".into(), w.to_string_lossy().into()]);
+    }
+    if let Some(c) = &ws.chosen {
+        args.extend(["--environment".into(), c.name.clone()]);
     }
     if let Some(p) = &a.platform {
         args.extend(["--platform".into(), p.clone()]);
@@ -263,6 +278,7 @@ fn spawn_detached(args: &[String], dir: &Path) -> std::io::Result<std::process::
 async fn open_session(
     flow: &Path,
     workspace: Option<&Path>,
+    environment: Option<&str>,
     platform: Option<&str>,
     vars: &[String],
     results: &Path,
@@ -270,8 +286,8 @@ async fn open_session(
     let setup =
         |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
     let (ws, base) = prep::load_workspace(workspace).map_err(setup)?;
-    let flows = prep::flows(&[flow.to_path_buf()], &ws, &base).map_err(setup)?;
-    let source = flows.into_iter().next().ok_or_else(|| setup("no flow".into()))?;
+    let ws = prep::settle(ws, environment).map_err(setup)?;
+    let source = prep::one_flow(flow, &ws, &base).map_err(setup)?;
     let vars = prep::parse_vars(vars).map_err(setup)?;
     let platform = prep::platform(platform, &ws).map_err(setup)?;
     let devices = prep::devices_for(std::slice::from_ref(&source)).await;
@@ -297,11 +313,19 @@ pub async fn host(a: HostArgs) -> ExitCode {
     };
     let setup =
         |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
-    let (session, flow_file) =
-        match open_session(&a.flow, a.workspace.as_deref(), a.platform.as_deref(), &a.vars, &a.results).await {
-            Ok(s) => s,
-            Err(f) => return fail_with(f),
-        };
+    let (session, flow_file) = match open_session(
+        &a.flow,
+        a.workspace.as_deref(),
+        a.environment.as_deref(),
+        a.platform.as_deref(),
+        &a.vars,
+        &a.results,
+    )
+    .await
+    {
+        Ok(s) => s,
+        Err(f) => return fail_with(f),
+    };
     let hosted = rehearse_host::host(session.clone(), &a.id, flow_file, &a.results, rehearse_host::IDLE).await;
     let serving = match hosted {
         Ok(s) => s,
@@ -529,6 +553,10 @@ pub struct InspectArgs {
     app: Option<String>,
     #[command(flatten)]
     common: Common,
+    /// The environment to run in (`dev`, `stg`): one under `environments:`, or with a file of its own.
+    /// Default: REHEARSE_ENVIRONMENT, else the workspace's `environment:`.
+    #[arg(long, short = 'e', value_name = "NAME")]
+    environment: Option<String>,
     /// windows, macos, linux or android.
     #[arg(long)]
     platform: Option<String>,
@@ -551,14 +579,22 @@ pub async fn inspect(a: InspectArgs) -> ExitCode {
         Ok(r) => r,
         Err(e) => return bad(e),
     };
-    let (session, _) =
-        match open_session(&a.flow, a.common.workspace.as_deref(), a.platform.as_deref(), &a.vars, &dir).await {
-            Ok(s) => s,
-            Err(f) => {
-                eprintln!("{}", failure_text(&f));
-                return ExitCode::from(exit::FAILED);
-            }
-        };
+    let (session, _) = match open_session(
+        &a.flow,
+        a.common.workspace.as_deref(),
+        a.environment.as_deref(),
+        a.platform.as_deref(),
+        &a.vars,
+        &dir,
+    )
+    .await
+    {
+        Ok(s) => s,
+        Err(f) => {
+            eprintln!("{}", failure_text(&f));
+            return ExitCode::from(exit::FAILED);
+        }
+    };
     let mut last = match session.tree(a.app.clone()).await {
         Ok(lines) => lines,
         Err(f) => {

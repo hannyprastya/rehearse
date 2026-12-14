@@ -1,46 +1,91 @@
-/** The workspace's file as it is being edited. Kept apart from the view, so leaving it loses nothing. */
+/**
+ * The files the workspace is written in, as they are being edited: its own, and
+ * its environments'. Kept apart from the view, so leaving it loses nothing.
+ */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type StudioClient } from "./api/client";
 import type { Problem, WorkspaceFile } from "./api/types";
+import { addEnvironment } from "./flow/yaml";
 import type { Notice } from "./useStudio";
 
 export type WorkspaceEdit = ReturnType<typeof useWorkspace>;
 
+/** A file as it was read or saved last, and its text now. */
+interface Doc {
+  saved: string | null;
+  version: string | null;
+  text: string;
+  settings: WorkspaceFile["settings"];
+}
+
+const isDirty = (d: Doc | undefined) => d !== undefined && d.text !== (d.saved ?? "");
+
+/** What a new environment's own file starts as, with none to start from. */
+const START = "vars:\n  site: https://example.com\n";
+
 export function useWorkspace(client: StudioClient, onSaved: () => void) {
-  const [file, setFile] = useState<WorkspaceFile | null>(null);
-  const [text, setText] = useState("");
+  const [files, setFiles] = useState<string[]>([]);
+  const [file, setFile] = useState<string | null>(null);
+  const [docs, setDocs] = useState<Record<string, Doc>>({});
   const [problems, setProblems] = useState<Problem[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
-  /** It was saved while Studio has been open, so what runs may go by the one before. */
+  /** Something was saved while Studio has been open, so what runs may go by what was before. */
   const [changed, setChanged] = useState(false);
-  const dirty = file !== null && text !== (file.yaml ?? "");
-  const now = useRef({ file, text, dirty });
-  now.current = { file, text, dirty };
+  const now = useRef({ file, docs });
+  now.current = { file, docs };
+
+  const doc = file === null ? undefined : docs[file];
+  const text = doc?.text ?? "";
 
   const fail = (e: unknown) => setNotice({ kind: "error", text: e instanceof Error ? e.message : String(e) });
 
-  const load = useCallback(async () => {
-    try {
-      const f = await client.workspace();
-      setFile(f);
-      setText(f.yaml ?? "");
-      setNotice(null);
-    } catch (e) {
-      fail(e);
-    }
-  }, [client]);
+  const read = useCallback(
+    async (name?: string) => {
+      const f = await client.workspace(name);
+      // One being made here is not on the disk yet, so the server doesn't list it.
+      const made = Object.entries(now.current.docs).filter(([n, d]) => d.version === null && !f.files.includes(n));
+      setFiles([...f.files, ...made.map(([n]) => n)]);
+      setDocs((all) => ({
+        ...all,
+        [f.path]: { saved: f.yaml, version: f.version, text: f.yaml ?? "", settings: f.settings },
+      }));
+      return f;
+    },
+    [client],
+  );
 
-  /** As the view opens: what is on the disk now, unless there are changes here to keep. */
-  const refresh = useCallback(() => {
-    if (!now.current.dirty) void load();
-  }, [load]);
+  const open = useCallback(
+    async (name?: string) => {
+      setNotice(null);
+      try {
+        // What is on the disk now, unless there are changes here to keep.
+        if (name !== undefined && isDirty(now.current.docs[name])) return setFile(name);
+        const { path } = await read(name);
+        // With none named, only for want of one: another may have been opened meanwhile.
+        setFile((at) => (name === undefined ? (at ?? path) : path));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [read],
+  );
+
+  const refresh = useCallback(() => void open(now.current.file ?? undefined), [open]);
 
   useEffect(() => {
-    if (file === null || (file.yaml === null && text === "")) return setProblems([]);
-    const t = window.setTimeout(() => client.checkWorkspace(text).then(setProblems, () => {}), 250);
-    return () => window.clearTimeout(t);
-  }, [client, file, text]);
+    if (file === null || (doc?.saved === null && text === "")) return setProblems([]);
+    let current = true;
+    const t = window.setTimeout(
+      () => client.checkWorkspace(file, text).then((p) => current && setProblems(p), () => {}),
+      250,
+    );
+    return () => {
+      current = false;
+      window.clearTimeout(t);
+    };
+  }, [client, file, doc?.saved, text]);
 
+  const dirty = Object.values(docs).some(isDirty);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -48,13 +93,19 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
+  const setText = useCallback((t: string) => {
+    const at = now.current.file;
+    if (at !== null) setDocs((all) => (all[at] ? { ...all, [at]: { ...all[at], text: t } } : all));
+  }, []);
+
   const save = useCallback(
     async (over?: string | null) => {
-      const { file: f, text: written } = now.current;
-      if (!f) return;
+      const { file: name, docs: all } = now.current;
+      const d = name === null ? undefined : all[name];
+      if (name === null || !d) return;
       try {
-        const version = await client.saveWorkspace(written, over === undefined ? f.version : over);
-        setFile({ ...f, yaml: written, version });
+        const version = await client.saveWorkspace(name, d.text, over === undefined ? d.version : over);
+        setDocs((a) => ({ ...a, [name]: { ...a[name], saved: d.text, version } }));
         setNotice(null);
         setChanged(true);
         onSaved();
@@ -66,25 +117,61 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
           text: `${e.message}. Nothing was saved.`,
           actions: [
             { label: "Save mine over it", run: () => void save(there) },
-            { label: "Open the one on the disk", run: () => void load() },
+            { label: "Open the one on the disk", run: () => void read(name).catch(fail) },
           ],
         });
       }
     },
-    [client, load, onSaved],
+    [client, read, onSaved],
+  );
+
+  /** Writes a new environment, from one there is when there is one, for the person to change and save. */
+  const add = useCallback(
+    async (name: string, own: boolean) => {
+      try {
+        const main = now.current.docs[files[0]] ? files[0] : (await read()).path;
+        const others = (await client.workspace()).files.slice(1);
+        if (!own) {
+          const at = now.current.docs[main];
+          const text = addEnvironment(isDirty(at) ? at.text : ((await read(main)).yaml ?? ""), name);
+          setDocs((all) => ({ ...all, [main]: { ...all[main], text } }));
+          return setFile(main);
+        }
+        const made = `${main.replace(/\.ya?ml$/, "")}.${name}.yaml`;
+        const like = others.length > 0 ? await client.workspace(others[0]) : null;
+        const settings = like?.settings ?? ["vars", "tags", "agents"].map((s) => ({ name: s, detail: null }));
+        setDocs((all) => ({
+          ...all,
+          [made]: { saved: null, version: null, text: like?.yaml || START, settings },
+        }));
+        setFiles((all) => (all.includes(made) ? all : [...all, made]));
+        setFile(made);
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [client, files, read],
   );
 
   return {
+    files,
     file,
+    settings: doc?.settings ?? [],
+    /** Not on the disk yet. */
+    fresh: doc?.saved === null,
     text,
     setText,
     problems,
     notice,
     dismiss: () => setNotice(null),
     dirty,
+    dirtyFiles: Object.keys(docs).filter((n) => isDirty(docs[n])),
+    canSave: isDirty(doc) && problems.length === 0,
     changed,
     settled: () => setChanged(false),
     refresh,
+    open: (n: string) => void open(n),
+    add: (n: string, own: boolean) => void add(n, own),
     save: () => void save(),
   };
 }

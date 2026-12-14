@@ -2,13 +2,14 @@
 //! Studio over its real port: who it lets in, and a session of the fake app driven through it.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{AiSpec, Flow, Workspace};
-use rehearse_host::studio::{Bench, Opened, Problem, Server};
+use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Server};
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
 use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
@@ -23,6 +24,14 @@ struct Desk {
     dir: tempfile::TempDir,
     device: Mutex<Option<Arc<FakeDevice>>>,
     ai: Option<AiSpec>,
+    in_prod: AtomicBool,
+}
+
+impl Desk {
+    fn ws(&self) -> Workspace {
+        let ws = Workspace::from_yaml("environments: { dev: {}, prod: { agents: false } }").unwrap();
+        ws.in_environment(if self.in_prod.load(Ordering::SeqCst) { "prod" } else { "dev" }).unwrap()
+    }
 }
 
 #[async_trait]
@@ -46,16 +55,38 @@ impl Bench for Desk {
             .into_iter()
             .collect()
     }
-    fn workspace(&self) -> Result<(String, Option<String>), String> {
-        Ok(("rehearse.yaml".into(), self.read("rehearse.yaml")?))
+    fn leaves_out(&self, text: &str) -> Option<String> {
+        self.in_prod
+            .load(Ordering::SeqCst)
+            .then(|| !text.contains("smoke"))
+            .filter(|no| *no)
+            .map(|_| "on prod, no".into())
     }
-    fn check_workspace(&self, text: &str) -> Vec<Problem> {
+    fn environments(&self) -> Environments {
+        let one = |name: &str, agents| Choice { name: name.into(), agents, file: None };
+        let chosen = if self.in_prod.load(Ordering::SeqCst) { "prod" } else { "dev" };
+        Environments { all: vec![one("dev", true), one("prod", false)], chosen: Some(chosen.into()) }
+    }
+    fn choose_environment(&self, name: &str) -> Result<(), String> {
+        if !["dev", "prod"].contains(&name) {
+            return Err(format!("no environment `{name}`"));
+        }
+        self.in_prod.store(name == "prod", Ordering::SeqCst);
+        Ok(())
+    }
+    fn workspace_files(&self) -> Vec<String> {
+        vec!["rehearse.yaml".into()]
+    }
+    fn workspace(&self, file: &str) -> Result<Option<String>, String> {
+        self.read(file)
+    }
+    fn check_workspace(&self, _: &str, text: &str) -> Vec<Problem> {
         let e = Workspace::from_yaml(text).err();
         e.map(|e| Problem { line: e.line, step: None, message: e.message }).into_iter().collect()
     }
-    fn write_workspace(&self, text: &str) -> Result<(), String> {
+    fn write_workspace(&self, file: &str, text: &str) -> Result<(), String> {
         Workspace::from_yaml(text).map_err(|e| e.to_string())?;
-        self.write("rehearse.yaml", text)
+        self.write(file, text)
     }
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure> {
         let flow = Flow::from_yaml(text).map_err(|e| Failure {
@@ -69,7 +100,7 @@ impl Bench for Desk {
         let session = Engine::new(hub, vec![device])
             .start_session(
                 FlowSource { file: path.into(), flow },
-                RunOptions::new(Workspace::default(), self.dir.path().into()),
+                RunOptions::new(self.ws(), self.dir.path().into()),
                 Bus::new(vec![feed]),
             )
             .await?;
@@ -135,7 +166,7 @@ impl Page {
     async fn open(ai: Option<AiSpec>) -> Page {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.yaml"), FLOW).unwrap();
-        let desk = Arc::new(Desk { dir, device: Mutex::new(None), ai });
+        let desk = Arc::new(Desk { dir, device: Mutex::new(None), ai, in_prod: AtomicBool::new(false) });
         let server = Server::bind(desk.clone()).await.unwrap();
         let url = server.url();
         let (host, token) = url.strip_prefix("http://").unwrap().split_once("/#token=").unwrap();
@@ -309,7 +340,7 @@ async fn the_workspaces_own_file_is_made_and_changed() {
     assert!(none["settings"].as_array().unwrap().iter().any(|s| s["name"] == "secrets"));
 
     let save = |yaml: &'static str, version: Value| {
-        p.ask("PUT", "/api/workspace", json!({ "yaml": yaml, "version": version }))
+        p.ask("PUT", "/api/workspace", json!({ "file": "rehearse.yaml", "yaml": yaml, "version": version }))
     };
     let bad = save("flowz: []\n", Value::Null).await;
     assert_eq!(bad.status, 400);
@@ -317,10 +348,40 @@ async fn the_workspaces_own_file_is_made_and_changed() {
     assert_eq!(made.status, 200, "{}", made.body);
     assert_eq!(save("name: other\n", Value::Null).await.status, 409, "it is there now");
     assert_eq!(save("name: other\n", made.json()["version"].clone()).await.status, 200);
-    let check = p.ask("POST", "/api/workspace/check", json!({ "yaml": "name: x\nflowz: []\n" })).await.json();
+    let check = p
+        .ask("POST", "/api/workspace/check", json!({ "file": "rehearse.yaml", "yaml": "name: x\nflowz: []\n" }))
+        .await
+        .json();
     assert!(check[0]["message"].as_str().unwrap().contains("flowz"), "{check}");
     let h = [("Host", p.host.as_str()), ("X-Rehearse-Token", p.token.as_str())];
     assert_eq!(send(&p.host, "PUT", "/api/workspace", &h, "{}").await.status, 403, "no origin");
+    p.close().await;
+}
+
+#[tokio::test]
+async fn an_environment_is_switched_and_keeps_its_rules() {
+    let (spec, asked) = model(Vec::new()).await;
+    let p = Page::open(Some(spec)).await;
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["environments"]["chosen"], "dev");
+    assert_eq!(p.ask("PUT", "/api/environment", json!({ "name": "stg" })).await.status, 400);
+    assert_eq!(p.ask("PUT", "/api/environment", json!({ "name": "prod" })).await.status, 200);
+
+    let check = p.ask("POST", "/api/flow/check", json!({ "yaml": FLOW })).await.json();
+    assert_eq!(check, json!({ "problems": [], "leftOut": "on prod, no" }));
+    let run = p.ask("POST", "/api/session", json!({ "path": "a.yaml", "yaml": FLOW, "run": true })).await;
+    assert_eq!(run.status, 400, "{}", run.body);
+    assert!(p.desk.device.lock().unwrap().is_none(), "no app was started for it");
+
+    // Started to be looked at and clicked through: a person may, an agent may not.
+    p.started().await;
+    let s = p.ask("GET", "/api/info", Value::Null).await.json()["session"].clone();
+    assert_eq!((&s["environment"], &s["agents"]), (&json!("prod"), &json!(false)));
+    let by_hand = p.ask("POST", "/api/step", json!({ "step": "tap: { id: signIn }" })).await;
+    assert_eq!(by_hand.json()["status"], "passed", "{}", by_hand.body);
+    let goal = p.ask("POST", "/api/ai/agent", json!({ "goal": "Sign in" })).await;
+    assert_eq!(goal.status, 409);
+    assert!(goal.json()["message"].as_str().unwrap().contains("agents: false"), "{}", goal.body);
+    assert!(asked.lock().unwrap().is_empty(), "the model was not even asked");
     p.close().await;
 }
 

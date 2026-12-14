@@ -98,6 +98,9 @@ pub enum Event {
         /// The suite's name, from the workspace's `name:`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         suite: Option<String>,
+        /// The environment it ran in, when the workspace has any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
     },
     FlowStarted {
         flow: usize,
