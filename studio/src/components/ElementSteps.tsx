@@ -14,6 +14,18 @@ interface Props {
   /** Takes the step, and adds it to the flow if it passes. */
   onRun: (step: Step) => void;
   onAdd: (step: Step) => void;
+  /** Takes a step that types a secret, which is kept under this name; none given, the one kept already. */
+  onSecret: (step: Step, name: string, value: string) => void;
+  /** The variables there are. */
+  variables: string[];
+  /** Asks for the text at once, for a field: in record mode a click on one is for typing. */
+  typing?: boolean;
+}
+
+/** Whether a field is for something that should not be written in a flow: one that hides its text, or is named as such. */
+function forSecret(e: ElementView): boolean {
+  const named = [e.id, e.label, e.hint, e.t].some((w) => w && /pass(word|code)|kata ?sandi|secret|\botp\b|\bpin\b|token/i.test(w));
+  return e.states.obscured === true || named;
 }
 
 const WORDS: Record<string, string> = {
@@ -34,8 +46,12 @@ function verb(s: Step): string {
 }
 
 /** The steps that fit the element chosen on the screen. */
-export function ElementSteps({ element, busy, onClose, onRun, onAdd }: Props) {
-  const [asking, setAsking] = useState<FittingStep | null>(null);
+export function ElementSteps({ element, busy, onClose, onRun, onAdd, onSecret, variables, typing }: Props) {
+  const [asking, setAsking] = useState<FittingStep | null>(
+    () => (typing && element.steps.find((f) => verb(f.step) === "setText")) || null,
+  );
+  /** A secret's own form, until the person says it is none. */
+  const [plain, setPlain] = useState(false);
   const [given, setGiven] = useState("");
 
   const name = asking?.needs === "as";
@@ -71,7 +87,16 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd }: Props) {
         </Button>
       </div>
 
-      {asking && step ? (
+      {asking && verb(asking.step) === "setText" && forSecret(element) && !plain ? (
+        <SecretForm
+          step={asking.step}
+          variables={variables}
+          busy={busy}
+          onSecret={onSecret}
+          onPlain={() => setPlain(true)}
+          onClose={() => setAsking(null)}
+        />
+      ) : asking && step ? (
         <form
           className="space-y-1.5"
           onSubmit={(e) => {
@@ -100,8 +125,7 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd }: Props) {
               <code className="font-mono">{writeStep(step)}</code>
             ) : (
               <>
-                The flow keeps it as typed. For a real password, type{" "}
-                <code className="font-mono">{"${env.NAME}"}</code>, with NAME under the workspace's `env:`.
+                The flow keeps it as typed.
               </>
             )}
           </div>
@@ -129,5 +153,71 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd }: Props) {
         </div>
       )}
     </div>
+  );
+}
+
+/** What is typed here goes to the app and not into the flow, which holds only the variable's name. */
+function SecretForm({
+  step,
+  variables,
+  busy,
+  onSecret,
+  onPlain,
+  onClose,
+}: {
+  step: Step;
+  variables: string[];
+  busy: boolean;
+  onSecret: (step: Step, name: string, value: string) => void;
+  onPlain: () => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("password");
+  const [value, setValue] = useState("");
+  const there = variables.includes(name);
+  const ready = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && (value !== "" || there);
+  return (
+    <form
+      className="space-y-1.5 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready && !busy) onSecret(withArgument(step, "to", `\${${name}}`), name, value);
+      }}
+      onKeyDown={(e) => e.key === "Escape" && onClose()}
+    >
+      <div className="flex items-center gap-1.5">
+        <Input
+          autoFocus
+          type="password"
+          autoComplete="off"
+          className="h-7 flex-1 text-xs"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={there ? `Leave empty to use the ${name} there is` : "The secret to type"}
+        />
+        <Input
+          aria-label="Its name in the flow"
+          title="Its name in the flow"
+          list="studio-variables"
+          className="h-7 w-32 font-mono text-xs"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <datalist id="studio-variables">
+          {variables.map((v) => (
+            <option key={v} value={v} />
+          ))}
+        </datalist>
+        <Button type="submit" size="sm" disabled={busy || !ready}>
+          <Play className="h-3 w-3" /> Run and add
+        </Button>
+      </div>
+      <div className="text-muted-foreground">
+        The flow gets only <code className="font-mono">{`\${${name}}`}</code>. What you type stays in Studio's memory.{" "}
+        <button type="button" className="cursor-pointer underline" onClick={onPlain}>
+          It's no secret
+        </button>
+      </div>
+    </form>
   );
 }

@@ -330,6 +330,9 @@ async fn run_session(
                             let _ = reply.send(inspect(&mut run, app, known).await);
                         }
                         Command::Keep(name, value, reply) => {
+                            // A person's from now on, and a secret whatever it comes to hold.
+                            state.by_model.remove(&name);
+                            run.kept.insert(name.clone());
                             run.bus.add_secret(&value);
                             run.vars.set(&name, Value::String(value));
                             let _ = reply.send(Ok(()));
@@ -574,7 +577,7 @@ fn masked_vars(run: &FlowRun<'_>) -> BTreeMap<String, Value> {
     let secret = &run.opts.workspace.secrets;
     let mut out = run.vars.all().clone();
     for (name, v) in &mut out {
-        if secret.contains(name) {
+        if secret.contains(name) || run.kept.contains(name) {
             *v = Value::String(crate::bus::MASK.into());
         } else {
             run.bus.mask_value(v);

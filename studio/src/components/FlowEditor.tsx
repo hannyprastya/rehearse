@@ -5,10 +5,10 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { FileCode2, PanelBottomClose, Play, SkipForward } from "lucide-react";
+import { FileCode2, PanelBottomClose } from "lucide-react";
 import { scalar } from "../flow/yaml";
-import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
+import { StepList } from "./StepList";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
@@ -99,7 +99,7 @@ interface Props {
 }
 
 export function FlowEditor({ studio, dark, onCollapse }: Props) {
-  const { yaml, steps, problems, results } = studio;
+  const { yaml, steps, problems } = studio;
   // Placed when the problems change: the editor moves them with the text meanwhile.
   const placed = useMemo(
     () => problems.map((p) => ({ line: p.line ?? (p.step === null ? 1 : (steps[p.step]?.line ?? 1)), message: p.message })),
@@ -112,7 +112,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
       <CardHeader className="shrink-0">
         <CardTitle>
           <FileCode2 className="h-3.5 w-3.5 text-muted-foreground" />
-          Flow
+          {studio.isShared ? "Shared steps" : "Flow"}
           {studio.dirty && <Badge variant="warning">Not saved</Badge>}
         </CardTitle>
         {onCollapse && (
@@ -149,72 +149,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         </div>
       )}
 
-      <div className="max-h-[38%] shrink-0 overflow-y-auto border-t border-border bg-muted/30 p-2">
-        {steps.length === 0 ? (
-          <div className="px-1.5 py-1 text-xs text-muted-foreground">
-            No steps yet. Click an element on the screen to add the first.
-          </div>
-        ) : (
-          steps.map((s) => {
-            const r = results[s.index]?.text === s.text ? results[s.index] : undefined;
-            return (
-              <div key={s.index} className="rounded-md px-2 py-0.5 hover:bg-accent">
-                <div className="flex items-center justify-between gap-2 font-mono text-xs">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      title={r?.status ?? "not run"}
-                      className={cn(
-                        "h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35",
-                        r?.status === "running" && "animate-pulse bg-indigo-500",
-                        r?.status === "passed" && "bg-emerald-500",
-                        r?.status === "failed" && "bg-rose-500",
-                        r?.status === "warned" && "bg-amber-500",
-                      )}
-                    />
-                    <span className="w-5 shrink-0 text-right text-muted-foreground">{s.index + 1}</span>
-                    <span className="truncate" title={s.text}>
-                      {s.text.replace(/\s*\n\s*/g, "  ")}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    {r?.ms !== undefined && <span className="mr-1 text-xs text-muted-foreground">{r.ms} ms</span>}
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6"
-                      disabled={studio.busy || !studio.running}
-                      onClick={() => studio.runOne(s.index)}
-                      title="Run this step, on the screen as it is"
-                    >
-                      <Play className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6"
-                      disabled={studio.busy || studio.leftOut !== null}
-                      onClick={() => studio.runTo(s.index)}
-                      title={studio.leftOut ?? "Start afresh, and run to here"}
-                    >
-                      <SkipForward className="h-3 w-3" />
-                    </Button>
-                  </div>
-                </div>
-                {r?.failure && (
-                  <div className="mb-1 ml-9 whitespace-pre-wrap break-words text-xs text-rose-600 dark:text-rose-400">
-                    {r.failure.message}
-                    {r.failure.nearest?.map((n) => (
-                      <div key={n} className="font-mono text-muted-foreground">
-                        nearest: {n}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
+      <StepList studio={studio} />
     </Card>
   );
 }

@@ -15,7 +15,18 @@ import type {
   StudioInfo,
   Words,
 } from "./api/types";
-import { addStep, newFlow, stepsOf, writeStep } from "./flow/yaml";
+import {
+  hasKey,
+  insertStep,
+  moveStep,
+  newFlow,
+  removeSteps,
+  replaceStep,
+  stepsFile,
+  stepsOf,
+  withSelector,
+  writeStep,
+} from "./flow/yaml";
 
 export interface StepResult {
   /** The step's text when it ran: once it is edited, the result is no longer its own. */
@@ -37,6 +48,15 @@ export interface Message {
   text: string;
   proposals?: Proposal[];
   turn?: { n: number; step: string; status: StepStatus; failure?: Failure | null };
+}
+
+/** Several flows run together: each as it starts and ends. */
+export interface Batch {
+  running: boolean;
+  flows: Array<{ file: string; status?: string; ms?: number; message?: string | null }>;
+  /** Once it is over: what it came to, or why it could not run. */
+  said?: string;
+  run?: string;
 }
 
 export const SYSTEM = "system";
@@ -63,6 +83,12 @@ export function useStudio(client: StudioClient) {
   const [leftOut, setLeftOut] = useState<string | null>(null);
   const [results, setResults] = useState<Record<number, StepResult>>({});
 
+  /** The steps chosen in the list, from one to another: a new one goes after them. */
+  const [chosen, setChosen] = useState<{ from: number; to: number } | null>(null);
+  /** The step being pointed at another element, by a click on the screen. */
+  const [pointing, setPointing] = useState<number | null>(null);
+  const [batch, setBatch] = useState<Batch | null>(null);
+
   const [app, setApp] = useState("app");
   const [screen, setScreen] = useState<ScreenView | null>(null);
   /** Why the screen shown is not the app's of now, when the last look failed. */
@@ -81,8 +107,8 @@ export function useStudio(client: StudioClient) {
   const nextId = useRef(0);
 
   // What callbacks need as it is now, not as it was when they were made.
-  const now = useRef({ path, yaml, saved, app, screen });
-  now.current = { path, yaml, saved, app, screen };
+  const now = useRef({ path, yaml, saved, app, screen, chosen, vars });
+  now.current = { path, yaml, saved, app, screen, chosen, vars };
 
   const session: SessionState = info?.session ?? { state: "none" };
   const running = session.state === "running";
@@ -131,6 +157,8 @@ export function useStudio(client: StudioClient) {
         edit(f.yaml);
         setSaved({ yaml: f.yaml, version: f.version });
         setResults({});
+        setChosen(null);
+        setPointing(null);
         setNotice(null);
       } catch (e) {
         fail(e);
@@ -166,15 +194,47 @@ export function useStudio(client: StudioClient) {
     client.vars().then(setVars, fail);
   }, [apps, session.state, client, look, fail]);
 
-  const record = useCallback(
-    (step: Step, status: StepStatus) => {
-      const line = writeStep(step);
-      const r = addStep(now.current.yaml, line);
-      edit(r.text);
-      const text = stepsOf(r.text)[r.index]?.text ?? line;
-      setResults((all) => ({ ...all, [r.index]: { text, status } }));
+  /** Changes the steps, each one's result going where it goes: `where` gives a step's place after. */
+  const rearrange = useCallback(
+    (text: string, where: (index: number) => number | null) => {
+      edit(text);
+      setPointing(null);
+      setResults((all) => {
+        const out: Record<number, StepResult> = {};
+        for (const [i, r] of Object.entries(all)) {
+          const to = where(Number(i));
+          if (to !== null) out[to] = r;
+        }
+        return out;
+      });
     },
     [edit],
+  );
+
+  /** Puts a step after those chosen, else at the end, and gives its place. */
+  const put = useCallback(
+    (step: Step): number => {
+      const { yaml: text, chosen: at } = now.current;
+      const count = stepsOf(text).length;
+      const index = at ? Math.min(at.to + 1, count) : count;
+      rearrange(insertStep(text, index, writeStep(step)), (i) => (i < index ? i : i + 1));
+      if (at) {
+        // The next goes after this one, so steps recorded in a row stay in their order.
+        now.current.chosen = { from: index, to: index };
+        setChosen(now.current.chosen);
+      }
+      return index;
+    },
+    [rearrange],
+  );
+
+  const record = useCallback(
+    (step: Step, status: StepStatus) => {
+      const index = put(step);
+      const text = stepsOf(now.current.yaml)[index]?.text;
+      if (text !== undefined) setResults((all) => ({ ...all, [index]: { text, status } }));
+    },
+    [put],
   );
 
   useEffect(
@@ -183,6 +243,21 @@ export function useStudio(client: StudioClient) {
         (e) => {
           if (e.type === "log") setLog((all) => [...all.slice(-LOG_KEPT + 1), e]);
           else if (e.type === "session") refreshInfo().catch(fail);
+          else if (e.type === "run") {
+            setBatch((b) => {
+              const flows = b?.flows ?? [];
+              if (e.state === "started") return { running: true, flows: [] };
+              if (e.state === "failed") return { running: false, flows, said: e.message };
+              if (e.state === "done") {
+                const { passed, failed, leftOut, run } = e.ran;
+                const said = [`${passed} passed, ${failed} failed.`, ...leftOut].join("\n");
+                return { running: false, flows, said, run };
+              }
+              const one = { file: e.file, status: e.status, ms: e.durationMs, message: e.message };
+              return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one] };
+            });
+            if (e.state !== "flow") refreshInfo().catch(fail);
+          }
           else {
             const id = nextId.current++;
             if (e.end) {
@@ -356,7 +431,8 @@ export function useStudio(client: StudioClient) {
   const runAndAdd = useCallback(
     async (step: Step) => {
       setBusy(true);
-      setNotice(null);
+      // What is wrong with the step before is over; what is to be done is not.
+      setNotice((n) => (n?.kind === "error" ? null : n));
       try {
         const r = await take(step, (x) => {
           if (x.status !== "failed") return;
@@ -373,16 +449,178 @@ export function useStudio(client: StudioClient) {
     [take, record, fail],
   );
 
+  /** Takes a step that types a secret: kept by Studio's server under a name, which is all the flow gets. */
+  const typeSecret = useCallback(
+    async (step: Step, name: string, value: string, onKept: () => void) => {
+      const known = name in now.current.vars;
+      try {
+        if (value !== "") await client.keepSecret(name, value);
+      } catch (e) {
+        return fail(e);
+      }
+      await runAndAdd(step);
+      if (!known) {
+        setNotice({
+          kind: "info",
+          text: `The flow has \${${name}}, and Studio keeps its value until it is closed. Other runs, such as \`rehearse test\`, need to be told where to read it.`,
+          actions: [{ label: "Set it up in Settings", run: onKept }],
+        });
+      }
+    },
+    [client, runAndAdd, fail],
+  );
+
   const add = useCallback(
     (step: Step) => {
       try {
-        edit(addStep(now.current.yaml, writeStep(step)).text);
+        put(step);
       } catch (e) {
         fail(e);
       }
     },
-    [edit, fail],
+    [put, fail],
   );
+
+  const guarded = useCallback(
+    (change: () => void) => {
+      try {
+        change();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [fail],
+  );
+
+  const removeChosen = useCallback(() => {
+    const { chosen: at, yaml: text } = now.current;
+    if (!at) return;
+    const n = at.to - at.from + 1;
+    guarded(() => {
+      rearrange(removeSteps(text, at.from, at.to), (i) => (i < at.from ? i : i > at.to ? i - n : null));
+      setChosen(null);
+    });
+  }, [guarded, rearrange]);
+
+  const move = useCallback(
+    (from: number, to: number) => {
+      const { yaml: text } = now.current;
+      if (from === to || to < 0 || to >= stepsOf(text).length) return;
+      guarded(() => {
+        rearrange(moveStep(text, from, to), (i) =>
+          i === from ? to : from < i && i <= to ? i - 1 : to <= i && i < from ? i + 1 : i,
+        );
+        setChosen({ from: to, to });
+      });
+    },
+    [guarded, rearrange],
+  );
+
+  const duplicate = useCallback(
+    (index: number) => {
+      const { yaml: text } = now.current;
+      const step = stepsOf(text)[index];
+      if (!step) return;
+      guarded(() => {
+        rearrange(insertStep(text, index + 1, step.text), (i) => (i <= index ? i : i + 1));
+        setChosen({ from: index + 1, to: index + 1 });
+      });
+    },
+    [guarded, rearrange],
+  );
+
+  const rewrite = useCallback(
+    (index: number, step: Step) => guarded(() => rearrange(replaceStep(now.current.yaml, index, writeStep(step)), (i) => i)),
+    [guarded, rearrange],
+  );
+
+  /** The step being pointed takes this selector, its own arguments kept. */
+  const pointAt = useCallback(
+    async (selector: { [key: string]: Json }) => {
+      const index = pointing;
+      setPointing(null);
+      const step = index === null ? undefined : stepsOf(now.current.yaml)[index];
+      if (index === null || !step) return;
+      try {
+        rewrite(index, withSelector(await client.readStep(step.text), selector, words?.selectorKeys ?? []));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [client, pointing, words, rewrite, fail],
+  );
+
+  /** Puts the steps chosen in a file of their own, with a `flow:` step calling it in their place. */
+  const share = useCallback(
+    async (name: string, file: string) => {
+      const { chosen: at, yaml: text } = now.current;
+      if (!at) return;
+      try {
+        const taken = stepsOf(text).slice(at.from, at.to + 1);
+        await client.saveFlow(file, stepsFile(name, taken.map((s) => s.text)), null);
+        const without = removeSteps(text, at.from, at.to);
+        const n = at.to - at.from;
+        rearrange(insertStep(without, at.from, writeStep({ flow: file })), (i) =>
+          i < at.from ? i : i > at.to ? i - n : null,
+        );
+        setChosen({ from: at.from, to: at.from });
+        await refreshInfo();
+        setNotice({ kind: "info", text: `Those steps are in ${file} now. Save this flow to keep the step that calls them.` });
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [client, rearrange, refreshInfo, fail],
+  );
+
+  const runFlows = useCallback(
+    async (paths: string[]) => {
+      setBatch({ running: true, flows: [] });
+      try {
+        await client.runFlows(paths);
+      } catch (e) {
+        setBatch(null);
+        fail(e);
+      }
+    },
+    [client, fail],
+  );
+
+  const rename = useCallback(
+    async (to: string) => {
+      const { path: from } = now.current;
+      if (from === null) return;
+      try {
+        await client.renameFlow(from, to);
+        setPath(to);
+        await refreshInfo();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [client, refreshInfo, fail],
+  );
+
+  /** Deletes the open flow's file, and opens another. */
+  const remove = useCallback(async () => {
+    const { path: at, saved: known } = now.current;
+    if (at === null) return;
+    try {
+      if (known.version !== null) await client.deleteFlow(at, known.version);
+      const next = (await refreshInfo()).flows[0];
+      setPath(null);
+      if (next) await open(next);
+    } catch (e) {
+      fail(e);
+    }
+  }, [client, refreshInfo, open, fail]);
+
+  /** A new file holding what the open one does now, saved or not. */
+  const copyTo = useCallback((file: string) => {
+    setPath(file);
+    setSaved({ yaml: "", version: null });
+    setNotice(null);
+  }, []);
 
   const runStep = useCallback(
     async (index: number) => {
@@ -436,14 +674,19 @@ export function useStudio(client: StudioClient) {
   );
 
   const createFlow = useCallback(
-    (name: string, file: string) => {
+    async (name: string, file: string) => {
+      // Its apps come from a flow: the open file may be steps alone, which have none.
+      let from = now.current.yaml;
+      const other = info?.flows[0];
+      if (!hasKey(from, "app") && !hasKey(from, "apps") && other) from = (await client.readFlow(other)).yaml;
       setPath(file);
-      edit(newFlow(now.current.yaml, name));
+      edit(newFlow(from, name));
+      setChosen(null);
       setSaved({ yaml: "", version: null });
       setResults({});
       setNotice(null);
     },
-    [edit],
+    [client, info, edit],
   );
 
   const pickApp = useCallback(
@@ -524,7 +767,7 @@ export function useStudio(client: StudioClient) {
     vars,
     log,
     /** Nothing else may touch the app now. */
-    busy: busy || agentBusy || session.state === "starting",
+    busy: busy || agentBusy || session.state === "starting" || (info?.running ?? false),
     runInProgress: busy,
     stopRun: () => {
       stopRun.current = true;
@@ -534,11 +777,32 @@ export function useStudio(client: StudioClient) {
     save: () => void save(),
     start: () => void start(),
     stopSession: () => void client.stopSession().catch(fail),
+    typeSecret: (s: Step, name: string, value: string, onKept: () => void) => void typeSecret(s, name, value, onKept),
     runAndAdd: (s: Step) => void runAndAdd(s),
     add,
     runOne: (i: number) => void runOne(i),
     runTo: (i: number) => void runTo(i),
-    createFlow,
+    createFlow: (name: string, file: string) => void createFlow(name, file).catch(fail),
+    /** The open file holds steps that flows call, and has no app of its own to start. */
+    isShared: path !== null && hasKey(yaml, "steps") && !hasKey(yaml, "app") && !hasKey(yaml, "apps"),
+    shared: info?.shared ?? [],
+    chosen,
+    choose: setChosen,
+    removeChosen,
+    move,
+    duplicate,
+    rewrite,
+    pointing,
+    setPointing,
+    pointAt: (s: { [key: string]: Json }) => void pointAt(s),
+    share: (name: string, file: string) => void share(name, file),
+    tell: setNotice,
+    batch,
+    runFlows: (paths: string[]) => void runFlows(paths),
+    stopFlows: () => void client.stopFlows().catch(fail),
+    rename: (to: string) => void rename(to),
+    remove: () => void remove(),
+    copyTo,
     messages,
     thinking,
     agentBusy,

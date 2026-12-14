@@ -117,7 +117,7 @@ The Windows outside driver reads UI Automation, as a screen reader does: the vis
 | `role` | the semantics flags and actions | `class` |
 | `label` | the semantics label | `text`, else `content-desc` (a field's: `content-desc`, else `hint`) |
 | `value`, `hint` | semantics value, hint | a field's `text` (none for a password), `hint` |
-| states | enabled, checked, focused, selected | the same |
+| states | enabled, checked, focused, selected, and obscured for a field that hides its text | the same |
 | `rect` | on screen, in the screen's pixels | the same |
 
 A `role` is one word from a list every driver keeps to: `button`, `textField`, `checkbox`, `radio`, `switch`, `slider`, `link`, `image`, `header`, `list` (anything that scrolls), `text` (words and nothing to do), `platformView` (a native view inside a Flutter app: a web view, a map), and `group` (the rest).
@@ -562,6 +562,13 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **The screen**, live, with every element outlined from the tree, both of one moment. It is looked at again each second while nothing runs, and drawn again only when the tree changed; the device's own screens (`system`), which can take seconds to read, only when asked for.
 - **A click** on an element offers the steps that fit it, each with the selector a session's record would give it. The step is taken, and joins the flow if it passes; "only add" leaves it untaken. So a flow is written without touching YAML.
 - **The flow**, as YAML, with completion from the steps there are and from what is on screen, and what is wrong with it as it is typed. Run one step on the screen as it is; run to here, or all, from a fresh start. These take the flow's `steps`, not its `teardown`. The text is the person's: a step is added after the last one, and nothing else in the file moves. A file that changed on the disk since it was opened is not saved over without asking.
+- **The steps, without YAML.** The flow's steps are a list beneath its text: one is dragged or moved to another place, duplicated, deleted, or changed in a form of its values, where a click on the screen points it at another element. A new step goes after the one chosen, else at the end. The text stays the person's: a step takes the comments over it along, and nothing else in the file changes. Steps that are about no element (a pause, a key, the network, waiting for words) are added from a menu.
+- **Record.** The screen is used as the app is, and what is done becomes steps at once: a click taps, a click on a field asks what to type, the wheel scrolls, Enter, Tab, Escape and Backspace are pressed, and a click with Alt checks that something is there.
+- **Passwords.** Typing into a field that hides its text, or is named as one for a secret, is asked for apart: the flow gets a variable's name (`${password}`), and the value goes to the session and is kept in Studio's memory, as `--var` would give it, masked like any secret and written nowhere. Studio then offers to write in `rehearse.yaml` where other runs read it from: the variable, its environment variable, and the secret.
+- **Shared steps.** Steps chosen in a flow move to a steps file, with a `flow:` step in their place, and any flow can call it. Such a file can be opened and changed too; it has no app, so its steps run one at a time in an app a flow started.
+- **Sizes.** A web page (`driver: outside`) is shown as on a phone or a tablet by a `window:` step, so the flow replays in the size it was written in.
+- **Runs.** Flows, all or those chosen, run one after another as `rehearse test` runs them, as they are saved, after ending the session. They can be stopped, and their results are with the others.
+- **Files.** A flow can be renamed, duplicated and deleted, each asked first; never over another file, and a delete only of the version the page read.
 - **A new flow** takes its apps, devices, setup and variables from the one that is open.
 - **Beside them:** the tree, the log, the variables (secrets masked), and the model.
 - **Past runs**, from their `run.json`: each step with its screen, log and tree, and the steps that pass only sometimes, which are those whose result went back and forth over the last 100 runs. One that began to fail, or was fixed, changed once and is not among them. A session's steps were taken by hand, so they count in neither.
