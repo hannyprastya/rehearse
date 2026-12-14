@@ -490,7 +490,7 @@ impl Flow {
     }
 }
 
-/// Checks a step and those it holds; steps a `flow:` step holds take its `on:`.
+/// Checks a step and those it holds, which take its `on:` unless they name an app themselves.
 fn check_steps_under(
     step: &Step,
     n: usize,
@@ -500,8 +500,7 @@ fn check_steps_under(
     inherited: Option<&str>,
 ) -> Result<(), String> {
     check_step(step, n, where_, apps, multi, inherited)?;
-    let passes_on =
-        if matches!(step.kind, StepKind::FlowStep(_)) { step.on.as_deref().or(inherited) } else { inherited };
+    let passes_on = step.on.as_deref().or(inherited);
     for inner in step.kind.inner_steps() {
         check_steps_under(inner, n, where_, apps, multi, passes_on)?;
     }
