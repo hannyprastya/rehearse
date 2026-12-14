@@ -136,6 +136,10 @@
           "description": "The app's translation files, as a pattern: lib/l10n/*.arb",
           "type": "string"
         },
+        "user": {
+          "description": "Whose phone it is on, where one Android device stands for several people's: an Android user by name (`staff`), made for the flow when there is none. Without it, the device's first user's",
+          "type": "string"
+        },
         "web": {
           "description": "A web build: the folder `flutter build web` made (or any site's, with `driver: outside`), or the address it is served at",
           "type": "string"

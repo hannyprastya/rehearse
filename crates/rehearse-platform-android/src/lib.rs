@@ -25,9 +25,13 @@ use tokio::process::Child;
 
 pub mod emulator;
 mod helper;
+mod people;
 mod system;
 mod undo;
 
+pub use people::{
+    created_user, knows_colours, parse_users, pin_taps, process_of, processes_line, remove_user_line, switch_back_line,
+};
 use undo::Undo;
 pub use undo::{pending, state_dir};
 
@@ -48,9 +52,9 @@ const ARGS_EXTRA: &str = "REHEARSE_ARGS";
 /// They travel as intent extras, which the driver's Android part reads: a
 /// release build of Flutter hands Dart's entry point the intent's own
 /// arguments (`dart_entrypoint_args`) only when the app sent the intent itself.
-pub fn start_command(activity: &str, url: &str, token: &str, name: &str, args: &[String]) -> String {
+pub fn start_command(user: u32, activity: &str, url: &str, token: &str, name: &str, args: &[String]) -> String {
     let mut line = format!(
-        "am start -W -n {} --es {} {} --es {} {} --es {} {}",
+        "am start -W --user {user} -n {} --es {} {} --es {} {} --es {} {}",
         shell_quote(activity),
         launch::URL,
         shell_quote(url),
@@ -187,7 +191,7 @@ pub fn locked_reason(users: &str, trust: &str) -> Option<String> {
     None
 }
 
-/// The id of the user in front, from `dumpsys trust`: ` User "ani" (id=10, flags=0x410) (current): …`.
+/// The id of the user in front, from `dumpsys trust`: ` User "staff" (id=10, flags=0x410) (current): …`.
 fn current_user(trust: &str) -> Option<u32> {
     let line = trust.lines().find(|l| l.contains("(current)"))?;
     let digits: String = line.split_once("(id=")?.1.chars().take_while(char::is_ascii_digit).collect();
@@ -199,6 +203,16 @@ fn user_block(users: &str, id: u32) -> Option<&str> {
     let rest = &users[users.find(&format!("UserInfo{{{id}:"))?..];
     let end = rest[1..].find("UserInfo{").map_or(rest.len(), |i| i + 1);
     Some(&rest[..end])
+}
+
+/// The shell line that puts a person's own setting back as it was: `settings` with no user named
+/// is about whoever is in front when it runs.
+pub fn restore_user_setting(user: u32, namespace: &str, name: &str, was: &str) -> String {
+    if was == "null" {
+        format!("settings delete --user {user} {namespace} {name}")
+    } else {
+        format!("settings put --user {user} {namespace} {name} {}", shell_quote(was))
+    }
 }
 
 /// The shell line that puts a global setting back as it was: `settings get`
@@ -222,12 +236,37 @@ pub fn restore_setting_in(namespace: &str, name: &str, was: &str) -> String {
     }
 }
 
+/// The same, for every user the device has.
+pub fn restore_for_all(namespace: &str, name: &str, was: &str) -> String {
+    let put = match was {
+        "null" => format!("settings delete --user $u {namespace} {name}"),
+        _ => format!("settings put --user $u {namespace} {name} {}", shell_quote(was)),
+    };
+    format!("for u in $(pm list users | sed -nE 's/.*UserInfo\\{{([0-9]+):.*/\\1/p'); do {put}; done")
+}
+
 /// The settings that change typed text or cover the screen while a person
 /// types, each with the value that turns it off: the spell checker, which
 /// marks and corrects words, and autofill, whose suggestions cover elements.
 /// The keyboard's own suggestion strip is the keyboard's, with no setting.
 pub const TYPING: [(&str, &str, &str); 2] =
     [("secure", "spell_checker_enabled", "0"), ("secure", "autofill_service", "null")];
+
+/// The settings that let the screen go off, or a screen saver and then the lock screen cover it,
+/// while a long flow waits: half an hour with no touch, and no screen saver.
+pub const AWAKE: [(&str, &str, &str); 2] =
+    [("system", "screen_off_timeout", "1800000"), ("secure", "screensaver_enabled", "0")];
+
+/// Whether a person's setting is already as a flow wants it, so nothing is changed or put back.
+pub fn already(name: &str, was: &str, wanted: &str) -> bool {
+    match name {
+        // An autofill service never set is already off; a spell checker never set is on.
+        "autofill_service" => was.is_empty() || was == wanted,
+        // A screen that stays on longer still is left so.
+        "screen_off_timeout" => was.parse::<u64>().is_ok_and(|w| wanted.parse().is_ok_and(|x: u64| w >= x)),
+        _ => was == wanted,
+    }
+}
 
 /// The activity a launcher starts, from `cmd package resolve-activity --brief`.
 pub fn parse_activity(out: &str) -> Option<String> {
@@ -267,15 +306,15 @@ pub fn permission_names(name: &str) -> Result<Vec<String>, DeviceError> {
 /// The shell lines that give one permission its answer. `deny` also marks it
 /// as the person's final choice, so asking shows no dialog; `ask` clears
 /// that mark, so the dialog shows even for an app that kept its state.
-pub fn permission_lines(package: &str, permission: &str, answer: Permission) -> Vec<String> {
-    let (p, perm) = (shell_quote(package), shell_quote(permission));
+pub fn permission_lines(user: u32, package: &str, permission: &str, answer: Permission) -> Vec<String> {
+    let what = format!("--user {user} {} {}", shell_quote(package), shell_quote(permission));
     match answer {
-        Permission::Allow => vec![format!("pm grant {p} {perm}")],
+        Permission::Allow => vec![format!("pm grant {what}")],
         Permission::Deny => {
-            vec![format!("pm revoke {p} {perm}"), format!("pm set-permission-flags {p} {perm} user-set user-fixed")]
+            vec![format!("pm revoke {what}"), format!("pm set-permission-flags {what} user-set user-fixed")]
         }
         Permission::Ask => {
-            vec![format!("pm revoke {p} {perm}"), format!("pm clear-permission-flags {p} {perm} user-set user-fixed")]
+            vec![format!("pm revoke {what}"), format!("pm clear-permission-flags {what} user-set user-fixed")]
         }
     }
 }
@@ -283,7 +322,17 @@ pub fn permission_lines(package: &str, permission: &str, answer: Permission) -> 
 /// The app an app-not-responding dialog is about, from `dumpsys window`'s
 /// focus: `mCurrentFocus=Window{4f1 u0 Application Not Responding: dev.x}`.
 pub fn anr_showing(window: &str) -> Option<String> {
-    let rest = window.split("Application Not Responding: ").nth(1)?;
+    named_after(window, "Application Not Responding: ")
+}
+
+/// The app any of Android's dialogs about one in trouble is about: that it isn't responding, or
+/// that it has stopped (`Application Error: dev.x`).
+pub fn trouble_showing(window: &str) -> Option<String> {
+    anr_showing(window).or_else(|| named_after(window, "Application Error: "))
+}
+
+fn named_after(window: &str, title: &str) -> Option<String> {
+    let rest = window.split(title).nth(1)?;
     let package: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect();
     (!package.is_empty()).then_some(package)
 }
@@ -309,14 +358,18 @@ pub fn has_no_lock(verify: &str) -> bool {
     verify.contains("verified successfully")
 }
 
-/// An Android device or emulator, by its serial.
-#[derive(Debug)]
+/// What is installed of an APK: its size and time, by its package and whose it is.
+type Installed = BTreeMap<(String, u32), (u64, Option<SystemTime>)>;
+
+/// An Android device or emulator, by its serial. Clones are the same device.
+#[derive(Debug, Clone)]
 pub struct AndroidDevice {
     adb: Adb,
     serial: String,
-    /// The APKs installed by this run, by package: their size and time, so a
-    /// changed build is installed again.
-    installed: Mutex<BTreeMap<String, (u64, Option<SystemTime>)>>,
+    /// The APKs installed by this run, for whom: a changed build is installed again.
+    installed: Arc<Mutex<Installed>>,
+    /// Whose apps the flow runs here.
+    people: Arc<Mutex<people::People>>,
     /// Shell lines that put back what a flow changed on the device (its
     /// screen lock, airplane mode), run last first by `restore`.
     undo: Undo,
@@ -325,7 +378,7 @@ pub struct AndroidDevice {
 impl AndroidDevice {
     pub fn new(adb: Adb, serial: String) -> Self {
         let undo = Undo::new(&serial);
-        Self { adb, serial, installed: Mutex::new(BTreeMap::new()), undo }
+        Self { adb, serial, installed: Default::default(), people: Default::default(), undo }
     }
 
     /// Every device `adb` has ready, or only `$ANDROID_SERIAL` when it is set.
@@ -367,12 +420,16 @@ impl AndroidDevice {
         if self.undo.has(&remove(LOCATION_PROVIDERS[0])) {
             return Ok(());
         }
-        let was = self.shell("appops get com.android.shell android:mock_location").await?;
-        self.undo.push(format!("appops set com.android.shell android:mock_location {}", appop_mode(&was)));
-        self.shell("appops set com.android.shell android:mock_location allow").await?;
-        if self.shell("cmd location is-location-enabled").await?.trim() == "false" {
-            self.undo.push("cmd location set-location-enabled false".into());
-            self.shell("cmd location set-location-enabled true").await?;
+        // The shell that feeds them is the first user's, whoever is in front.
+        let was = self.shell("appops get --user 0 com.android.shell android:mock_location").await?;
+        self.undo.push(format!("appops set --user 0 com.android.shell android:mock_location {}", appop_mode(&was)));
+        self.shell("appops set --user 0 com.android.shell android:mock_location allow").await?;
+        // Each person's own switch: a user just made can start with it off.
+        for user in self.everyone().await? {
+            if self.shell(&format!("cmd location is-location-enabled --user {user}")).await?.trim() == "false" {
+                self.undo.push(format!("cmd location set-location-enabled false --user {user}"));
+                self.shell(&format!("cmd location set-location-enabled true --user {user}")).await?;
+            }
         }
         for p in LOCATION_PROVIDERS {
             self.undo.push(remove(p));
@@ -397,9 +454,10 @@ impl AndroidDevice {
         app.android.as_ref().ok_or_else(|| DeviceError("the app has no android build".into()))
     }
 
-    /// Installs the app's APK, unless this run installed the same one already.
+    /// Installs the app's APK for the one whose it is, unless this run installed the same one already.
     async fn install(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError> {
         let build = Self::package(app)?;
+        let user = self.user_of(app).await?;
         let apk = if Path::new(&build.apk).is_absolute() { PathBuf::from(&build.apk) } else { base.join(&build.apk) };
         let meta = std::fs::metadata(&apk).map_err(|_| {
             DeviceError(format!(
@@ -408,15 +466,22 @@ impl AndroidDevice {
             ))
         })?;
         let stamp = (meta.len(), meta.modified().ok());
-        if lock(&self.installed).get(&build.package) == Some(&stamp) {
+        let key = (build.package.clone(), user);
+        if lock(&self.installed).get(&key) == Some(&stamp) {
             return Ok(());
         }
-        let path = apk.to_string_lossy().to_string();
-        let out = self.adb(&["install", "-r", &path]).await?;
-        if !out.contains("Success") {
+        // Another person has this very build: given to this one too, which leaves theirs running.
+        let theirs = lock(&self.installed).iter().any(|((p, _), s)| *p == build.package && *s == stamp);
+        let out = if theirs {
+            self.shell(&format!("pm install-existing --user {user} {}", shell_quote(&build.package))).await?
+        } else {
+            let path = apk.to_string_lossy().to_string();
+            self.adb(&["install", "-r", "--user", &user.to_string(), &path]).await?
+        };
+        if !out.contains("Success") && !out.contains("installed for user") {
             return Err(DeviceError(format!("installing {}: {}", apk.display(), out.trim())));
         }
-        lock(&self.installed).insert(build.package.clone(), stamp);
+        lock(&self.installed).insert(key, stamp);
         Ok(())
     }
 
@@ -437,11 +502,12 @@ impl AndroidDevice {
     /// manifest; a name none of whose permissions the app uses fails.
     async fn give_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
         let package = &Self::package(app)?.package;
+        let user = self.user_of(app).await?;
         for (name, answer) in answers {
             let mut refused = Vec::new();
             let names = permission_names(name)?;
             for perm in &names {
-                for line in permission_lines(package, perm, *answer) {
+                for line in permission_lines(user, package, perm, *answer) {
                     if let Err(e) = self.shell(&line).await {
                         refused.push(e.0);
                         break;
@@ -505,26 +571,58 @@ impl AndroidDevice {
         before
     }
 
-    /// Turns off what changes typed text or covers the screen ([`TYPING`]),
+    /// Turns off, for one person, what changes typed text or covers the screen ([`TYPING`], [`AWAKE`]),
     /// written down to put back when the flow ends.
-    async fn typing_plain(&self) {
-        for (namespace, name, off) in TYPING {
-            let Ok(v) = self.shell(&format!("settings get {namespace} {name}")).await else { continue };
-            let v = v.trim();
-            // An autofill service never set is already off; a spell checker never set is on.
-            let already = v == off || (name == "autofill_service" && (v.is_empty() || v == "null"));
-            if already {
+    async fn calm(&self, user: u32) {
+        let wanted: Vec<_> = TYPING.iter().chain(&AWAKE).collect();
+        let ask: Vec<String> = wanted
+            .iter()
+            .map(|(namespace, name, _)| format!("settings get --user {user} {namespace} {name}"))
+            .collect();
+        let Ok(said) = self.shell(&ask.join("; ")).await else { return };
+        let said: Vec<&str> = said.lines().map(str::trim).collect();
+        if said.len() != wanted.len() {
+            return;
+        }
+        for ((namespace, name, value), was) in wanted.into_iter().zip(said) {
+            if already(name, was, value) {
                 continue;
             }
-            self.undo.push(restore_setting_in(namespace, name, v));
-            let _ = self.shell(&format!("settings put {namespace} {name} {off}")).await;
+            self.undo.push(restore_user_setting(user, namespace, name, was));
+            let _ = self.shell(&format!("settings put --user {user} {namespace} {name} {value}")).await;
         }
     }
 
-    async fn pid_of(&self, package: &str) -> Result<Option<u32>, DeviceError> {
-        // `pidof` exits 1 when there is no such process: that is an answer, not a failure.
-        let out = self.shell(&format!("pidof {} || true", shell_quote(package))).await?;
-        Ok(out.split_whitespace().next().and_then(|p| p.parse().ok()))
+    /// This machine's port, opened on the device as its own. The run's was chosen as free here, and the
+    /// device can have it in use for a moment (a connection going out takes any): asked again until it hasn't.
+    async fn reverse(&self, port: u16) -> Result<(), DeviceError> {
+        let rule = format!("tcp:{port}");
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match self.adb(&["reverse", &rule, &rule]).await {
+                Err(e) if e.0.contains("Address already in use") && tokio::time::Instant::now() < until => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                other => return other.map(|_| ()),
+            }
+        }
+    }
+
+    /// The process of one person's app.
+    async fn pid_of(&self, package: &str, user: u32) -> Result<Option<u32>, DeviceError> {
+        Ok(process_of(&self.shell(&processes_line(package)).await?, user))
+    }
+
+    /// The activity a launcher starts a person's app with.
+    async fn launcher_activity(&self, package: &str, user: u32) -> Result<String, DeviceError> {
+        let found = self
+            .shell(&format!(
+                "cmd package resolve-activity --brief --user {user} -c android.intent.category.LAUNCHER {}",
+                shell_quote(package)
+            ))
+            .await?;
+        parse_activity(&found)
+            .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))
     }
 }
 
@@ -549,9 +647,17 @@ impl Device for AndroidDevice {
     async fn clear_state(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError> {
         // Before anything is installed: a locked device takes the app but won't run it.
         self.check_unlocked().await?;
-        self.install(app, base).await?;
         let package = &Self::package(app)?.package;
-        let out = self.shell(&format!("pm clear {}", shell_quote(package))).await?;
+        let user = self.user_of(app).await?;
+        if self.several_people() {
+            // `pm clear --user` ends the app for everyone (seen on Android 15), and another person's is to
+            // go on running. Taken from this one and given back, it is as new, and only theirs. Not there yet: no matter.
+            let _ = self.shell(&format!("pm uninstall --user {user} {}", shell_quote(package))).await;
+            lock(&self.installed).remove(&(package.clone(), user));
+            return self.install(app, base).await;
+        }
+        self.install(app, base).await?;
+        let out = self.shell(&format!("pm clear --user {user} {}", shell_quote(package))).await?;
         if !out.contains("Success") {
             return Err(DeviceError(format!("`pm clear {package}`: {}", out.trim())));
         }
@@ -560,38 +666,37 @@ impl Device for AndroidDevice {
 
     async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
         let package = Self::package(app)?.package.clone();
+        let user = self.user_of(app).await?;
+        if self.several_people() {
+            // Android starts no app for someone who is behind.
+            self.bring_user(user).await?;
+        }
         self.check_unlocked().await?;
         self.install(app, &l.base).await?;
+        self.started_package(&package);
         let port = port_of(&l.endpoint.url)
             .ok_or_else(|| DeviceError(format!("no port in the run's address {}", l.endpoint.url)))?;
-        let rule = format!("tcp:{port}");
-        self.adb(&["reverse", &rule, &rule]).await?;
-        self.shell(&format!("am force-stop {}", shell_quote(&package))).await?;
-        let found = self
-            .shell(&format!(
-                "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {}",
-                shell_quote(&package)
-            ))
-            .await?;
-        let activity = parse_activity(&found)
-            .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))?;
+        self.reverse(port).await?;
+        self.shell(&format!("am force-stop --user {user} {}", shell_quote(&package))).await?;
+        let activity = self.launcher_activity(&package, user).await?;
 
         self.give_permissions(app, &app.permissions).await?;
         if let Some(locale) = &l.locale {
             // The app's own language (Android 13 and later), as a person sets it in Settings; put back at the end.
             let pkg = shell_quote(&package);
-            let back = format!("cmd locale set-app-locales {pkg} --locales ''");
+            let back = format!("cmd locale set-app-locales {pkg} --user {user} --locales ''");
             self.undo.remove(&back);
             self.undo.push(back);
-            let out =
-                self.shell(&format!("cmd locale set-app-locales {pkg} --locales {}", shell_quote(locale))).await?;
+            let out = self
+                .shell(&format!("cmd locale set-app-locales {pkg} --user {user} --locales {}", shell_quote(locale)))
+                .await?;
             if out.contains("Exception") || out.contains("Unknown") {
                 return Err(DeviceError(format!("setting {package}'s language to {locale}: {}", out.trim())));
             }
         }
         let animations = self.animations_off().await;
-        self.typing_plain().await;
-        let line = start_command(&activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
+        self.calm(user).await;
+        let line = start_command(user, &activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
         let started = self.shell(&line).await?;
         if started.contains("Error") {
             return Err(DeviceError(format!("`am start` for {activity}: {}", started.trim())));
@@ -599,7 +704,7 @@ impl Device for AndroidDevice {
 
         let mut pid = None;
         for _ in 0..50 {
-            pid = self.pid_of(&package).await?;
+            pid = self.pid_of(&package, user).await?;
             if pid.is_some() {
                 break;
             }
@@ -610,8 +715,9 @@ impl Device for AndroidDevice {
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();
         let logcat = self.follow_log(pid, &output);
         let running = Box::new(AndroidRunning {
-            device: AndroidDevice::new(self.adb.clone(), self.serial.clone()),
+            device: self.clone(),
             package,
+            user,
             pid,
             port,
             animations,
@@ -624,8 +730,7 @@ impl Device for AndroidDevice {
             return Ok(running);
         }
         // No driver inside: UIAutomator reads the screen the app is on, in front.
-        let device = AndroidDevice::new(self.adb.clone(), self.serial.clone());
-        match system::SystemDriver::new(device, self.undo.clone()).await {
+        match system::SystemDriver::new(self.clone(), self.undo.clone()).await {
             Ok(d) => Ok(Box::new(rehearse_ports::WithDriver { running, driver: Arc::new(d) })),
             Err(e) => {
                 let _ = running.stop().await;
@@ -648,39 +753,54 @@ impl Device for AndroidDevice {
         }
     }
 
-    /// Sets the flow's PIN as the screen lock, when the device has none, and
-    /// clears it in `restore`. A device that has a lock keeps it, and only
-    /// when the flow's PIN is that lock's.
+    async fn prepare_users(&self, names: &[String]) -> Result<(), DeviceError> {
+        self.ready_people(names).await
+    }
+
+    /// Sets the flow's PIN as the screen lock of each person it is about, where they have none, and
+    /// clears it in `restore`. One who has a lock keeps it, and only when the flow's PIN is that
+    /// lock's. A screen that is locked is then unlocked with it.
     async fn prepare(&self, spec: &DeviceSpec) -> Result<(), DeviceError> {
         let Some(pin) = &spec.pin else { return Ok(()) };
         let quoted = shell_quote(pin);
-        let verify = self.shell("locksettings verify 2>&1 || true").await?;
-        if has_no_lock(&verify) {
-            self.shell(&format!("locksettings set-pin {quoted}")).await?;
-            self.undo.push("wm dismiss-keyguard".into());
-            self.undo.push("input keyevent KEYCODE_WAKEUP".into());
-            self.undo.push(format!("locksettings clear --old {quoted}"));
-            return Ok(());
+        for user in self.everyone().await? {
+            let verify = self.shell(&format!("locksettings verify --user {user} 2>&1 || true")).await?;
+            if has_no_lock(&verify) {
+                self.undo.push("wm dismiss-keyguard".into());
+                self.undo.push("input keyevent KEYCODE_WAKEUP".into());
+                self.undo.push(format!("locksettings clear --old {quoted} --user {user}"));
+                self.shell(&format!("locksettings set-pin --user {user} {quoted}")).await?;
+                continue;
+            }
+            let ours = self.shell(&format!("locksettings verify --old {quoted} --user {user} 2>&1 || true")).await?;
+            if !has_no_lock(&ours) {
+                return Err(DeviceError(format!(
+                    "{} already has a screen lock, and the flow's PIN is not it: remove the device's lock, \
+                     or give the flow its PIN; if a run that was killed set it, `rehearse devices restore` takes it off",
+                    self.serial
+                )));
+            }
         }
-        let ours = self.shell(&format!("locksettings verify --old {quoted} 2>&1 || true")).await?;
-        if has_no_lock(&ours) {
-            return Ok(());
-        }
-        Err(DeviceError(format!(
-            "{} already has a screen lock, and the flow's PIN is not it: remove the device's lock, \
-             or give the flow its PIN; if a run that was killed set it, `rehearse devices restore` takes it off",
-            self.serial
-        )))
+        self.keep_pin(pin);
+        self.unlock().await
+    }
+
+    async fn bring_person(&self, app: &AppSpec) -> Result<(), DeviceError> {
+        self.bring_user(self.user_of(app).await?).await
     }
 
     async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
-        let device = AndroidDevice::new(self.adb.clone(), self.serial.clone());
-        let driver = system::SystemDriver::new(device, self.undo.clone()).await.map_err(|e| DeviceError(e.message))?;
+        let driver =
+            system::SystemDriver::new(self.clone(), self.undo.clone()).await.map_err(|e| DeviceError(e.message))?;
         Ok(Arc::new(driver))
     }
 
     async fn enter_pin(&self, pin: &str) -> Result<(), DeviceError> {
         self.show_pin_pad().await?;
+        // The lock screen's pad is tapped; the system's prompt over an app has a field, which is typed in.
+        if keyguard_showing(&self.shell("dumpsys window").await?) && self.tap_pin(pin, Duration::from_secs(3)).await? {
+            return Ok(());
+        }
         let typed = input_text(pin).map_err(|e| DeviceError(e.message))?;
         self.shell(&format!("input text {typed}")).await?;
         self.shell("input keyevent KEYCODE_ENTER").await?;
@@ -688,6 +808,7 @@ impl Device for AndroidDevice {
     }
 
     async fn restore(&self) {
+        self.forget_people().await;
         for line in self.undo.take_all().iter() {
             let _ = self.shell(line).await;
         }
@@ -726,7 +847,9 @@ impl Device for AndroidDevice {
         Ok(())
     }
 
-    /// Rotation by hand, not by the sensor, put back at the end.
+    /// Rotation by hand, not by the sensor, put back at the end. It is the screen's and no one's own: at a
+    /// switch of users Android writes it into the settings of the one who comes. So in a
+    /// flow of several people it is put back for them all.
     async fn set_orientation(&self, orientation: Orientation) -> Result<(), DeviceError> {
         let rotation = match orientation {
             Orientation::Portrait => "0",
@@ -734,7 +857,10 @@ impl Device for AndroidDevice {
         };
         for (name, value) in [("accelerometer_rotation", "0"), ("user_rotation", rotation)] {
             let was = self.shell(&format!("settings get system {name}")).await?;
-            let line = restore_setting_in("system", name, was.trim());
+            let line = match self.several_people() {
+                true => restore_for_all("system", name, was.trim()),
+                false => restore_setting_in("system", name, was.trim()),
+            };
             self.undo.remove(&line);
             self.undo.push(line);
             // Undone between the two: turned back first, then the sensor again.
@@ -748,7 +874,8 @@ impl Device for AndroidDevice {
 
     async fn set_dark_mode(&self, on: bool) -> Result<(), DeviceError> {
         let was = self.shell("cmd uimode night").await?;
-        let back = format!("cmd uimode night {}", if was.contains("yes") { "yes" } else { "no" });
+        let user = self.front_user().await?;
+        let back = restore_dark_mode(user, was.contains("yes"));
         self.undo.remove(&back);
         self.undo.push(back);
         self.shell(&format!("cmd uimode night {}", if on { "yes" } else { "no" })).await?;
@@ -782,6 +909,13 @@ impl Device for AndroidDevice {
     /// Into `Pictures/Rehearse`, where the gallery finds them; the folder goes at the end.
     async fn add_media(&self, files: &[PathBuf]) -> Result<(), DeviceError> {
         const FOLDER: &str = "/sdcard/Pictures/Rehearse";
+        if self.several_people() && self.front_user().await? != self.user_of(&AppSpec::default()).await? {
+            return Err(DeviceError(
+                "pictures go in the gallery of the device's first user alone: Android lets no one from outside into \
+                 another's files"
+                    .into(),
+            ));
+        }
         let gone = format!("rm -rf {FOLDER}");
         self.undo.remove(&gone);
         self.undo.push(gone);
@@ -845,13 +979,7 @@ impl Device for AndroidDevice {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err(DeviceError("screenrecord did not start within 5s".into()));
         }
-        Ok(Box::new(AndroidRecording {
-            device: AndroidDevice::new(self.adb.clone(), self.serial.clone()),
-            undo: self.undo.clone(),
-            gone,
-            stop,
-            task,
-        }))
+        Ok(Box::new(AndroidRecording { device: self.clone(), undo: self.undo.clone(), gone, stop, task }))
     }
 
     async fn blocking_dialog(&self) -> Option<String> {
@@ -864,17 +992,14 @@ impl Device for AndroidDevice {
     /// The launcher's own intent: Android brings the app's task forward, as it is, without starting it again.
     async fn bring_forward(&self, app: &AppSpec) -> Result<(), DeviceError> {
         let package = &Self::package(app)?.package;
-        let found = self
-            .shell(&format!(
-                "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {}",
-                shell_quote(package)
-            ))
-            .await?;
-        let activity = parse_activity(&found)
-            .ok_or_else(|| DeviceError(format!("{package} has no activity a launcher can start: {}", found.trim())))?;
+        let user = self.user_of(app).await?;
+        if self.several_people() {
+            self.bring_user(user).await?;
+        }
+        let activity = self.launcher_activity(package, user).await?;
         let out = self
             .shell(&format!(
-                "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {}",
+                "am start -W --user {user} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {}",
                 shell_quote(&activity)
             ))
             .await?;
@@ -886,9 +1011,10 @@ impl Device for AndroidDevice {
 
     async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError> {
         let package = &Self::package(app)?.package;
+        let user = self.user_of(app).await?;
         let out = self
             .shell(&format!(
-                "am start -W -a android.intent.action.VIEW -d {} {}",
+                "am start -W --user {user} -a android.intent.action.VIEW -d {} {}",
                 shell_quote(link),
                 shell_quote(package)
             ))
@@ -903,15 +1029,16 @@ impl Device for AndroidDevice {
     /// then its process ended, so that starting it again restores what it saved.
     async fn kill_app(&self, app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError> {
         let package = Self::package(app)?.package.clone();
+        let user = self.user_of(app).await?;
         self.shell("input keyevent KEYCODE_HOME").await?;
         // Asked again until it ends: `am kill` passes over an app Android hasn't
         // put in the background yet, which takes a slow device a while.
         let until = tokio::time::Instant::now() + Duration::from_secs(15);
         while tokio::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(800)).await;
-            self.shell(&format!("am kill {}", shell_quote(&package))).await?;
+            self.shell(&format!("am kill --user {user} {}", shell_quote(&package))).await?;
             tokio::time::sleep(Duration::from_millis(200)).await;
-            if self.pid_of(&package).await?.is_none() {
+            if self.pid_of(&package, user).await?.is_none() {
                 // Put back what starting it changed (its port, the animations), as a stop does.
                 let _ = running.stop().await;
                 return Ok(());
@@ -923,6 +1050,16 @@ impl Device for AndroidDevice {
     async fn set_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
         self.give_permissions(app, answers).await
     }
+}
+
+/// The line that gives a person their dark mode back: `cmd uimode` sets that of whoever is in front,
+/// so one who is behind has it written in their settings, for when they come back.
+pub fn restore_dark_mode(user: u32, was: bool) -> String {
+    let (word, number) = if was { ("yes", 2) } else { ("no", 1) };
+    format!(
+        "if [ \"$(am get-current-user)\" = {user} ]; then cmd uimode night {word}; \
+         else settings put --user {user} secure ui_night_mode {number}; fi"
+    )
 }
 
 /// The location providers a test location replaces: satellites, and the network's.
@@ -1006,6 +1143,8 @@ impl AndroidDevice {
 struct AndroidRunning {
     device: AndroidDevice,
     package: String,
+    /// Whose it is: another person's of the same package is not touched.
+    user: u32,
     pid: u32,
     port: u16,
     animations: Vec<(String, String)>,
@@ -1025,7 +1164,7 @@ impl Running for AndroidRunning {
         if *lock(&self.stopped) {
             return Some("stopped".into());
         }
-        match self.device.pid_of(&self.package).await {
+        match self.device.pid_of(&self.package, self.user).await {
             Ok(Some(p)) if p == self.pid => None,
             Ok(Some(p)) => Some(format!("its process {} ended, and another ({p}) took its place", self.pid)),
             Ok(None) => Some(format!("its process {} ended", self.pid)),
@@ -1041,7 +1180,11 @@ impl Running for AndroidRunning {
             }
             *stopped = true;
         }
-        let result = self.device.shell(&format!("am force-stop {}", shell_quote(&self.package))).await.map(|_| ());
+        let result = self
+            .device
+            .shell(&format!("am force-stop --user {} {}", self.user, shell_quote(&self.package)))
+            .await
+            .map(|_| ());
         let _ = self.device.adb(&["reverse", "--remove", &format!("tcp:{}", self.port)]).await;
         for (name, value) in &self.animations {
             let line = restore_setting(name, value);
@@ -1141,13 +1284,14 @@ mod tests {
 
     #[test]
     fn the_start_line_carries_the_settings_as_extras() {
-        let line = start_command("dev.x/.MainActivity", "ws://127.0.0.1:4100/", "t0k", "till", &[]);
+        let line = start_command(0, "dev.x/.MainActivity", "ws://127.0.0.1:4100/", "t0k", "till", &[]);
         assert_eq!(
             line,
-            "am start -W -n 'dev.x/.MainActivity' --es REHEARSE_URL 'ws://127.0.0.1:4100/' \
+            "am start -W --user 0 -n 'dev.x/.MainActivity' --es REHEARSE_URL 'ws://127.0.0.1:4100/' \
              --es REHEARSE_TOKEN 't0k' --es REHEARSE_NAME 'till'"
         );
-        let with_args = start_command("a/.B", "u", "t", "n", &["--server=x".into(), "a,b".into()]);
+        let with_args = start_command(10, "a/.B", "u", "t", "n", &["--server=x".into(), "a,b".into()]);
+        assert!(with_args.starts_with("am start -W --user 10 -n 'a/.B'"), "{with_args}");
         assert!(with_args.ends_with(" --esal REHEARSE_ARGS '--server=x,a\\,b'"), "{with_args}");
     }
 
@@ -1167,14 +1311,14 @@ mod tests {
         assert!(locked_reason("State: RUNNING_UNLOCKED", screen).unwrap().contains("screen is locked"));
         assert_eq!(locked_reason("State: RUNNING_UNLOCKED", "deviceLocked=0"), None);
         // Two users: only the one in front counts, each way round.
-        let users = "Users:\n  UserInfo{0:null:4c13} serialNo=0\n    State: RUNNING_LOCKED\n  UserInfo{10:ani:410} serialNo=10\n    State: RUNNING_UNLOCKED\n";
+        let users = "Users:\n  UserInfo{0:null:4c13} serialNo=0\n    State: RUNNING_LOCKED\n  UserInfo{10:staff:410} serialNo=10\n    State: RUNNING_UNLOCKED\n";
         let owner = " User \"Owner\" (id=0, flags=0x4c13)";
-        let ani = " User \"ani\" (id=10, flags=0x410)";
-        let in_front = format!("{owner}: deviceLocked=1\n{ani} (current): deviceLocked=0\n");
+        let staff = " User \"staff\" (id=10, flags=0x410)";
+        let in_front = format!("{owner}: deviceLocked=1\n{staff} (current): deviceLocked=0\n");
         assert_eq!(locked_reason(users, &in_front), None);
-        let locked_screen = format!("{owner}: deviceLocked=0\n{ani} (current): deviceLocked=1\n");
+        let locked_screen = format!("{owner}: deviceLocked=0\n{staff} (current): deviceLocked=1\n");
         assert!(locked_reason(users, &locked_screen).unwrap().contains("screen is locked"));
-        let behind = format!("{owner} (current): deviceLocked=0\n{ani}: deviceLocked=0\n");
+        let behind = format!("{owner} (current): deviceLocked=0\n{staff}: deviceLocked=0\n");
         assert!(locked_reason(users, &behind).unwrap().contains("not been unlocked since it started"));
     }
 
@@ -1191,6 +1335,34 @@ mod tests {
     }
 
     #[test]
+    fn a_persons_setting_is_put_back_as_theirs() {
+        assert_eq!(
+            restore_user_setting(10, "system", "screen_off_timeout", "60000"),
+            "settings put --user 10 system screen_off_timeout '60000'"
+        );
+        assert_eq!(
+            restore_user_setting(0, "secure", "screensaver_enabled", "null"),
+            "settings delete --user 0 secure screensaver_enabled"
+        );
+        assert_eq!(
+            restore_for_all("system", "user_rotation", "0"),
+            r"for u in $(pm list users | sed -nE 's/.*UserInfo\{([0-9]+):.*/\1/p'); do settings put --user $u system user_rotation '0'; done"
+        );
+        assert!(restore_dark_mode(10, false).ends_with("else settings put --user 10 secure ui_night_mode 1; fi"));
+    }
+
+    #[test]
+    fn a_setting_already_so_is_left() {
+        assert!(already("autofill_service", "null", "null") && already("autofill_service", "", "null"));
+        assert!(!already("autofill_service", "x/.Y", "null"));
+        assert!(!already("spell_checker_enabled", "null", "0"), "never set is on");
+        assert!(already("screen_off_timeout", "2147483647", "1800000"), "longer still");
+        assert!(
+            !already("screen_off_timeout", "60000", "1800000") && !already("screen_off_timeout", "null", "1800000")
+        );
+    }
+
+    #[test]
     fn permissions_by_short_name_or_full() {
         assert_eq!(permission_names("camera").unwrap(), ["android.permission.CAMERA"]);
         assert_eq!(permission_names("location").unwrap().len(), 2);
@@ -1202,11 +1374,14 @@ mod tests {
     #[test]
     fn each_answer_to_a_permission() {
         let p = "android.permission.CAMERA";
-        assert_eq!(permission_lines("dev.x", p, Permission::Allow), ["pm grant 'dev.x' 'android.permission.CAMERA'"]);
-        let deny = permission_lines("dev.x", p, Permission::Deny);
-        assert_eq!(deny[0], "pm revoke 'dev.x' 'android.permission.CAMERA'");
+        assert_eq!(
+            permission_lines(10, "dev.x", p, Permission::Allow),
+            ["pm grant --user 10 'dev.x' 'android.permission.CAMERA'"]
+        );
+        let deny = permission_lines(0, "dev.x", p, Permission::Deny);
+        assert_eq!(deny[0], "pm revoke --user 0 'dev.x' 'android.permission.CAMERA'");
         assert!(deny[1].starts_with("pm set-permission-flags") && deny[1].ends_with("user-set user-fixed"));
-        let ask = permission_lines("dev.x", p, Permission::Ask);
+        let ask = permission_lines(0, "dev.x", p, Permission::Ask);
         assert!(ask[1].starts_with("pm clear-permission-flags"));
     }
 
@@ -1215,6 +1390,10 @@ mod tests {
         let w = "  mCurrentFocus=Window{4f1c2a u0 Application Not Responding: dev.rehearse.x}\n";
         assert_eq!(anr_showing(w).as_deref(), Some("dev.rehearse.x"));
         assert_eq!(anr_showing("  mCurrentFocus=Window{4f1c2a u0 dev.x/dev.x.MainActivity}"), None);
+        let stopped = "  mCurrentFocus=Window{4f1c2a u0 Application Error: com.example.launcher}";
+        assert_eq!(anr_showing(stopped), None);
+        assert_eq!(trouble_showing(stopped).as_deref(), Some("com.example.launcher"));
+        assert_eq!(trouble_showing(w).as_deref(), Some("dev.rehearse.x"));
     }
 
     #[test]

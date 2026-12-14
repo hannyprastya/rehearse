@@ -743,6 +743,19 @@ impl Device for FakeDevice {
         Ok(())
     }
 
+    async fn prepare_users(&self, names: &[String]) -> Result<(), DeviceError> {
+        if self.platform != "android" {
+            return Err(DeviceError(format!("a {} device has no users", self.platform)));
+        }
+        lock(&self.log).push(format!("users {}", names.join(" ")));
+        Ok(())
+    }
+
+    async fn bring_person(&self, app: &AppSpec) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("person {}", app.user.as_deref().unwrap_or("first")));
+        Ok(())
+    }
+
     async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
         match &self.system {
             Some(d) => Ok(d.clone()),
@@ -809,7 +822,12 @@ impl Device for FakeDevice {
     }
 
     async fn bring_forward(&self, app: &AppSpec) -> Result<(), DeviceError> {
-        lock(&self.log).push(format!("front {}", app.desktop_build(&self.platform).unwrap_or("?")));
+        let build = app.android.as_ref().filter(|_| self.platform == "android").map(|a| a.package.as_str());
+        let mut line = format!("front {}", build.or(app.desktop_build(&self.platform)).unwrap_or("?"));
+        if let Some(u) = &app.user {
+            line.push_str(&format!(" of {u}"));
+        }
+        lock(&self.log).push(line);
         Ok(())
     }
 

@@ -98,6 +98,23 @@ pub trait Device: Send + Sync + fmt::Debug {
         }
     }
 
+    /// Readies the device's users for a flow whose apps name some (`user: staff`): those it has none
+    /// of are made, and [`Device::restore`] removes those again. Called before [`Device::prepare`],
+    /// whose screen lock is then each person's, and only when an app names one.
+    async fn prepare_users(&self, _names: &[String]) -> Result<(), DeviceError> {
+        Err(DeviceError(format!(
+            "`user:` is an Android user, and a {} device has none: give each person a device of their own",
+            self.platform()
+        )))
+    }
+
+    /// Brings the person whose app this is to the front, their screen unlocked, and leaves what it shows
+    /// as it is: the system's prompt over the app, for a `system:` step. Asked only of a device
+    /// that took [`Device::prepare_users`].
+    async fn bring_person(&self, _app: &AppSpec) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
     /// The device's outside driver: what the operating system shows, seen and
     /// touched as a person would, for `system:` steps. It answers the same
     /// calls as an app's driver.
@@ -168,7 +185,8 @@ pub trait Device: Send + Sync + fmt::Debug {
         None
     }
 
-    /// Brings a running app to the front, where a phone draws only one app.
+    /// Brings a running app to the front, where a phone draws only one app, and before
+    /// it the person whose it is.
     /// A desktop draws every window: nothing to do.
     async fn bring_forward(&self, _app: &AppSpec) -> Result<(), DeviceError> {
         Ok(())

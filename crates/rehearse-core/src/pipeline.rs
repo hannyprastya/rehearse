@@ -184,6 +184,12 @@ impl FlowRun<'_> {
                     return Ok(Done { element: None, skipped: true });
                 }
             }
+            // A step on what the device shows, or that starts something there: done in its person's hands.
+            if on_their_screen(&step.kind) {
+                if let Some(name) = step.on.clone().or_else(|| app.clone()).filter(|a| !is_system(a)) {
+                    self.bring_person(&name).await?;
+                }
+            }
             if needs_app(&step.kind) {
                 let name = self.app_name(step)?;
                 self.check_alive(&name).await?;
@@ -560,6 +566,11 @@ impl FlowRun<'_> {
         for (sel, want_shown) in [(&c.see, true), (&c.not_see, false)] {
             if let Some(sel) = sel {
                 let app = self.app_name(step)?;
+                // Read from outside, only what is in front can be looked at.
+                match step.on.as_deref().filter(|_| is_system(&app)) {
+                    Some(on) => self.bring_person(on).await?,
+                    None => self.look_at(&app).await?,
+                }
                 let sel = self.resolve_selector(sel)?;
                 let tree = self.tree(&app).await?;
                 let (texts, locale) = self.match_cx(&app);
@@ -707,8 +718,12 @@ impl FlowRun<'_> {
         // Only the apps on this app's device take turns in front.
         let on_it = |k: &String| !is_system(k) && self.device_of(k).is_ok_and(|d| Arc::ptr_eq(&d, &device));
         let several = self.apps.keys().filter(|k| on_it(k)).count() > 1;
-        let place = self.device_name_of(app);
-        if !several || self.front.get(&place).map(String::as_str) == Some(app) {
+        let user = self.user_of(app);
+        let there = self
+            .front
+            .get(&self.device_name_of(app))
+            .is_some_and(|f| f.user == user && f.apps.get(&user).map(String::as_str) == Some(app));
+        if !several || there {
             return Ok(());
         }
         let Some(spec) = self.specs.get(app).cloned() else { return Ok(()) };
@@ -716,7 +731,54 @@ impl FlowRun<'_> {
             .bring_forward(&spec)
             .await
             .map_err(|e| fail(ErrorCode::SetupFailed, format!("bringing app `{app}` forward: {e}")))?;
-        self.front.insert(place, app.to_string());
+        self.now_in_front(app);
         Ok(())
     }
+
+    /// Brings the person an app is run as to the front, when another has the device, and leaves what
+    /// they see as it is: the app, or what the system shows over it.
+    pub(crate) async fn bring_person(&mut self, app: &str) -> Result<(), Failure> {
+        let (user, place) = (self.user_of(app), self.device_name_of(app));
+        // Before anything started there is no one to bring: the app's start does.
+        if self.front.get(&place).is_none_or(|f| f.user == user) {
+            return Ok(());
+        }
+        let device = self.device_of(app)?;
+        let Some(spec) = self.specs.get(app).cloned() else { return Ok(()) };
+        device
+            .bring_person(&spec)
+            .await
+            .map_err(|e| fail(ErrorCode::SetupFailed, format!("bringing the person app `{app}` is for: {e}")))?;
+        if let Some(f) = self.front.get_mut(&place) {
+            f.user = user;
+        }
+        Ok(())
+    }
+
+    /// Readies an app to be looked at. Its own driver sees it wherever it is; the outside
+    /// driver sees what is in front, so the app is brought there.
+    pub(crate) async fn look_at(&mut self, app: &str) -> Result<(), Failure> {
+        match self.specs.get(app) {
+            Some(s) if s.driver == rehearse_flow::AppDriver::Outside => self.bring_forward(app).await,
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether a step acts on what its person's screen shows, or starts something there, and is
+/// not brought its app by the pipeline as the steps on an app's elements are.
+fn on_their_screen(kind: &StepKind) -> bool {
+    matches!(
+        kind,
+        StepKind::System(_)
+            | StepKind::Launch(_)
+            | StepKind::OpenLink(_)
+            | StepKind::Kill(_)
+            | StepKind::Back(_)
+            | StepKind::Location(_)
+            | StepKind::Travel(_)
+            | StepKind::Orientation(_)
+            | StepKind::DarkMode(_)
+            | StepKind::AddMedia(_)
+    )
 }

@@ -96,7 +96,8 @@ impl Helper {
         let gone = format!("pm uninstall {PACKAGE}");
         undo.remove(&gone);
         undo.push(gone);
-        let installed = device.shell(&format!("pm install -r -t {ON_DEVICE}; rm -f {ON_DEVICE}")).await.map_err(e)?;
+        let installed =
+            device.shell(&format!("pm install -r -t --user 0 {ON_DEVICE}; rm -f {ON_DEVICE}")).await.map_err(e)?;
         if !installed.contains("Success") {
             return Err(format!("installing the helper: {}", installed.trim()));
         }
@@ -109,6 +110,9 @@ impl Helper {
             "am",
             "instrument",
             "-w",
+            // The first user's, who is never stopped: it sees whoever is in front.
+            "--user",
+            "0",
             "-e",
             "socket",
             &socket,
