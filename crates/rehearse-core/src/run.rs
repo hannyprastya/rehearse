@@ -397,7 +397,13 @@ impl FlowRun<'_> {
         // Empty with none, so a flow can ask in any workspace.
         self.vars.set_given("environment", self.opts.workspace.chosen.as_ref().map_or("", |c| c.name.as_str()));
         let ws = &self.opts.workspace;
-        for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()) {
+        // What the run was given wins, and stands in for what a file's value would be made of: one
+        // written `${env.NAME}` needs no such variable then.
+        let given = &self.opts.vars;
+        for (k, v) in given {
+            self.vars.set(k, serde_json::Value::String(v.clone()));
+        }
+        for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()).filter(|(k, _)| !given.contains_key(*k)) {
             let value = match v {
                 serde_yaml_ng::Value::String(s) => {
                     serde_json::Value::String(self.vars.resolve(&rehearse_flow::Text(s.clone())).map_err(bad)?)
@@ -405,9 +411,6 @@ impl FlowRun<'_> {
                 other => vars::from_yaml(other),
             };
             self.vars.set(k, value);
-        }
-        for (k, v) in &self.opts.vars {
-            self.vars.set(k, serde_json::Value::String(v.clone()));
         }
         for s in &ws.secrets {
             let value = match s.strip_prefix("env.") {

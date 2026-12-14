@@ -63,6 +63,9 @@ pub struct States {
     pub focused: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<bool>,
+    /// A field that hides what is typed into it, as for a password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obscured: Option<bool>,
 }
 
 impl States {

@@ -13,11 +13,12 @@ use clap::Args;
 use rehearse_core::Bus;
 use rehearse_flow::steps::StepsFile;
 use rehearse_flow::{AiSpec, Environment, Flow, Step, Workspace};
-use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Server};
+use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Ran, Server};
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
 use rehearse_protocol::ErrorCode;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::{bad, exit, find, prep};
 
@@ -62,6 +63,8 @@ struct Desk {
     output: Option<PathBuf>,
     platform: Option<String>,
     vars: BTreeMap<String, String>,
+    /// Secrets typed in the page, by their variables' names: here and nowhere on the disk.
+    kept: Mutex<BTreeMap<String, String>>,
 }
 
 /// A flow file's place, from its path in the workspace: a `.yaml` inside its
@@ -174,6 +177,30 @@ impl Desk {
         }
     }
 
+    /// The workspace's YAML files that are steps files, or that are not.
+    fn files(&self, steps: bool) -> Vec<String> {
+        find::flow_files(&[], &self.ws(), &self.base)
+            .unwrap_or_default()
+            .iter()
+            .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| StepsFile::is_steps_file(&t) == steps))
+            .map(|f| f.strip_prefix(&self.base).unwrap_or(f).to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    /// What a session or a run goes by: `--var`, and the secrets typed here, which are masked.
+    fn options(&self, mut ws: Workspace, platform: Option<String>, run: String) -> rehearse_core::RunOptions {
+        let kept = lock(&self.kept).clone();
+        for name in kept.keys().filter(|n| !self.vars.contains_key(*n)) {
+            if !ws.secrets.contains(name) {
+                ws.secrets.push(name.clone());
+            }
+        }
+        // `--var` was asked for by name, so it wins.
+        let mut vars = kept;
+        vars.extend(self.vars.clone());
+        prep::options(ws, self.base.clone(), platform, vars, run)
+    }
+
     fn output(&self) -> PathBuf {
         prep::output(self.output.as_deref(), &self.ws(), &self.base)
     }
@@ -190,13 +217,60 @@ impl Desk {
 #[async_trait]
 impl Bench for Desk {
     fn flows(&self) -> Vec<String> {
-        find::flow_files(&[], &self.ws(), &self.base)
-            .unwrap_or_default()
-            .iter()
-            // A steps file is called by flows, and has no apps to start.
-            .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| !StepsFile::is_steps_file(&t)))
-            .map(|f| f.strip_prefix(&self.base).unwrap_or(f).to_string_lossy().replace('\\', "/"))
-            .collect()
+        // A steps file is called by flows, and has no apps to start.
+        self.files(false)
+    }
+
+    fn shared(&self) -> Vec<String> {
+        self.files(true)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        let (old, new) = (flow_file(&self.base, from)?, flow_file(&self.base, to)?);
+        if new.exists() {
+            return Err(format!("{to} exists already"));
+        }
+        if let Some(dir) = new.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{to}: {e}"))?;
+        }
+        std::fs::rename(old, new).map_err(|e| format!("{from}: {e}"))
+    }
+
+    fn delete(&self, path: &str) -> Result<(), String> {
+        std::fs::remove_file(flow_file(&self.base, path)?).map_err(|e| format!("{path}: {e}"))
+    }
+
+    fn keep(&self, name: &str, value: &str) {
+        lock(&self.kept).insert(name.to_string(), value.to_string());
+    }
+
+    async fn run(&self, paths: &[String], feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String> {
+        let ws = self.now()?;
+        let platform = prep::platform(self.platform.as_deref(), &ws)?;
+        let files = paths.iter().map(|p| flow_file(&self.base, p)).collect::<Result<Vec<_>, _>>()?;
+        let found = prep::flows(&files, &ws, &self.base)?;
+        let left_out = found.said();
+        if found.flows.is_empty() {
+            return Err(std::iter::once("no flows to run".to_string()).chain(left_out).collect::<Vec<_>>().join("\n"));
+        }
+        let devices = prep::devices_for(&found.flows).await;
+        let unclear = prep::unclear(&devices, &found.flows, platform.as_deref(), &BTreeMap::new());
+        if !unclear.is_empty() {
+            return Err(unclear.join("\n"));
+        }
+        let engine = prep::engine(devices).await?;
+        let (run, results) = prep::run_folder(&self.output())?;
+        let mut sinks = prep::result_sinks(&results)?;
+        sinks.push(feed);
+        let mut options = self.options(ws, platform, run.clone());
+        options.cancel = Some(cancel);
+        let mut bus = Bus::new(sinks);
+        let summary = engine.run_flows(&found.flows, &options, &mut bus).await;
+        let faults = bus.finish();
+        if !faults.is_empty() {
+            return Err(format!("writing the results: {}", faults.join("; ")));
+        }
+        Ok(Ran { run, passed: summary.passed(), failed: summary.failed(), left_out })
     }
 
     fn read(&self, path: &str) -> Result<Option<String>, String> {
@@ -216,6 +290,16 @@ impl Bench for Desk {
     }
 
     fn check(&self, text: &str) -> Vec<Problem> {
+        if StepsFile::is_steps_file(text) {
+            let fault = match StepsFile::from_yaml(text) {
+                Ok(s) => return prep::calls_of(&s.steps, &self.base).into_iter().map(Problem::of).collect(),
+                // One with no steps yet is being written.
+                Err(_) if startable(text).is_some() => return Vec::new(),
+                Err(e) => e,
+            };
+            let step = if fault.line.is_none() { bad_step(text) } else { None };
+            return vec![Problem { line: fault.line, step, message: fault.message }];
+        }
         // One with no steps yet is no mistake here: it is being written.
         let text = &match startable(text) {
             Some(with_one) => with_one,
@@ -226,10 +310,7 @@ impl Bench for Desk {
                 let step = if e.line.is_none() { bad_step(text) } else { None };
                 vec![Problem { line: e.line, step, message: e.message }]
             }
-            Ok(flow) => prep::calls("this flow", &flow, &self.base)
-                .into_iter()
-                .map(|message| Problem { line: None, step: None, message })
-                .collect(),
+            Ok(flow) => prep::calls("this flow", &flow, &self.base).into_iter().map(Problem::of).collect(),
         }
     }
 
@@ -300,7 +381,7 @@ impl Bench for Desk {
         let (run, results) = prep::run_folder(&self.output()).map_err(setup)?;
         let mut sinks = prep::result_sinks(&results).map_err(setup)?;
         sinks.push(feed);
-        let options = prep::options(ws, self.base.clone(), platform, self.vars.clone(), run);
+        let options = self.options(ws, platform, run);
         let session = engine.start_session(source, options, Bus::new(sinks)).await?;
         Ok(Opened { session, results })
     }
@@ -375,6 +456,7 @@ fn desk(a: &StudioArgs) -> Result<Desk, String> {
         output: a.output.clone(),
         platform,
         vars,
+        kept: Mutex::default(),
     })
 }
 
@@ -502,6 +584,7 @@ mod tests {
             output: None,
             platform: None,
             vars: BTreeMap::new(),
+            kept: Mutex::default(),
         }
     }
 
@@ -558,6 +641,36 @@ mod tests {
         for no in ["other.yaml", "rehearse.a.b.yaml", "rehearse.../x.yaml", "../rehearse.yaml", "rehearse.x/y.yaml"] {
             assert!(desk.write_workspace(no, "").is_err(), "{no}");
         }
+    }
+
+    #[test]
+    fn steps_files_are_listed_apart_and_checked_as_what_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "flows: [flows/*.yaml]\n");
+        desk.write("flows/a.yaml", "name: a\napp: { web: http://x }\nsteps:\n  - flow: flows/in.yaml\n").unwrap();
+        desk.write("flows/in.yaml", "name: sign in\nsteps:\n  - tap: { id: a }\n").unwrap();
+        assert_eq!((desk.flows(), desk.shared()), (vec!["flows/a.yaml".into()], vec!["flows/in.yaml".into()]));
+        assert!(desk.check("name: x\nsteps:\n  - tap: { id: a }\n").is_empty());
+        assert!(desk.check("name: x\nsteps:\n").is_empty());
+        assert_eq!(desk.check("name: x\nsteps:\n  - tap: { id: a }\n  - tapp: {}\n").len(), 1);
+
+        assert!(desk.rename("flows/in.yaml", "flows/a.yaml").is_err(), "never over another");
+        assert!(desk.rename("flows/in.yaml", "../in.yaml").is_err());
+        desk.rename("flows/in.yaml", "flows/shared/in.yaml").unwrap();
+        assert!(desk.check(&desk.read("flows/a.yaml").unwrap().unwrap())[0].message.contains("flows/in.yaml"));
+        desk.delete("flows/shared/in.yaml").unwrap();
+        assert_eq!(desk.read("flows/shared/in.yaml").unwrap(), None);
+        assert!(desk.delete("rehearse.yaml").is_err());
+    }
+
+    #[test]
+    fn a_secret_typed_stands_in_for_the_one_the_workspace_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "env: [PW]\nvars: { password: \"${env.PW}\" }\n");
+        desk.keep("password", "typed");
+        let o = desk.options(desk.now().unwrap(), None, "r".into());
+        assert_eq!(o.vars["password"], "typed");
+        assert!(o.workspace.secrets.contains(&"password".to_string()), "masked, though nobody listed it");
     }
 
     #[test]

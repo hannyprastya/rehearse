@@ -126,6 +126,11 @@ pub fn calls(shown: &str, flow: &rehearse_flow::Flow, base: &Path) -> Vec<String
     check_called(&called, base, &mut vec![shown.to_string()])
 }
 
+/// The problems with the steps files a steps file calls.
+pub fn calls_of(steps: &[rehearse_flow::Step], base: &Path) -> Vec<String> {
+    check_called(&files_called(steps), base, &mut vec!["these steps".to_string()])
+}
+
 /// The problems with the steps files these steps call, at any depth: each must
 /// exist and read as a steps file, and none may call itself through others.
 fn check_called(files: &[String], base: &Path, chain: &mut Vec<String>) -> Vec<String> {

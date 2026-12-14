@@ -126,6 +126,7 @@ const TREE_JS: &str = r#"(() => {
           checked: el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.type) ? el.checked : ac != null ? ac === 'true' : undefined,
           focused: tappable ? document.activeElement === el : undefined,
           selected: as != null ? as === 'true' : el.tagName === 'OPTION' ? el.selected : undefined,
+          obscured: secret || undefined,
         },
         rect: { x: r.left, y: r.top, width: r.width, height: r.height },
         hidden: s.visibility === 'hidden' || s.opacity === '0' || r.width <= 0 || r.height <= 0
@@ -341,6 +342,13 @@ impl BrowserDriver {
             .to_vec(),
         };
         Ok(Self { cdp, hello, events, network, task })
+    }
+
+    /// The page shown as in a window this size, whatever the window's own: a phone's, a tablet's.
+    /// It lasts for the pages opened after it too.
+    pub(crate) async fn resize(&self, width: u32, height: u32) -> Result<(), String> {
+        let params = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
+        self.cdp.call("Emulation.setDeviceMetricsOverride", params).await.map(|_| ())
     }
 
     async fn mouse(&self, kind: &str, p: Point, clicks: u32, modifiers: u32) -> Result<(), DriverError> {

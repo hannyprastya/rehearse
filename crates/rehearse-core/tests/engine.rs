@@ -2016,3 +2016,16 @@ async fn a_build_named_by_a_variable_nobody_gave_starts_nothing() {
     assert_eq!(c.flow_status(), [FlowStatus::Error]);
     assert!(r.device.log().is_empty(), "{:?}", r.device.log());
 }
+
+#[tokio::test]
+async fn a_variable_given_needs_nothing_its_files_value_is_made_of() {
+    let r = rig();
+    let mut o = options();
+    o.workspace = Workspace::from_yaml("env: [NOT_SET]\nvars: { pin: \"${env.NOT_SET}\", both: \"${pin}!\" }").unwrap();
+    let yaml = flow("  - setText: { id: pin, to: \"${pin}\" }\n  - check: \"${both === '1234!'}\"\n");
+    let c = run(&r, &yaml, &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error], "nothing stands in for it");
+    o.vars.insert("pin".into(), "1234".into());
+    let c = run(&r, &yaml, &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}

@@ -175,7 +175,8 @@ A Flutter web build runs in a browser on this machine: `web: build/web` in the a
 - **Serving.** A folder is served from a free port of this machine's loopback, its files only, `.wasm` and modules with the types a browser asks for; a request for anything else is a 404.
 - **Dialling.** The run's address, token and the app's name come in the page's address (`?REHEARSE_URL=…&REHEARSE_TOKEN=…&REHEARSE_NAME=…`); the runner takes a browser's connection only from a page on this machine. The driver's differences live behind conditional imports, in its socket, its launch settings and its offline switch, so an app's own code needs none of `dart:io` for the driver's sake.
 - **Offline.** `network: offline` wraps the browser's `fetch` and `XMLHttpRequest` (what `package:http`, `dio` and Firebase's web SDK use): while offline, a request fails as a lost network makes it fail. WebSockets the app opens, service workers and requests already under way are not cut.
-- **Not on the web, yet:** `system:` steps, `window` (the page is 1280 by 900), video, and the device steps.
+- **Its size:** 1280 by 900. `window: { width: 390, height: 844 }` shows a page with `driver: outside` as a phone's or a tablet's browser would lay it out; one with the driver inside keeps its window.
+- **Not on the web, yet:** `system:` steps, video, and the device steps.
 
 #### Any Web Page
 

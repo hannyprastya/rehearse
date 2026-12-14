@@ -149,6 +149,7 @@ final class Surface {
         checked: checked,
         focused: tri(f.isFocused),
         selected: tri(f.isSelected),
+        obscured: f.isObscured ? true : null,
       ),
       rect: p.Rect(rect.left, rect.top, rect.width, rect.height),
       hidden: f.isHidden || rect.isEmpty || !rect.overlaps(screen),
