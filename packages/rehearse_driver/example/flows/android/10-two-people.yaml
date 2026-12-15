@@ -1,0 +1,62 @@
+# Two people on one phone: the same app as the device's first user and as a
+# second one, `staff`, made for the flow and removed after it. Before a step on
+# an app whose person is behind, the run switches to them and unlocks their
+# screen. Both apps go on running, so each is found as it was left.
+name: two people on one phone, a code passed on and a request approved
+devices:
+  phone: { pin: "2580" }
+apps:
+  owner:
+    android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+    device: phone
+    driver: outside
+  staff:
+    android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
+    device: phone
+    driver: outside
+    user: staff
+steps:
+  # The code the owner's phone shows, typed on the other.
+  - on: owner
+    setText: { id: pin, to: "1234" }
+  - on: owner
+    read: { id: pin, as: code }
+  - on: staff
+    setText: { id: pin, to: "${code}" }
+  - on: staff
+    location: "52.37,4.89"
+  - on: staff
+    tap: { id: signIn }
+  - on: staff
+    see: { text: /.*Welcome back/ }
+  # The owner's is where it was. They approve, and the system asks for their PIN.
+  - on: owner
+    see: { id: pin, value: "1234" }
+  - on: owner
+    tap: { id: signIn }
+  - on: owner
+    tap: { id: approve }
+  - on: owner
+    system: { see: { text: Approve the request } }
+  - on: owner
+    system: pin
+  - on: owner
+    see: { text: "request: approved" }
+  # The other person's PIN prompt is theirs, on their own screen.
+  - on: staff
+    see: { text: /.*Welcome back/ }
+  - on: staff
+    tap: { id: approve }
+  - on: staff
+    system: { see: { text: Approve the request } }
+  - on: staff
+    system: pin
+  - on: staff
+    see: { text: "request: approved" }
+  # Their app started again stops no one else's.
+  - on: staff
+    launch:
+  - on: staff
+    see: { id: pin }
+  - on: owner
+    see: { text: "request: approved" }

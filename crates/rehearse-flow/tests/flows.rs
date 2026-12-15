@@ -494,3 +494,29 @@ fn device_steps_read_and_write_back() {
         assert!(e.contains(says), "{bad}: {e}");
     }
 }
+
+#[test]
+fn an_app_may_be_anothers_on_the_same_phone() {
+    let two = |owner: &str, staff: &str| {
+        Flow::from_yaml(&format!(
+            "name: x\ndevices: {{ phone: {{ pin: \"2580\" }} }}\napps:\n  owner: {{ android: {{ apk: a.apk, package: dev.x }}, device: phone{owner} }}\n  staff: {{ android: {{ apk: a.apk, package: dev.x }}, device: phone{staff} }}\nsteps:\n  - {{ on: staff, tap: {{ id: a }} }}\n"
+        ))
+        .map_err(|e| e.to_string())
+    };
+    let flow = two("", ", user: staff").unwrap();
+    assert_eq!(flow.apps["staff"].user.as_deref(), Some("staff"));
+    assert_eq!(flow.apps["owner"].user, None);
+    let again = Flow::from_yaml(&flow.to_yaml().unwrap()).unwrap();
+    assert_eq!(again.apps["staff"].user.as_deref(), Some("staff"), "written back as read");
+    // The same person twice is one app, named or not.
+    for (a, b) in [("", ""), (", user: staff", ", user: staff")] {
+        let e = two(a, b).unwrap_err();
+        assert!(e.contains("`owner` and `staff`") && e.contains("`user:`"), "{e}");
+    }
+    for bad in ["10", "\"a b\"", "\"\"", "\"x;y\""] {
+        let e = two("", &format!(", user: {bad}")).unwrap_err();
+        assert!(e.contains("a name of letters") || e.contains("invalid type"), "{bad}: {e}");
+    }
+    let e = Flow::from_yaml("name: x\napp: { windows: a.exe, user: staff }\nsteps:\n  - tap: { id: a }\n").unwrap_err();
+    assert!(e.to_string().contains("no `android` build"), "{e}");
+}

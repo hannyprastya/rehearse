@@ -481,6 +481,7 @@ async fn tree(run: &mut FlowRun<'_>, state: &mut State, app: Option<String>) -> 
     if crate::run::is_system(&app) {
         run.ensure_system(&app).await?;
     }
+    run.look_at(&app).await?;
     let t = run.tree(&app).await?;
     let (texts, locale) = run.match_cx(&app);
     let lines = view::render(&app, &t, &mut run.refs, texts.as_ref(), locale.as_deref());
@@ -496,6 +497,7 @@ async fn screenshot(run: &mut FlowRun<'_>, app: Option<String>, device: bool) ->
     } else {
         which_app(run, app)?
     };
+    run.look_at(&app).await?;
     let d = run.driver(&app)?;
     run.call(&app, CALL_LIMIT * 2, d.screenshot()).await
 }
@@ -527,6 +529,7 @@ async fn inspect(
     if crate::run::is_system(&app) {
         run.ensure_system(&app).await?;
     }
+    run.look_at(&app).await?;
     let t = run.tree(&app).await?;
     // What the apps said meanwhile goes out now, so a client's log is live between steps too.
     run.report_events(None);
@@ -591,6 +594,7 @@ async fn for_model(run: &mut FlowRun<'_>, app: Option<String>, texts: Vec<String
     if crate::run::is_system(&app) {
         run.ensure_system(&app).await?;
     }
+    run.look_at(&app).await?;
     let t = run.tree(&app).await?;
     let png = crate::steps::ai::covered_picture(run, &app, &t).await?;
     let (words, locale) = run.match_cx(&app);

@@ -341,6 +341,7 @@ fn defs() -> Value {
             "texts": text("The app's translation files, as a pattern: lib/l10n/*.arb"),
             "data": { "type": "object", "additionalProperties": strings() },
             "device": text("A device under `devices:`"),
+            "user": text("Whose phone it is on, where one Android device stands for several people's: an Android user by name (`staff`), made for the flow when there is none. Without it, the device's first user's"),
             "keepState": { "type": "boolean" },
             "permissions": { "type": "object", "additionalProperties": permission() },
             "driver": { "enum": ["rehearse", "outside"], "description": "Its own rehearse_driver (the default), or the platform's outside driver, for an app without it: any web page, a Windows or Android app" }
