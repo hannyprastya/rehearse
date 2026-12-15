@@ -5,9 +5,196 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from
 import { yaml as yamlLang } from "@codemirror/lang-yaml";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
-import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import {
+  Decoration,
+  EditorView,
+  GutterMarker,
+  WidgetType,
+  gutter,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+  type DecorationSet,
+} from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+
+export interface StepGutterItem {
+  index: number;
+  line: number;
+  status?: "running" | "passed" | "failed" | "warned" | "skipped";
+  ms?: number;
+  failure?: { message: string; nearest?: string[] };
+  canRunOne: boolean;
+  canRunTo: boolean;
+  runToTitle: string;
+}
+
+const setStepItems = StateEffect.define<StepGutterItem[]>();
+
+const stepItemsField = StateField.define<StepGutterItem[]>({
+  create: () => [],
+  update(items, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setStepItems)) return e.value;
+    }
+    return items;
+  },
+});
+
+const PLAY_SVG =
+  '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+
+const SKIP_SVG =
+  '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>';
+
+class StepPlayMarker extends GutterMarker {
+  constructor(
+    readonly step: StepGutterItem,
+    readonly onRunOne: (index: number) => void,
+    readonly onRunTo: (index: number) => void,
+  ) {
+    super();
+  }
+
+  eq(other: StepPlayMarker) {
+    return (
+      this.step.index === other.step.index &&
+      this.step.status === other.step.status &&
+      this.step.canRunOne === other.step.canRunOne &&
+      this.step.canRunTo === other.step.canRunTo &&
+      this.step.runToTitle === other.step.runToTitle
+    );
+  }
+
+  toDOM() {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cm-step-play";
+    if (this.step.status) btn.dataset.status = this.step.status;
+    btn.disabled = !this.step.canRunOne && !this.step.canRunTo;
+    btn.title = this.step.canRunOne
+      ? `Run step ${this.step.index + 1} on current screen${this.step.canRunTo ? " (Shift+click: restart & run to here)" : ""}`
+      : this.step.canRunTo
+        ? `Shift+click: ${this.step.runToTitle}`
+        : "Start the app to run this step";
+    btn.setAttribute("aria-label", `Run step ${this.step.index + 1}`);
+    btn.innerHTML = PLAY_SVG;
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.shiftKey && this.step.canRunTo) this.onRunTo(this.step.index);
+      else if (this.step.canRunOne) this.onRunOne(this.step.index);
+    });
+    return btn;
+  }
+}
+
+class StepMetaWidget extends WidgetType {
+  constructor(
+    readonly step: StepGutterItem,
+    readonly onRunTo: (index: number) => void,
+  ) {
+    super();
+  }
+
+  eq(other: StepMetaWidget) {
+    return (
+      this.step.index === other.step.index &&
+      this.step.ms === other.step.ms &&
+      this.step.canRunTo === other.step.canRunTo &&
+      this.step.runToTitle === other.step.runToTitle
+    );
+  }
+
+  toDOM() {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-step-meta";
+    if (this.step.ms !== undefined) {
+      const ms = document.createElement("span");
+      ms.className = "cm-step-ms";
+      ms.textContent = `${this.step.ms} ms`;
+      wrap.appendChild(ms);
+    }
+    const runTo = document.createElement("button");
+    runTo.type = "button";
+    runTo.className = "cm-step-run-to";
+    runTo.disabled = !this.step.canRunTo;
+    runTo.title = this.step.runToTitle;
+    runTo.innerHTML = `${SKIP_SVG}<span>Run to here</span>`;
+    runTo.addEventListener("mousedown", (e) => e.preventDefault());
+    runTo.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (this.step.canRunTo) this.onRunTo(this.step.index);
+    });
+    wrap.appendChild(runTo);
+    return wrap;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+class StepFailureWidget extends WidgetType {
+  constructor(readonly failure: { message: string; nearest?: string[] }) {
+    super();
+  }
+
+  eq(other: StepFailureWidget) {
+    return (
+      this.failure.message === other.failure.message &&
+      JSON.stringify(this.failure.nearest ?? []) === JSON.stringify(other.failure.nearest ?? [])
+    );
+  }
+
+  toDOM() {
+    const box = document.createElement("div");
+    box.className = "cm-step-failure";
+    box.textContent = this.failure.message;
+    for (const n of this.failure.nearest ?? []) {
+      const line = document.createElement("div");
+      line.className = "cm-step-failure-nearest";
+      line.textContent = `nearest: ${n}`;
+      box.appendChild(line);
+    }
+    return box;
+  }
+
+  ignoreEvent() {
+    return false;
+  }
+}
+
+function makeStepDecorations(onRunTo: (index: number) => void) {
+  return StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(decos, tr) {
+      const changed = tr.docChanged || tr.effects.some((e) => e.is(setStepItems));
+      if (!changed) return decos;
+      const items = tr.state.field(stepItemsField);
+      if (items.length === 0) return Decoration.none;
+      const builder = new RangeSetBuilder<Decoration>();
+      const sorted = [...items].sort((a, b) => a.line - b.line);
+      for (const s of sorted) {
+        if (s.line < 1 || s.line > tr.state.doc.lines) continue;
+        const line = tr.state.doc.line(s.line);
+        if (s.ms !== undefined || s.canRunTo) {
+          builder.add(line.to, line.to, Decoration.widget({ widget: new StepMetaWidget(s, onRunTo), side: 1 }));
+        }
+        if (s.failure) {
+          builder.add(
+            line.to,
+            line.to,
+            Decoration.widget({ widget: new StepFailureWidget(s.failure), side: 2, block: true }),
+          );
+        }
+      }
+      return builder.finish();
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+}
 
 function colors(dark: boolean) {
   return syntaxHighlighting(
@@ -67,6 +254,10 @@ interface Props {
   problems: Array<{ line: number; message: string }>;
   /** A line to put the cursor on, each time this is another object. */
   goTo?: { line: number } | null;
+  /** Steps in this flow, shown as play buttons in the gutter and inline timings/failures. */
+  steps?: StepGutterItem[];
+  onRunOne?: (index: number) => void;
+  onRunTo?: (index: number) => void;
   complete: (ctx: CompletionContext) => CompletionResult | null;
   onChange: (text: string) => void;
   onSave: () => void;
@@ -74,7 +265,7 @@ interface Props {
 
 /** Another file is another editor: give it a `key`, so that undo never brings back the last one's text. */
 export function YamlEditor(props: Props) {
-  const { text, dark, problems } = props;
+  const { text, dark, problems, steps } = props;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeRef = useRef(new Compartment());
@@ -84,11 +275,34 @@ export function YamlEditor(props: Props) {
 
   useEffect(() => {
     if (!hostRef.current) return;
+    const withSteps = now.current.steps !== undefined;
+    const runOne = (i: number) => now.current.onRunOne?.(i);
+    const runTo = (i: number) => now.current.onRunTo?.(i);
+    const stepExtensions = withSteps
+      ? [
+          stepItemsField,
+          gutter({
+            class: "cm-step-gutter",
+            lineMarker(view, line) {
+              const lineNo = view.state.doc.lineAt(line.from).number;
+              const step = view.state.field(stepItemsField).find((s) => s.line === lineNo);
+              return step ? new StepPlayMarker(step, runOne, runTo) : null;
+            },
+            lineMarkerChange(update) {
+              return update.docChanged || update.transactions.some((tr) => tr.effects.some((e) => e.is(setStepItems)));
+            },
+          }),
+          makeStepDecorations(runTo),
+        ]
+      : [];
+
     const state = EditorState.create({
       doc: now.current.text,
       extensions: [
         lineNumbers(),
+        ...stepExtensions,
         highlightActiveLine(),
+        EditorView.lineWrapping,
         history(),
         yamlLang(),
         themeRef.current.of([makeEditorTheme(dark), colors(dark)]),
@@ -120,6 +334,9 @@ export function YamlEditor(props: Props) {
 
     const view = new EditorView({ state, parent: hostRef.current });
     viewRef.current = view;
+    if (now.current.steps) {
+      view.dispatch({ effects: setStepItems.of(now.current.steps) });
+    }
     return () => {
       view.destroy();
       viewRef.current = null;
@@ -180,6 +397,13 @@ export function YamlEditor(props: Props) {
     // Placed anew when the problems change; CodeMirror moves them with the text meanwhile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [problems]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !steps) return;
+    if (view.state.field(stepItemsField, false) === undefined) return;
+    view.dispatch({ effects: setStepItems.of(steps) });
+  }, [steps]);
 
   const { goTo } = props;
   useEffect(() => {
