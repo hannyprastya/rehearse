@@ -49,7 +49,7 @@ export function summary(c: RunChoices): string {
 }
 
 /** The command line that runs the same: for the button's title, so what Studio does can be done without it. */
-export function commandLine(c: RunChoices, what: { plan?: string }): string {
+export function commandLine(c: RunChoices, what: { plan?: string; flows?: string[] }): string {
   const g = c.guide;
   const words = [g ? "rehearse guide" : "rehearse test"];
   if (what.plan) words.push(`--plan ${what.plan}`);
@@ -66,5 +66,6 @@ export function commandLine(c: RunChoices, what: { plan?: string }): string {
   if (c.excludeTags?.length) words.push(`--exclude-tags ${c.excludeTags.join(",")}`);
   if (c.seed) words.push(`--seed ${c.seed}`);
   if (c.noAi) words.push("--no-ai");
+  if (what.flows) words.push(...what.flows);
   return words.join(" ");
 }

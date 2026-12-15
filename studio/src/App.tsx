@@ -31,6 +31,7 @@ import {
 import { connect, type StudioClient } from "./api/client";
 import { DeleteFlow, FilePath, LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhileRunning } from "./components/Dialogs";
 import { FlowEditor } from "./components/FlowEditor";
+import { FlowMenu } from "./components/FlowMenu";
 import { FlowTree } from "./components/FlowTree";
 import { HistoryView } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
@@ -342,6 +343,9 @@ function Desk({ client }: { client: StudioClient }) {
                 >
                   <Save className="h-3 w-3" /> Save
                 </Button>
+                {path !== null && !studio.runInProgress && (
+                  <FlowMenu studio={studio} path={path} onStarted={() => setView("runs")} />
+                )}
                 <Separator orientation="vertical" className="mx-1 h-4" />
               </>
             )}
