@@ -12,6 +12,7 @@ import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 interface Props {
   studio: Studio;
@@ -158,22 +159,29 @@ export function LiveScreen({
             </Tabs>
           )}
           {web && (
-            <select
-              aria-label="The page's size"
-              title="Shows the page in another size, and adds that to the flow"
+            <Select
               value={size ?? ""}
               disabled={studio.busy}
-              onChange={(e) => {
-                const s = SIZES.find((x) => x.name === e.target.value);
+              onValueChange={(v) => {
+                const s = SIZES.find((x) => x.name === v);
                 if (s) studio.runAndAdd(forApp(studio, { window: { width: s.width, height: s.height } }));
               }}
-              className="h-7 cursor-pointer rounded-md border border-input bg-card px-1.5 text-xs disabled:opacity-60"
             >
-              {!size && <option value="">{screen ? `${screen.width} × ${screen.height}` : "Size"}</option>}
-              {SIZES.map((s) => (
-                <option key={s.name}>{s.name}</option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label="The page's size"
+                title="Shows the page in another size, and adds that to the flow"
+                className="h-7 w-auto px-1.5"
+              >
+                <SelectValue placeholder={screen ? `${screen.width} × ${screen.height}` : "Size"} />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {SIZES.map((s) => (
+                  <SelectItem key={s.name} value={s.name}>
+                    {s.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
           <Button
             variant={recording ? "destructive" : "outline"}

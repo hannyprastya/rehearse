@@ -115,18 +115,19 @@ export function SettingsView({ workspace, studio, dark, onRestart, onNewEnvironm
           <CardHeader className="shrink-0">
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
               {files.map((f) => (
-                <button
+                <Button
                   key={f}
-                  type="button"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => workspace.open(f)}
                   className={cn(
-                    "flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 font-mono text-sm",
-                    f === file ? "bg-accent font-medium" : "text-muted-foreground hover:text-foreground",
+                    "shrink-0 px-2 font-mono text-sm",
+                    f === file ? "bg-accent font-medium" : "font-normal text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {f}
                   {dirtyFiles.includes(f) && <span title="Not saved" className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
-                </button>
+                </Button>
               ))}
               <Button variant="ghost" size="sm" onClick={onNewEnvironment}>
                 <Plus className="h-3.5 w-3.5" /> Environment
@@ -183,12 +184,12 @@ export function SettingsView({ workspace, studio, dark, onRestart, onNewEnvironm
             {settings.map((s) => {
               const there = hasKey(text, s.name);
               return (
-                <button
+                <Button
                   key={s.name}
-                  type="button"
+                  variant="ghost"
                   onClick={() => pick(s.name)}
                   title={there ? "Go to it" : "Add it, with an example to change"}
-                  className="flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent"
+                  className="h-auto w-full items-start justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal"
                 >
                   {there ? (
                     <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
@@ -199,7 +200,7 @@ export function SettingsView({ workspace, studio, dark, onRestart, onNewEnvironm
                     <span className="block font-mono text-sm">{s.name}</span>
                     <span className="block text-xs text-muted-foreground">{KNOWN[s.name]?.what ?? s.detail}</span>
                   </span>
-                </button>
+                </Button>
               );
             })}
           </div>

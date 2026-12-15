@@ -78,6 +78,9 @@ impl Bench for Desk {
         let _ = cancel.wait_for(|c| *c).await;
         Ok(Ran { run: "r".into(), passed: 0, failed: 1, left_out: Vec::new() })
     }
+    fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
+        Some(Flow::from_yaml(one).ok()?.same_setup(&Flow::from_yaml(other).ok()?))
+    }
     fn plans(&self) -> Vec<PlanChoice> {
         vec![PlanChoice { name: "login".into(), flows: vec!["a.yaml".into()], ..PlanChoice::default() }]
     }
@@ -406,7 +409,7 @@ async fn an_environment_is_switched_and_keeps_its_rules() {
     assert_eq!(p.ask("PUT", "/api/environment", json!({ "name": "prod" })).await.status, 200);
 
     let check = p.ask("POST", "/api/flow/check", json!({ "yaml": FLOW })).await.json();
-    assert_eq!(check, json!({ "problems": [], "leftOut": "on prod, no" }));
+    assert_eq!(check, json!({ "problems": [], "leftOut": "on prod, no", "sameSetup": null }), "no app runs");
     let run = p.ask("POST", "/api/session", json!({ "path": "a.yaml", "yaml": FLOW, "run": true })).await;
     assert_eq!(run.status, 400, "{}", run.body);
     assert!(p.desk.device.lock().unwrap().is_none(), "no app was started for it");
@@ -415,6 +418,14 @@ async fn an_environment_is_switched_and_keeps_its_rules() {
     p.started().await;
     let s = p.ask("GET", "/api/info", Value::Null).await.json()["session"].clone();
     assert_eq!((&s["environment"], &s["agents"]), (&json!("prod"), &json!(false)));
+
+    // Another flow with the same app goes on with the one running; one with another app does not.
+    let same = FLOW.replace("name: Contract", "name: Other").replace("wait: 1ms", "wait: 2ms");
+    let check = p.ask("POST", "/api/flow/check", json!({ "yaml": same })).await.json();
+    assert_eq!(check["sameSetup"], true);
+    let other = FLOW.replace("app.exe", "other.exe");
+    let check = p.ask("POST", "/api/flow/check", json!({ "yaml": other })).await.json();
+    assert_eq!(check["sameSetup"], false);
     let by_hand = p.ask("POST", "/api/step", json!({ "step": "tap: { id: signIn }" })).await;
     assert_eq!(by_hand.json()["status"], "passed", "{}", by_hand.body);
     let goal = p.ask("POST", "/api/ai/agent", json!({ "goal": "Sign in" })).await;

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { setNonce as setStyleNonce } from "get-nonce";
 import {
+  Ellipsis,
   FileCode2,
   History,
   Moon,
@@ -29,20 +31,27 @@ import {
 import { connect, type StudioClient } from "./api/client";
 import { DeleteFlow, FilePath, LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhileRunning } from "./components/Dialogs";
 import { FlowEditor } from "./components/FlowEditor";
+import { FlowTree } from "./components/FlowTree";
 import { HistoryView } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Input } from "./components/ui/input";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Separator } from "./components/ui/separator";
 import { SettingsView } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
+import { NONCE } from "./lib/nonce";
 import { cn } from "./lib/utils";
 import { useStudio, type Notice } from "./useStudio";
 import { useWorkspace } from "./useWorkspace";
 
-const nonce = document.querySelector<HTMLMetaElement>('meta[name="rehearse-nonce"]')?.content;
-if (nonce) setNonce(nonce);
+if (NONCE) {
+  setNonce(NONCE);
+  // The styles Radix's menus and dialogs add, which the page's policy lets in only with it.
+  setStyleNonce(NONCE);
+}
 
 /** The page, once there is a server to ask; until then, why there is none. */
 export function App() {
@@ -152,17 +161,17 @@ function Desk({ client }: { client: StudioClient }) {
   const fresh = path !== null && !taken.includes(path) ? [path] : [];
   const listed = studio.isShared ? flows : [...flows, ...fresh];
   const sharedListed = studio.isShared ? [...shared, ...fresh] : shared;
-  const named = (f: string) => f.toLowerCase().includes(find.trim().toLowerCase());
-  const entry = (f: string) => (
+  const entry = (f: string, label: string, depth: number) => (
     <Entry
       key={f}
       on={f === path && view === "studio"}
       disabled={studio.busy}
+      depth={depth}
       onClick={() => (f !== path ? openFlow(f) : setView("studio"))}
     >
       <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
       <span className="truncate font-mono text-[0.8125rem]" title={f}>
-        {f.replace(/^flows\//, "")}
+        {label}
       </span>
       {f === path && studio.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
     </Entry>
@@ -211,14 +220,14 @@ function Desk({ client }: { client: StudioClient }) {
               {taken.length > 6 && (
                 <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a flow" className="mb-1 h-7 text-xs" />
               )}
-              {listed.filter(named).map(entry)}
+              <FlowTree paths={listed} plans={studio.plans} find={find} entry={entry} />
             </div>
             {sharedListed.length > 0 && (
               <div className="space-y-0.5">
                 <div className="pl-2 text-xs font-medium text-muted-foreground" title="Steps that flows call with a `flow:` step">
                   Shared steps
                 </div>
-                {sharedListed.filter(named).map(entry)}
+                <FlowTree paths={sharedListed} plans={[]} find={find} entry={entry} />
               </div>
             )}
           </div>
@@ -252,47 +261,54 @@ function Desk({ client }: { client: StudioClient }) {
               {view === "studio" ? (path ?? "No flow open") : view === "runs" ? "Runs" : "Settings"}
             </span>
             {view === "studio" && path !== null && (
-              <select
-                aria-label="This file"
-                title="Rename, duplicate or delete this file"
-                value=""
-                disabled={studio.busy}
-                onChange={(e) => setFiling(e.target.value as "rename" | "copy" | "delete")}
-                className="h-7 w-8 shrink-0 cursor-pointer appearance-none rounded-md bg-transparent text-center text-sm hover:bg-accent"
-              >
-                <option value="" hidden>
-                  ⋯
-                </option>
-                {!studio.dirty && <option value="rename">Rename…</option>}
-                <option value="copy">Duplicate…</option>
-                {!studio.dirty && <option value="delete">Delete…</option>}
-              </select>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild disabled={studio.busy}>
+                  <Button variant="ghost" size="icon" aria-label="This file" title="Rename, duplicate or delete this file">
+                    <Ellipsis className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  {!studio.dirty && <DropdownMenuItem onSelect={() => setFiling("rename")}>Rename…</DropdownMenuItem>}
+                  <DropdownMenuItem onSelect={() => setFiling("copy")}>Duplicate…</DropdownMenuItem>
+                  {!studio.dirty && (
+                    <DropdownMenuItem className="text-rose-600 dark:text-rose-400" onSelect={() => setFiling("delete")}>
+                      Delete…
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {environments.length > 0 && (
-              <select
-                aria-label="Environment"
-                title="Where the app runs: switching starts it again there"
+              <Select
                 value={chosen ?? ""}
                 disabled={session.state === "starting"}
-                onChange={(e) => {
-                  if (e.target.value === ADD) setAddingEnvironment(true);
-                  else pickEnvironment(e.target.value);
+                onValueChange={(v) => {
+                  if (v === ADD) setAddingEnvironment(true);
+                  else pickEnvironment(v);
                 }}
-                className={cn(
-                  "h-7 cursor-pointer rounded-md border border-input bg-card px-2 text-xs font-medium disabled:opacity-60",
-                  chosen === null && "border-amber-500 text-amber-700 dark:text-amber-300",
-                )}
               >
-                {chosen === null && <option value="">Choose environment</option>}
-                {environments.map((e) => (
-                  <option key={e.name} value={e.name}>
-                    {e.name}
-                  </option>
-                ))}
-                <option value={ADD}>Add environment…</option>
-              </select>
+                <SelectTrigger
+                  aria-label="Environment"
+                  title="Where the app runs: switching starts it again there"
+                  className={cn(
+                    "h-7 w-auto min-w-24 font-medium",
+                    chosen === null && "border-amber-500 text-amber-700 dark:text-amber-300",
+                  )}
+                >
+                  <SelectValue placeholder="Choose environment" />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {environments.map((e) => (
+                    <SelectItem key={e.name} value={e.name}>
+                      {e.name}
+                    </SelectItem>
+                  ))}
+                  <SelectSeparator />
+                  <SelectItem value={ADD}>Add environment…</SelectItem>
+                </SelectContent>
+              </Select>
             )}
             {view === "studio" && (
               <>
@@ -308,16 +324,22 @@ function Desk({ client }: { client: StudioClient }) {
                     title={
                       studio.isShared
                         ? "Shared steps run in a flow that calls them"
-                        : (studio.leftOut ?? "Start afresh, and run every step")
+                        : (studio.leftOut ?? "Start the app afresh, and run every step of this flow")
                     }
                   >
-                    <Play className="h-3 w-3" /> Run all
+                    <Play className="h-3 w-3" /> Run flow
                   </Button>
                 )}
-                <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh, and run no steps">
-                  <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart" : "Start"}
+                <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh with this flow's setup, and run no steps: to try steps by hand">
+                  <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart app" : "Start app"}
                 </Button>
-                <Button variant="outline" size="sm" disabled={!studio.dirty} onClick={studio.save}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!studio.dirty}
+                  onClick={studio.save}
+                  title={studio.dirty ? "Write this flow to its file" : "Nothing changed since it was saved"}
+                >
                   <Save className="h-3 w-3" /> Save
                 </Button>
                 <Separator orientation="vertical" className="mx-1 h-4" />
@@ -337,9 +359,15 @@ function Desk({ client }: { client: StudioClient }) {
         )}
         {studio.notice && <NoticeBar notice={studio.notice} onClose={studio.dismiss} />}
         {view === "settings" && workspace.notice && <NoticeBar notice={workspace.notice} onClose={workspace.dismiss} />}
-        {other && view === "studio" && (
-          <div className="shrink-0 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
-            The app was started from {other}. Restart it to use this flow's own setup.
+        {/* Only where it matters: flows that share their apps and setup share the app that runs. */}
+        {other && view === "studio" && studio.sameSetup === false && (
+          <div className="flex shrink-0 items-center gap-3 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+            <span className="min-w-0">
+              The app runs with the setup of {other}, and this flow's differs (its apps, devices, setup or variables).
+            </span>
+            <Button variant="outline" size="xs" className="ml-auto shrink-0" disabled={studio.busy} onClick={studio.start}>
+              <RotateCcw className="h-3 w-3" /> Restart with this flow's
+            </Button>
           </div>
         )}
 
@@ -410,13 +438,13 @@ function Desk({ client }: { client: StudioClient }) {
               )}
             </div>
             {collapsed.editor && (
-              <button
-                type="button"
+              <Button
+                variant="outline"
                 onClick={() => expand("editor")}
-                className="flex h-9 w-full shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-border bg-card px-3.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="h-9 w-full shrink-0 justify-start gap-2 rounded-xl border-border px-3.5 text-xs font-normal text-muted-foreground shadow-none hover:text-foreground"
               >
                 <PanelBottomOpen className="h-3.5 w-3.5" /> Flow
-              </button>
+              </Button>
             )}
           </main>
         )}
@@ -494,21 +522,35 @@ function Desk({ client }: { client: StudioClient }) {
   );
 }
 
-function Entry({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+function Entry({
+  on,
+  disabled,
+  depth = 0,
+  onClick,
+  children,
+}: {
+  on: boolean;
+  disabled?: boolean;
+  /** How deep in the flows' tree it is. */
+  depth?: number;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
       disabled={disabled}
       onClick={onClick}
+      style={depth > 0 ? { paddingLeft: `${0.5 + depth * 0.75}rem` } : undefined}
       className={cn(
-        "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors disabled:cursor-default disabled:opacity-60",
+        "h-auto w-full min-w-0 justify-start gap-2 px-2 py-1.5 text-left font-normal disabled:opacity-60",
         on
-          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground hover:bg-sidebar-accent"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       )}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -528,23 +570,23 @@ function NoticeBar({ notice, onClose }: { notice: Notice; onClose: () => void })
           {a.label}
         </Button>
       ))}
-      <button type="button" onClick={onClose} title="Close" className="cursor-pointer">
+      <Button variant="ghost" size="icon" onClick={onClose} title="Close" className="h-5 w-5 shrink-0">
         <X className="h-3.5 w-3.5" />
-      </button>
+      </Button>
     </div>
   );
 }
 
 function Rail({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="outline"
       onClick={onClick}
       title={`Show ${label}`}
-      className="flex h-full w-9 shrink-0 cursor-pointer flex-col items-center gap-3 rounded-xl border border-border bg-card py-3 text-muted-foreground hover:bg-accent hover:text-foreground"
+      className="h-full w-9 shrink-0 flex-col justify-start gap-3 rounded-xl border-border px-0 py-3 text-muted-foreground shadow-none hover:text-foreground"
     >
       {children}
       <span className="text-xs font-medium [writing-mode:vertical-rl]">{label}</span>
-    </button>
+    </Button>
   );
 }
