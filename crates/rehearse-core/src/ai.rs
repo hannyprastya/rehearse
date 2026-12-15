@@ -95,6 +95,8 @@ pub(crate) fn openai_body(model: &str, png: &[u8], tree: &str, q: &Question) -> 
             ] },
         ],
         "response_format": { "type": "json_schema", "json_schema": { "name": "answer", "strict": true, "schema": q.schema } },
+        // Some servers that speak it stream when not told otherwise, and one answer in pieces is not JSON.
+        "stream": false,
     })
 }
 
@@ -204,6 +206,7 @@ mod tests {
         assert_eq!(b["messages"][1]["content"][0]["image_url"]["url"], "data:image/png;base64,cG5n");
         assert!(b["messages"][1]["content"][1]["text"].as_str().unwrap().ends_with("Is it red?"));
         assert_eq!(b["response_format"]["json_schema"]["strict"], true);
+        assert_eq!(b["stream"], false);
         let ok = json!({ "choices": [{ "message": { "content": "{\"holds\": false, \"reason\": \"blue\"}" } }] });
         assert_eq!(openai_answer(200, &ok).unwrap()["holds"], false);
         let refused = json!({ "choices": [{ "message": { "content": null, "refusal": "I can't help" } }] });
