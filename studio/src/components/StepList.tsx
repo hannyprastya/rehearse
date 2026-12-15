@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, FolderInput, GripVertical, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { ShareSteps } from "./Dialogs";
 import { StepForm } from "./StepForm";
+import { Spinner } from "./ui/activity";
 import { Button } from "./ui/button";
 
 /** Split a step's first line into its verb (e.g. `tap`) and its rest for cleaner scanning. */
@@ -20,6 +21,12 @@ export function StepList({ studio }: { studio: Studio }) {
   const [sharing, setSharing] = useState(false);
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  const runningRow = useRef<HTMLDivElement | null>(null);
+
+  const runningIndex = Object.entries(results).find(([, r]) => r.status === "running")?.[0];
+  useEffect(() => {
+    if (runningIndex !== undefined) runningRow.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [runningIndex]);
 
   const one = chosen && chosen.from === chosen.to ? chosen.from : null;
   // A form is for the step it was opened on.
@@ -78,10 +85,11 @@ export function StepList({ studio }: { studio: Studio }) {
         )}
         {steps.map((s) => {
           const r = results[s.index]?.text === s.text ? results[s.index] : undefined;
+          const isRunning = r?.status === "running";
           const isChosen = chosen !== null && chosen.from <= s.index && s.index <= chosen.to;
           const { verb, rest } = splitStep(s.text);
           return (
-            <div key={s.index}>
+            <div key={s.index} ref={isRunning ? runningRow : undefined}>
               <div
                 role="option"
                 aria-selected={isChosen}
@@ -110,22 +118,26 @@ export function StepList({ studio }: { studio: Studio }) {
                 className={cn(
                   "group cursor-pointer select-none rounded-md px-1.5 py-1 hover:bg-accent",
                   isChosen && "bg-accent ring-1 ring-ring/50",
+                  isRunning && "bg-indigo-500/12 ring-1 ring-indigo-500/35 hover:bg-indigo-500/15",
                   over === s.index && dragged !== null && dragged !== s.index && "ring-2 ring-indigo-500",
                 )}
               >
                 <div className="flex items-center justify-between gap-2 font-mono text-xs">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <GripVertical className="h-3.5 w-3.5 shrink-0 cursor-grab text-muted-foreground/50 group-hover:text-muted-foreground" />
-                    <span
-                      title={r?.status ?? "not run"}
-                      className={cn(
-                        "h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35",
-                        r?.status === "running" && "animate-pulse bg-indigo-500",
-                        r?.status === "passed" && "bg-emerald-500",
-                        r?.status === "failed" && "bg-rose-500",
-                        r?.status === "warned" && "bg-amber-500",
-                      )}
-                    />
+                    {isRunning ? (
+                      <Spinner className="h-3 w-3 text-indigo-500" />
+                    ) : (
+                      <span
+                        title={r?.status ?? "not run"}
+                        className={cn(
+                          "h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35",
+                          r?.status === "passed" && "bg-emerald-500",
+                          r?.status === "failed" && "bg-rose-500",
+                          r?.status === "warned" && "bg-amber-500",
+                        )}
+                      />
+                    )}
                     <span className="w-5 shrink-0 text-right text-muted-foreground">{s.index + 1}</span>
                     {verb && (
                       <span className="shrink-0 rounded bg-blue-500/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
@@ -137,7 +149,8 @@ export function StepList({ studio }: { studio: Studio }) {
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                    {r?.ms !== undefined && <span className="mr-1 text-xs text-muted-foreground">{r.ms} ms</span>}
+                    {isRunning && <span className="mr-1 font-sans text-[11px] font-medium text-indigo-600 dark:text-indigo-400">Running…</span>}
+                    {!isRunning && r?.ms !== undefined && <span className="mr-1 text-xs text-muted-foreground">{r.ms} ms</span>}
                     <Tool
                       title="Run this step, on the screen as it is"
                       disabled={busy || !studio.running}

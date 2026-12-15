@@ -7,9 +7,10 @@
 //! task commands. Dropping every handle ends the session as `stop` would.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::Serialize;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use rehearse_flow::steps::System;
@@ -87,6 +88,7 @@ enum Command {
 #[derive(Debug, Clone)]
 pub struct Session {
     tx: mpsc::Sender<Command>,
+    step_cancel: Arc<watch::Sender<bool>>,
     info: SessionInfo,
 }
 
@@ -129,8 +131,14 @@ impl Session {
         rx.await.map_err(|_| ended())?
     }
 
+    /// Cancels whichever step is currently running in this session, without ending the session.
+    pub fn cancel_step(&self) {
+        let _ = self.step_cancel.send(true);
+    }
+
     /// Takes any flow step. A step that fails does not end the session.
     pub async fn step(&self, step: Step) -> Result<StepReport, Failure> {
+        let _ = self.step_cancel.send(false);
         self.ask(|r| Command::Step(Box::new(step), r)).await
     }
 
@@ -182,12 +190,14 @@ impl Session {
     /// and a `read` only into a variable of its own.
     pub async fn step_for_model(&self, step: Step) -> Result<StepReport, Failure> {
         self.agents()?;
+        let _ = self.step_cancel.send(false);
         self.ask(|r| Command::ModelStep(Box::new(step), r)).await
     }
 
     /// Ends the session: the apps stop, what setup started stops, the device
     /// is put back, and the results are written. Returns once all of that is done.
     pub async fn stop(&self) {
+        self.cancel_step();
         let (tx, rx) = oneshot::channel();
         if self.tx.send(Command::Stop(tx)).await.is_ok() {
             let _ = rx.await;
@@ -209,11 +219,16 @@ impl Engine {
             options.workspace.screenshots = Screenshots::Failures;
         }
         let (tx, rx) = mpsc::channel(8);
+        let (step_cancel, step_cancel_rx) = watch::channel(false);
+        if options.cancel.is_none() {
+            options.cancel = Some(step_cancel_rx);
+        }
+        let step_cancel = Arc::new(step_cancel);
         let (ready_tx, ready_rx) = oneshot::channel();
         let engine = self.clone();
         tokio::spawn(run_session(engine, source, options, bus, rx, ready_tx));
         match ready_rx.await {
-            Ok(Ok(info)) => Ok(Session { tx, info }),
+            Ok(Ok(info)) => Ok(Session { tx, step_cancel, info }),
             Ok(Err(f)) => Err(f),
             Err(_) => Err(fail(ErrorCode::Internal, "the session ended as it started")),
         }

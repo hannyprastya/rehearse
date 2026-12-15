@@ -28,6 +28,7 @@ import {
   withSelector,
   writeStep,
 } from "./flow/yaml";
+import { notifyError, notifyInfo, notifySuccess } from "./lib/notify";
 
 export interface StepResult {
   /** The step's text when it ran: once it is edited, the result is no longer its own. */
@@ -35,6 +36,16 @@ export interface StepResult {
   status: StepStatus | "running";
   ms?: number;
   failure?: Failure;
+}
+
+/** Summary of the last single-flow run in Write a flow, kept until the next run or flow switch. */
+export interface RunOutcome {
+  status: "passed" | "failed" | "stopped";
+  passed: number;
+  total: number;
+  failedStep?: number;
+  message?: string;
+  ms: number;
 }
 
 export interface Notice {
@@ -55,8 +66,12 @@ export interface Message {
 export interface Batch {
   running: boolean;
   flows: Array<{ file: string; status?: string; ms?: number; message?: string | null; attempt?: number }>;
+  /** Expected number of flows in this batch, when known from the button that started it. */
+  total?: number;
   /** Once it is over: what it came to, or why it could not run. */
   said?: string;
+  /** Extra lines worth keeping visible after the run ends (left-out flows or guide notes). */
+  notes?: string[];
   run?: string;
   /** The plan it runs, when it is one. */
   plan?: string;
@@ -80,7 +95,6 @@ export function useStudio(client: StudioClient) {
   const [words, setWords] = useState<Words | null>(null);
   /** Whether Studio's server answers. */
   const [online, setOnline] = useState(true);
-  const [notice, setNotice] = useState<Notice | null>(null);
 
   const [path, setPath] = useState<string | null>(null);
   const [yaml, setYaml] = useState("");
@@ -91,6 +105,7 @@ export function useStudio(client: StudioClient) {
   /** Whether the app running, started from another flow, serves the open one as it is. */
   const [sameSetup, setSameSetup] = useState<boolean | null>(null);
   const [results, setResults] = useState<Record<number, StepResult>>({});
+  const [lastRun, setLastRun] = useState<RunOutcome | null>(null);
 
   /** The steps chosen in the list, from one to another: a new one goes after them. */
   const [chosen, setChosen] = useState<{ from: number; to: number } | null>(null);
@@ -107,6 +122,15 @@ export function useStudio(client: StudioClient) {
 
   /** What the page itself is waiting for: a step, or a run of them. */
   const [busy, setBusy] = useState(false);
+  /** Starting or restarting the app session, before the server's next status arrives. */
+  const [startingApp, setStartingApp] = useState(false);
+  /** Manually refreshing the live screen. */
+  const [looking, setLooking] = useState(false);
+  const [stoppingRun, setStoppingRun] = useState(false);
+  const [stoppingBatch, setStoppingBatch] = useState(false);
+  const [stoppingSession, setStoppingSession] = useState(false);
+  const [stoppingAgent, setStoppingAgent] = useState(false);
+  const stoppingBatchRef = useRef(false);
   const stopRun = useRef(false);
   /** Counts the app's starts: what a step of an earlier one comes to says nothing of this one. */
   const starts = useRef(0);
@@ -125,7 +149,7 @@ export function useStudio(client: StudioClient) {
   const steps = useMemo(() => stepsOf(yaml), [yaml]);
 
   const fail = useCallback((e: unknown) => {
-    setNotice({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    notifyError(e instanceof Error ? e.message : String(e));
   }, []);
 
   /** Sets the text at once, so what follows in the same breath builds on it. */
@@ -166,9 +190,9 @@ export function useStudio(client: StudioClient) {
         edit(f.yaml);
         setSaved({ yaml: f.yaml, version: f.version });
         setResults({});
+        setLastRun(null);
         setChosen(null);
         setPointing(null);
-        setNotice(null);
       } catch (e) {
         fail(e);
       }
@@ -253,22 +277,44 @@ export function useStudio(client: StudioClient) {
           if (e.type === "log") setLog((all) => [...all.slice(-LOG_KEPT + 1), e]);
           else if (e.type === "session") refreshInfo().catch(fail);
           else if (e.type === "run") {
+            if (e.state === "started") {
+              stoppingBatchRef.current = false;
+              setStoppingBatch(false);
+            } else if (e.state === "failed") {
+              stoppingBatchRef.current = false;
+              setStoppingBatch(false);
+              notifyError(e.message);
+            } else if (e.state === "done") {
+              const wasStopped = stoppingBatchRef.current;
+              stoppingBatchRef.current = false;
+              setStoppingBatch(false);
+              const { passed, failed } = e.ran;
+              if (wasStopped) {
+                notifyInfo(`Run stopped (${passed} passed, ${failed} failed)`);
+              } else if (failed === 0) {
+                notifySuccess(`Run passed: ${passed} ${passed === 1 ? "flow" : "flows"}`);
+              } else {
+                notifyError(`Run finished: ${passed} passed, ${failed} failed`);
+              }
+            }
             setBatch((b) => {
               const flows = b?.flows ?? [];
               const plan = b?.plan;
               const guide = b?.guide;
-              if (e.state === "started") return { running: true, flows: [], plan, guide };
-              if (e.state === "failed") return { running: false, flows, said: e.message, plan };
+              const total = b?.total;
+              if (e.state === "started") return { running: true, flows: [], total, plan, guide };
+              if (e.state === "failed") return { running: false, flows, total, said: e.message, plan };
               if (e.state === "done") {
                 const { passed, failed, flaky, leftOut, run, guides, said: made } = e.ran;
                 const some = flaky ? ` (${flaky} flaky)` : "";
-                const said = [`${passed} passed${some}, ${failed} failed.`, ...leftOut, ...(made ?? [])].join("\n");
-                return { running: false, flows, said, run, plan, guides };
+                const notes = [...leftOut, ...(made ?? [])];
+                const said = [`${passed} passed${some}, ${failed} failed.`, ...notes].join("\n");
+                return { running: false, flows, total, said, notes, run, plan, guides };
               }
               // A flow's start gives its try; its end keeps the one it had.
               const attempt = e.attempt ?? flows.find((f) => f.file === e.file)?.attempt;
               const one = { file: e.file, status: e.status, ms: e.durationMs, message: e.message, attempt };
-              return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one], plan, guide };
+              return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one], total, plan, guide };
             });
             if (e.state !== "flow") refreshInfo().catch(fail);
           }
@@ -276,6 +322,7 @@ export function useStudio(client: StudioClient) {
             const id = nextId.current++;
             if (e.end) {
               setAgentBusy(false);
+              setStoppingAgent(false);
               const how = { done: "Done. ", stuck: "Stuck. ", stopped: "", failed: "The agent stopped: " }[e.end];
               setMessages((all) => [...all, { id, from: "agent", text: how + (e.text ?? "") }]);
             } else {
@@ -385,20 +432,15 @@ export function useStudio(client: StudioClient) {
       try {
         const version = await client.saveFlow(p, text, over === undefined ? known.version : over);
         setSaved({ yaml: text, version });
-        // What is wrong with saving is over; what is to be done, such as setting up a secret, is not.
-        setNotice((n) => (n?.kind === "error" ? null : n));
+        notifySuccess(`Saved ${p}`);
         await refreshInfo();
       } catch (e) {
         if (!(e instanceof ApiError) || e.version === undefined) return fail(e);
         const there = e.version;
-        setNotice({
-          kind: "error",
-          text: `${e.message}. Nothing was saved.`,
-          actions: [
-            { label: "Save mine over it", run: () => void save(there) },
-            ...(there === null ? [] : [{ label: "Open the one on the disk", run: () => void open(p) }]),
-          ],
-        });
+        notifyError(`${e.message}. Nothing was saved.`, [
+          { label: "Save mine over it", run: () => void save(there) },
+          ...(there === null ? [] : [{ label: "Open the one on the disk", run: () => void open(p) }]),
+        ]);
       }
     },
     [client, refreshInfo, fail, open],
@@ -407,8 +449,9 @@ export function useStudio(client: StudioClient) {
   const start = useCallback(async (run = false) => {
     const { path: p, yaml: text } = now.current;
     if (p === null) return false;
-    setNotice(null);
     setResults({});
+    setLastRun(null);
+    setStartingApp(true);
     starts.current++;
     try {
       await client.startSession(p, text, run);
@@ -419,6 +462,8 @@ export function useStudio(client: StudioClient) {
       if (!(e instanceof ApiError && e.status === 409)) fail(e);
       await refreshInfo().catch(() => {});
       return false;
+    } finally {
+      setStartingApp(false);
     }
   }, [client, refreshInfo, fail]);
 
@@ -447,13 +492,11 @@ export function useStudio(client: StudioClient) {
   const runAndAdd = useCallback(
     async (step: Step) => {
       setBusy(true);
-      // What is wrong with the step before is over; what is to be done is not.
-      setNotice((n) => (n?.kind === "error" ? null : n));
       try {
         const r = await take(step, (x) => {
           if (x.status !== "failed") return;
           const near = x.failure?.nearest?.length ? ` Nearest: ${x.failure.nearest.join("; ")}` : "";
-          setNotice({ kind: "error", text: `${writeStep(step)} failed, so it was not added. ${x.failure?.message ?? ""}${near}` });
+          notifyError(`${writeStep(step)} failed, so it was not added. ${x.failure?.message ?? ""}${near}`);
         });
         if (r && r.status !== "failed") record(r.written ?? step, r.status);
       } catch (e) {
@@ -476,11 +519,10 @@ export function useStudio(client: StudioClient) {
       }
       await runAndAdd(step);
       if (!known) {
-        setNotice({
-          kind: "info",
-          text: `The flow has \${${name}}, and Studio keeps its value until it is closed. Other runs, such as \`rehearse test\`, need to be told where to read it.`,
-          actions: [{ label: "Set it up in Settings", run: onKept }],
-        });
+        notifyInfo(
+          `The flow has \${${name}}, and Studio keeps its value until it is closed. Other runs, such as \`rehearse test\`, need to be told where to read it.`,
+          [{ label: "Set it up in Settings", run: onKept }],
+        );
       }
     },
     [client, runAndAdd, fail],
@@ -581,7 +623,7 @@ export function useStudio(client: StudioClient) {
         );
         setChosen({ from: at.from, to: at.from });
         await refreshInfo();
-        setNotice({ kind: "info", text: `Those steps are in ${file} now. Save this flow to keep the step that calls them.` });
+        notifyInfo(`Those steps are in ${file} now. Save this flow to keep the step that calls them.`);
       } catch (e) {
         fail(e);
       }
@@ -591,7 +633,7 @@ export function useStudio(client: StudioClient) {
 
   const runFlows = useCallback(
     async (paths: string[], choices?: RunChoices) => {
-      setBatch({ running: true, flows: [], guide: choices?.guide !== undefined });
+      setBatch({ running: true, flows: [], total: paths.length, guide: choices?.guide !== undefined });
       try {
         await client.runFlows(paths, choices);
       } catch (e) {
@@ -604,7 +646,8 @@ export function useStudio(client: StudioClient) {
 
   const runPlan = useCallback(
     async (name: string, choices?: RunChoices) => {
-      setBatch({ running: true, flows: [], plan: name, guide: choices?.guide !== undefined });
+      const total = info?.plans?.find((p) => p.name === name)?.flows.length;
+      setBatch({ running: true, flows: [], total, plan: name, guide: choices?.guide !== undefined });
       try {
         await client.runPlan(name, choices);
       } catch (e) {
@@ -612,7 +655,7 @@ export function useStudio(client: StudioClient) {
         fail(e);
       }
     },
-    [client, fail],
+    [client, fail, info?.plans],
   );
 
   const rename = useCallback(
@@ -623,6 +666,7 @@ export function useStudio(client: StudioClient) {
         await client.renameFlow(from, to);
         setPath(to);
         await refreshInfo();
+        notifySuccess(`Renamed to ${to}`);
       } catch (e) {
         fail(e);
       }
@@ -638,6 +682,7 @@ export function useStudio(client: StudioClient) {
       if (known.version !== null) await client.deleteFlow(at, known.version);
       const next = (await refreshInfo()).flows[0];
       setPath(null);
+      notifySuccess(`Deleted ${at}`);
       if (next) await open(next);
     } catch (e) {
       fail(e);
@@ -648,18 +693,26 @@ export function useStudio(client: StudioClient) {
   const copyTo = useCallback((file: string) => {
     setPath(file);
     setSaved({ yaml: "", version: null });
-    setNotice(null);
+    notifyInfo(`Duplicated to ${file} — save to write it to disk`);
   }, []);
 
   const runStep = useCallback(
-    async (index: number) => {
+    async (index: number): Promise<{ ok: boolean; ms?: number; message?: string }> => {
       const s = stepsOf(now.current.yaml)[index];
-      if (!s) return false;
+      if (!s) return { ok: false };
       const of = starts.current;
+      let lastMs: number | undefined;
+      let lastMessage: string | undefined;
       const r = await take(s.text, (x) => {
+        if (x.ms !== undefined) lastMs = x.ms;
+        if (x.failure?.message) lastMessage = x.failure.message;
         if (starts.current === of) setResults((all) => ({ ...all, [index]: { ...x, text: s.text } }));
       });
-      return starts.current === of && r !== null && r.status !== "failed";
+      return {
+        ok: starts.current === of && r !== null && r.status !== "failed",
+        ms: lastMs,
+        message: r?.failure?.message ?? lastMessage,
+      };
     },
     [take],
   );
@@ -667,8 +720,21 @@ export function useStudio(client: StudioClient) {
   const runOne = useCallback(
     async (index: number) => {
       setBusy(true);
-      await runStep(index);
-      setBusy(false);
+      setStoppingRun(false);
+      stopRun.current = false;
+      try {
+        const res = await runStep(index);
+        if (stopRun.current) {
+          notifyInfo(`Step ${index + 1} stopped`);
+        } else if (res.ok) {
+          notifySuccess(`Step ${index + 1} passed${res.ms !== undefined ? ` (${res.ms} ms)` : ""}`);
+        } else {
+          notifyError(`Step ${index + 1} failed${res.message ? `: ${res.message}` : ""}`);
+        }
+      } finally {
+        setStoppingRun(false);
+        setBusy(false);
+      }
     },
     [runStep],
   );
@@ -677,11 +743,57 @@ export function useStudio(client: StudioClient) {
   const runTo = useCallback(
     async (last: number) => {
       setBusy(true);
+      setStoppingRun(false);
+      setLastRun(null);
       stopRun.current = false;
-      if (await start(true)) {
-        for (let i = 0; i <= last && !stopRun.current; i++) if (!(await runStep(i))) break;
+      const began = performance.now();
+      const total = last + 1;
+      const fullFlow = total >= stepsOf(now.current.yaml).length;
+      try {
+        if (!(await start(true))) {
+          const ms = Math.round(performance.now() - began);
+          if (stopRun.current) {
+            setLastRun({ status: "stopped", passed: 0, total, ms });
+            notifyInfo("Run stopped");
+          } else {
+            setLastRun({ status: "failed", passed: 0, total, message: "App failed to start", ms });
+            notifyError("App failed to start");
+          }
+          return;
+        }
+        let passed = 0;
+        let failedStep: number | undefined;
+        let failedMessage: string | undefined;
+        for (let i = 0; i <= last && !stopRun.current; i++) {
+          const res = await runStep(i);
+          if (res.ok) {
+            passed++;
+          } else {
+            failedStep = i;
+            failedMessage = res.message;
+            break;
+          }
+        }
+        const ms = Math.round(performance.now() - began);
+        const secs = (ms / 1000).toFixed(1);
+        if (stopRun.current) {
+          setLastRun({ status: "stopped", passed, total, ms });
+          notifyInfo(`Run stopped after ${passed}/${total} steps`);
+        } else if (failedStep !== undefined) {
+          setLastRun({ status: "failed", passed, total, failedStep, message: failedMessage, ms });
+          notifyError(`Failed at step ${failedStep + 1}/${total}${failedMessage ? `: ${failedMessage}` : ""}`);
+        } else {
+          setLastRun({ status: "passed", passed, total, ms });
+          notifySuccess(
+            fullFlow
+              ? `Flow passed · ${total} ${total === 1 ? "step" : "steps"} in ${secs}s`
+              : `Steps 1–${total} passed in ${secs}s`,
+          );
+        }
+      } finally {
+        setStoppingRun(false);
+        setBusy(false);
       }
-      setBusy(false);
     },
     [start, runStep],
   );
@@ -690,10 +802,12 @@ export function useStudio(client: StudioClient) {
   const switchTo = useCallback(
     async (name: string) => {
       stopRun.current = true;
+      void client.stopStep().catch(() => {});
       try {
         const before = (await refreshInfo()).session.state;
         await client.chooseEnvironment(name);
         await refreshInfo();
+        notifyInfo(`Switched environment to ${name}`);
         if (before !== "none" && before !== "ended") await start();
       } catch (e) {
         fail(e);
@@ -713,7 +827,7 @@ export function useStudio(client: StudioClient) {
       setChosen(null);
       setSaved({ yaml: "", version: null });
       setResults({});
-      setNotice(null);
+      setLastRun(null);
     },
     [client, info, edit],
   );
@@ -769,8 +883,6 @@ export function useStudio(client: StudioClient) {
     running,
     words,
     online,
-    notice,
-    dismiss: () => setNotice(null),
     path,
     yaml,
     edit,
@@ -780,6 +892,8 @@ export function useStudio(client: StudioClient) {
     leftOut,
     sameSetup,
     results,
+    lastRun,
+    dismissLastRun: () => setLastRun(null),
     environments: info?.environments ?? { all: [], chosen: null },
     plans: info?.plans ?? [],
     switchTo: (name: string) => void switchTo(name),
@@ -794,20 +908,39 @@ export function useStudio(client: StudioClient) {
     pickApp,
     stale,
     screen,
-    look: () => void look(undefined, true).catch(fail),
+    looking,
+    look: () => {
+      setLooking(true);
+      void look(undefined, true)
+        .catch(fail)
+        .finally(() => setLooking(false));
+    },
     vars,
     log,
+    starting: startingApp || session.state === "starting",
+    stoppingRun,
+    stoppingBatch,
+    stoppingSession,
+    stoppingAgent,
     /** Nothing else may touch the app now. */
-    busy: busy || agentBusy || session.state === "starting" || (info?.running ?? false),
+    busy: busy || startingApp || stoppingSession || agentBusy || session.state === "starting" || (info?.running ?? false),
     runInProgress: busy,
     stopRun: () => {
       stopRun.current = true;
+      setStoppingRun(true);
+      void client.stopStep().catch(() => {});
     },
     open,
     refreshInfo: () => void refreshInfo().catch(fail),
     save: () => void save(),
     start: () => void start(),
-    stopSession: () => void client.stopSession().catch(fail),
+    stopSession: () => {
+      setStoppingSession(true);
+      void client
+        .stopSession()
+        .then(() => notifyInfo("App stopped"), fail)
+        .finally(() => setStoppingSession(false));
+    },
     typeSecret: (s: Step, name: string, value: string, onKept: () => void) => void typeSecret(s, name, value, onKept),
     runAndAdd: (s: Step) => void runAndAdd(s),
     add,
@@ -827,13 +960,22 @@ export function useStudio(client: StudioClient) {
     setPointing,
     pointAt: (s: { [key: string]: Json }) => void pointAt(s),
     share: (name: string, file: string) => void share(name, file),
-    tell: setNotice,
     batch,
+    dismissBatch: () => setBatch(null),
     runFlows: (paths: string[], choices?: RunChoices) => void runFlows(paths, choices),
     runPlan: (name: string, choices?: RunChoices) => void runPlan(name, choices),
-    /** Tells of something that went wrong, in the bar above the page. */
+    /** Reports an error via toast. */
     fail,
-    stopFlows: () => void client.stopFlows().catch(fail),
+    stopFlows: () => {
+      stoppingBatchRef.current = true;
+      setStoppingBatch(true);
+      notifyInfo("Stopping flows…");
+      void client.stopFlows().catch((e) => {
+        stoppingBatchRef.current = false;
+        setStoppingBatch(false);
+        fail(e);
+      });
+    },
     rename: (to: string) => void rename(to),
     remove: () => void remove(),
     copyTo,
@@ -842,7 +984,14 @@ export function useStudio(client: StudioClient) {
     agentBusy,
     ask: (t: string) => void ask(t),
     setGoal: (t: string) => void setGoal(t),
-    stopAgent: () => void client.stopAgent().catch(fail),
+    stopAgent: () => {
+      setStoppingAgent(true);
+      notifyInfo("Stopping agent…");
+      void client.stopAgent().catch((e) => {
+        setStoppingAgent(false);
+        fail(e);
+      });
+    },
   };
 }
 

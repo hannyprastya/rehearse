@@ -157,7 +157,8 @@ impl FlowRun<'_> {
         self.app_error = None;
 
         let mut unsettled = false;
-        let result: StepResult = async {
+        let cancel = self.opts.cancel.clone();
+        let work = async {
             if self.opts.cancelled() {
                 return Err(fail(ErrorCode::Internal, "the run was stopped"));
             }
@@ -213,8 +214,15 @@ impl FlowRun<'_> {
                 }
             }
             crate::steps::execute(self, step, &path).await
-        }
-        .await;
+        };
+        let result: StepResult = match cancel {
+            Some(mut rx) => tokio::select! {
+                biased;
+                _ = rx.wait_for(|c| *c) => Err(fail(ErrorCode::Internal, "the run was stopped")),
+                r = work => r,
+            },
+            None => work.await,
+        };
 
         // A video guide's step: the screen once it has acted.
         if result.is_ok() {
@@ -252,9 +260,11 @@ impl FlowRun<'_> {
                 }
                 (StepStatus::Passed, done.element, None)
             }
-            Err(f) if step.optional => (StepStatus::Warned, None, Some(f)),
+            Err(f) if step.optional && !self.opts.cancelled() => (StepStatus::Warned, None, Some(f)),
             Err(f) => {
-                self.write_bundle(step, &path, &f).await;
+                if !self.opts.cancelled() {
+                    self.write_bundle(step, &path, &f).await;
+                }
                 (StepStatus::Failed, None, Some(f))
             }
         };

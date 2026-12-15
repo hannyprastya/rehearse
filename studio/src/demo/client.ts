@@ -119,6 +119,7 @@ export function demoClient(): StudioClient {
       const { report } = await till.runStep(text);
       return { ...report, written: typeof step === "string" ? null : step };
     },
+    stopStep: async () => {},
     follow(onEvent) {
       tell = onEvent;
       for (const l of till.getLogs()) onEvent(line(l));

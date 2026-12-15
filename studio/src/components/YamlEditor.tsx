@@ -45,6 +45,9 @@ const stepItemsField = StateField.define<StepGutterItem[]>({
 const PLAY_SVG =
   '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 
+const SPINNER_SVG =
+  '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+
 const SKIP_SVG =
   '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>';
 
@@ -79,7 +82,7 @@ class StepPlayMarker extends GutterMarker {
         ? `Shift+click: ${this.step.runToTitle}`
         : "Start the app to run this step";
     btn.setAttribute("aria-label", `Run step ${this.step.index + 1}`);
-    btn.innerHTML = PLAY_SVG;
+    btn.innerHTML = this.step.status === "running" ? SPINNER_SVG : PLAY_SVG;
     btn.addEventListener("mousedown", (e) => e.preventDefault());
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -101,6 +104,7 @@ class StepMetaWidget extends WidgetType {
   eq(other: StepMetaWidget) {
     return (
       this.step.index === other.step.index &&
+      this.step.status === other.step.status &&
       this.step.ms === other.step.ms &&
       this.step.canRunTo === other.step.canRunTo &&
       this.step.runToTitle === other.step.runToTitle
@@ -110,7 +114,12 @@ class StepMetaWidget extends WidgetType {
   toDOM() {
     const wrap = document.createElement("span");
     wrap.className = "cm-step-meta";
-    if (this.step.ms !== undefined) {
+    if (this.step.status === "running") {
+      const running = document.createElement("span");
+      running.className = "cm-step-running-badge";
+      running.textContent = "Running…";
+      wrap.appendChild(running);
+    } else if (this.step.ms !== undefined) {
       const ms = document.createElement("span");
       ms.className = "cm-step-ms";
       ms.textContent = `${this.step.ms} ms`;
@@ -179,7 +188,10 @@ function makeStepDecorations(onRunTo: (index: number) => void) {
       for (const s of sorted) {
         if (s.line < 1 || s.line > tr.state.doc.lines) continue;
         const line = tr.state.doc.line(s.line);
-        if (s.ms !== undefined || s.canRunTo) {
+        if (s.status === "running") {
+          builder.add(line.from, line.from, Decoration.line({ class: "cm-step-running-line" }));
+        }
+        if (s.status === "running" || s.ms !== undefined || s.canRunTo) {
           builder.add(line.to, line.to, Decoration.widget({ widget: new StepMetaWidget(s, onRunTo), side: 1 }));
         }
         if (s.failure) {
