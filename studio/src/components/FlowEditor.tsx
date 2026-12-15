@@ -1,18 +1,20 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   snippetCompletion,
   type Completion,
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { FileCode2, PanelBottomClose } from "lucide-react";
+import { FileCode2, ListOrdered, PanelBottomClose, Plus } from "lucide-react";
 import { scalar } from "../flow/yaml";
+import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
+import { AddStep } from "./AddStep";
 import { StepList } from "./StepList";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
-import { YamlEditor } from "./YamlEditor";
+import { YamlEditor, type StepGutterItem } from "./YamlEditor";
 
 /** What a verb's value looks like, for those most often typed by hand. */
 const SHAPES: Record<string, string> = {
@@ -99,7 +101,10 @@ interface Props {
 }
 
 export function FlowEditor({ studio, dark, onCollapse }: Props) {
-  const { yaml, steps, problems } = studio;
+  const { yaml, steps, results, problems, busy, running, leftOut, isShared } = studio;
+  const [mode, setMode] = useState<"yaml" | "steps">("yaml");
+  const [adding, setAdding] = useState(false);
+
   // Placed when the problems change: the editor moves them with the text meanwhile.
   const placed = useMemo(
     () => problems.map((p) => ({ line: p.line ?? (p.step === null ? 1 : (steps[p.step]?.line ?? 1)), message: p.message })),
@@ -107,29 +112,86 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
     [problems],
   );
 
+  const gutterSteps = useMemo<StepGutterItem[]>(() => {
+    const canRunOne = !busy && running;
+    const canRunTo = !busy && leftOut === null && !isShared;
+    const runToTitle = leftOut ?? (isShared ? "Shared steps run in a flow" : "Start afresh, and run to here");
+    return steps.map((s) => {
+      const r = results[s.index]?.text === s.text ? results[s.index] : undefined;
+      return {
+        index: s.index,
+        line: s.line,
+        status: r?.status,
+        ms: r?.ms,
+        failure: r?.failure,
+        canRunOne,
+        canRunTo,
+        runToTitle,
+      };
+    });
+  }, [steps, results, busy, running, leftOut, isShared]);
+
   return (
     <Card className="flex h-full flex-col overflow-hidden">
       <CardHeader className="shrink-0">
         <CardTitle>
           <FileCode2 className="h-3.5 w-3.5 text-muted-foreground" />
-          {studio.isShared ? "Shared steps" : "Flow"}
+          {isShared ? "Shared steps" : "Flow"}
           {studio.dirty && <Badge variant="warning">Not saved</Badge>}
         </CardTitle>
-        {onCollapse && (
-          <Button variant="ghost" size="icon" onClick={onCollapse} title="Collapse">
-            <PanelBottomClose className="h-3.5 w-3.5" />
+        <div className="flex items-center gap-1.5">
+          <div className="inline-flex h-7 items-center rounded-md bg-muted p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setMode("yaml")}
+              className={cn(
+                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-sm px-2 font-medium transition-colors",
+                mode === "yaml" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              YAML
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("steps")}
+              className={cn(
+                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-sm px-2 font-medium transition-colors",
+                mode === "steps" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <ListOrdered className="h-3 w-3" />
+              Steps
+              {steps.length > 0 && <span className="text-[11px] opacity-60">{steps.length}</span>}
+            </button>
+          </div>
+          <Button variant="outline" size="xs" disabled={studio.path === null} onClick={() => setAdding((a) => !a)}>
+            <Plus className="h-3 w-3" /> Step
           </Button>
-        )}
+          {onCollapse && (
+            <Button variant="ghost" size="icon" onClick={onCollapse} title="Collapse">
+              <PanelBottomClose className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
       </CardHeader>
 
-      <YamlEditor
-        text={yaml}
-        dark={dark}
-        problems={placed}
-        complete={(ctx) => complete(studio, ctx)}
-        onChange={studio.edit}
-        onSave={studio.save}
-      />
+      {adding && <AddStep studio={studio} onClose={() => setAdding(false)} />}
+
+      {mode === "yaml" ? (
+        <YamlEditor
+          text={yaml}
+          dark={dark}
+          problems={placed}
+          steps={gutterSteps}
+          onRunOne={studio.runOne}
+          onRunTo={studio.runTo}
+          complete={(ctx) => complete(studio, ctx)}
+          onChange={studio.edit}
+          onSave={studio.save}
+        />
+      ) : (
+        <StepList studio={studio} />
+      )}
 
       {problems.length > 0 && (
         <div className="max-h-20 shrink-0 overflow-y-auto border-t border-border bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
@@ -143,13 +205,11 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         </div>
       )}
 
-      {studio.leftOut && (
+      {leftOut && (
         <div className="shrink-0 border-t border-border bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-          This flow is left out: {studio.leftOut}. You can still click steps one at a time.
+          This flow is left out: {leftOut}. You can still click steps one at a time.
         </div>
       )}
-
-      <StepList studio={studio} />
     </Card>
   );
 }

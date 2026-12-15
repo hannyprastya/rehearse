@@ -2123,3 +2123,18 @@ async fn a_condition_read_from_outside_looks_at_its_own_app() {
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(phone.log().iter().any(|l| l == "front dev.x"), "{:?}", phone.log());
 }
+
+#[tokio::test]
+async fn steps_held_at_any_depth_take_the_calling_steps_app() {
+    let r = rig();
+    let dir = tempfile::tempdir().unwrap();
+    let steps = "steps:\n  - retry:\n      times: 1\n      steps:\n        - setText: { id: pin, to: \"1234\" }\n        - repeat:\n            times: 1\n            steps:\n              - tap: { id: signIn }\n  - retry: { times: 1, file: look.yaml }\n";
+    std::fs::write(dir.path().join("sign-in.yaml"), steps).unwrap();
+    std::fs::write(dir.path().join("look.yaml"), "steps:\n  - see: { text: Welcome back }\n").unwrap();
+    let two = "name: Two\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n";
+    let yaml = format!(
+        "{two}  - {{ on: b, flow: sign-in.yaml }}\n  - on: a\n    retry: {{ times: 1, steps: [{{ see: {{ id: pin }} }}] }}\n"
+    );
+    let c = run(&r, &yaml, &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
