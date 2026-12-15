@@ -42,7 +42,12 @@ impl Workbench for Bench {
     fn agents(&self) -> bool {
         self.ws.agents()
     }
-    async fn open_run(&self, _flows: &[FlowSource], _platform: Option<String>) -> Result<Opened, String> {
+    async fn open_run(
+        &self,
+        _flows: &[FlowSource],
+        _platform: Option<String>,
+        _plan: Option<&str>,
+    ) -> Result<Opened, String> {
         Ok(Opened {
             engine: Engine::new(self.hub.clone(), vec![self.device.clone()]),
             options: {
@@ -283,6 +288,10 @@ async fn where_agents_may_not_act_one_can_look_and_run_what_the_tags_let_run() {
     assert!(device.log().is_empty(), "no app was started: {:?}", device.log());
     let (err, out, _) = c.tool("run_flow", json!({ "path": "smoke.yaml" })).await;
     assert!(!err, "{out}");
+    let (err, out, _) = c.tool("run_flow", json!({ "plan": "smoke", "path": "smoke.yaml" })).await;
+    assert!(err && out.contains("not both"), "a plan, or a path: {out}");
+    let (err, out, _) = c.tool("run_flow", json!({ "plan": "smoke", "tags": ["slow"] })).await;
+    assert!(err && out.contains("has its own tags"), "{out}");
 
     let (err, out, _) = c.tool("start_app", json!({ "flow": "slow.yaml" })).await;
     assert!(!err && out.contains("id=pin"), "it can look at any: {out}");

@@ -42,8 +42,9 @@ pub(crate) fn render(doc: &RunDoc) -> String {
             xml(&f.file),
             f.duration_ms as f64 / 1000.0
         ));
-        // The environment beside the flow's own facts, unless it has one of that name.
+        // The environment and the plan beside the flow's own facts, unless it has one of that name.
         let here = doc.environment.iter().map(|e| ("environment", e.as_str()));
+        let here = here.chain(doc.plan.iter().map(|p| ("plan", p.as_str())));
         let own = f.properties.iter().map(|(k, v)| (k.as_str(), v.as_str()));
         let facts: Vec<(&str, &str)> = here.filter(|(k, _)| !f.properties.contains_key(*k)).chain(own).collect();
         if !facts.is_empty() {

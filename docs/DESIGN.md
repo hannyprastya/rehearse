@@ -505,6 +505,34 @@ platform: android                   # when more than one could run a flow here; 
 - A flow's `vars` add to the workspace's; where both name the same variable, the flow's wins.
 - **Tags.** A flow's `tags:` choose what runs: `rehearse test --include-tags smoke --exclude-tags slow`, over the workspace's `tags: { include, exclude }`. A flow left out is said, with why.
 - With no workspace file, a flow that describes everything itself still runs. Unknown keys are refused, by name.
+- **A folder** in `flows` (`flows/login`), here or in a plan, means every flow under it, at any depth.
+
+### Plans
+
+A plan is a named set of flows with what they run with, written under `plans:`, as a test plan is in Xcode:
+
+```yaml
+plans:
+  login:
+    flows: [flows/login]                    # files, folders or globs
+  smoke:
+    flows: ["flows/**/*.yaml"]
+    tags: { include: [smoke] }
+    environment: dev
+  two-phones:
+    flows: [flows/two-devices]
+    platform: android
+    devices: { cashier: emulator-5554, manager: emulator-5556 }
+    vars: { server: http://10.0.2.2:8080 }
+```
+
+- `rehearse test --plan smoke` runs one; so do `rehearse guide --plan`, Studio's button for each, and MCP's `run_flow { plan }`. A plan or paths: never both.
+- **What it holds:** `flows` (needed: files, folders or globs, which need not be among the workspace's `flows`), and any of `tags`, `environment`, `platform`, `devices` (which real device each name is, as `--device` says), `vars` and `order`. Each takes the workspace's place; its `vars` lie over the workspace's and the environment's.
+- **Which wins:** the command line, then the plan, then the workspace. `-e`, `--platform`, `--device`, `--var` and the tag options all win over the plan's.
+- **An environment's tags still only narrow.** A plan can't get a flow run that its environment leaves out, so `prod`'s exclusions hold whatever a plan says.
+- **`devices:` names serials**, which differ from machine to machine: keep it for emulators and a lab's own phones, and give others with `--device`.
+- `rehearse check` checks every plan: one whose `flows` match nothing, that names an environment there isn't, or a device none of its flows has is an error. `rehearse check --plan smoke` checks that plan's flows alone.
+- The plan's name is in `run.json`, the report's heading, `junit.xml` (a property of each test, beside the environment) and Studio's past runs.
 
 ### Environments
 
@@ -542,9 +570,9 @@ All of this keeps from accidents, not from someone who means to: who can edit th
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--environment` (`-e`), `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--environment` (`-e`), `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--plan name` (one of the workspace's `plans:`, in place of paths), `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
 | `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video`, `--guides <folder>` |
-| `rehearse check [paths…]` | Reads and checks flows and the workspace, without running them |
+| `rehearse check [paths…]` | Reads and checks flows and the workspace, and every plan, without running them; `--plan name` checks one plan and its flows |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
 | `rehearse devices restore` | Puts back what runs that were killed left on attached devices: a lock, a user it made, animations, airplane mode |
@@ -592,6 +620,7 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **Shared steps.** Steps chosen in a flow move to a steps file, with a `flow:` step in their place, and any flow can call it. Such a file can be opened and changed too; it has no app, so its steps run one at a time in an app a flow started.
 - **Sizes.** A web page (`driver: outside`) is shown as on a phone or a tablet by a `window:` step, so the flow replays in the size it was written in.
 - **Runs.** Flows, all or those chosen, run one after another as `rehearse test` runs them, as they are saved, after ending the session. They can be stopped, and their results are with the others.
+- **Plans.** Each of the workspace's plans has a Run button, with how many flows it would run (its tags and its environment's applied) and the environment it names. It runs as `rehearse test --plan` does: in its environment, else the one chosen in the page. One that can't run (its flows match nothing, its environment isn't there) says why, and its button is off. The workspace's flows that no plan runs are beside them as **Not in a plan**, with a Run button of their own, so none is forgotten.
 - **Files.** A flow can be renamed, duplicated and deleted, each asked first; never over another file, and a delete only of the version the page read.
 - **A new flow** takes its apps, devices, setup and variables from the one that is open.
 - **Beside them:** the tree, the log, the variables (secrets masked), and the model.
@@ -628,7 +657,7 @@ An agent uses Rehearse the way a person does, through the same steps, by one of 
 | `screenshot {app?, device?}` | A PNG: what the app drew, or the device's whole screen |
 | `steps_so_far` | The session's record, as a flow |
 | `check_flow {path \| yaml}` | Reads a flow and says what is wrong with it |
-| `run_flow {path \| yaml, tags?, platform?}` | Runs flows from a fresh start, after stopping the session; answers with each flow's result, a failure's error and its bundle's files |
+| `run_flow {path \| yaml \| plan, tags?, platform?}` | Runs flows from a fresh start, after stopping the session; answers with each flow's result, a failure's error and its bundle's files. A `plan` runs as `--plan` does, in the server's environment: one that names another is refused, with how to start the server there |
 | `schema` | Every step, selector key and step modifier, with examples |
 | `stop_app` | Ends the session |
 

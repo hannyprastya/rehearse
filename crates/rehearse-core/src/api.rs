@@ -139,6 +139,7 @@ impl Engine {
             seed: options.seed,
             suite: options.workspace.name.clone(),
             environment: options.workspace.chosen.as_ref().map(|c| c.name.clone()),
+            plan: options.workspace.plan.clone(),
         });
         let mut summary = RunSummary::default();
         for (i, source) in flows.iter().enumerate() {

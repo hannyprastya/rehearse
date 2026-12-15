@@ -13,7 +13,7 @@ use clap::Args;
 use rehearse_core::Bus;
 use rehearse_flow::steps::StepsFile;
 use rehearse_flow::{AiSpec, Environment, Flow, Step, Workspace};
-use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Ran, Server};
+use rehearse_host::studio::{Bench, Choice, Environments, Opened, PlanChoice, Problem, Ran, Server, ToRun};
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
 use rehearse_protocol::ErrorCode;
@@ -127,6 +127,17 @@ impl Desk {
             Some(name) => ws.in_environment(&name),
             None => Ok(ws),
         }
+    }
+
+    /// The workspace as a plan has it: in the plan's environment, else the one chosen here.
+    fn planned(&self, plan: &str) -> Result<Workspace, String> {
+        let ws = self.written()?.with_plan(plan)?;
+        let asked = ws.plans[plan].environment.clone().or_else(|| lock(&self.environment).clone());
+        let ws = match ws.pick_environment(asked.as_deref())? {
+            Some(name) => ws.in_environment(&name)?,
+            None => ws,
+        };
+        Ok(ws.with_plan_vars())
     }
 
     /// The workspace, as it last was without fault: what is only shown goes on while a file is half edited.
@@ -244,17 +255,31 @@ impl Bench for Desk {
         lock(&self.kept).insert(name.to_string(), value.to_string());
     }
 
-    async fn run(&self, paths: &[String], feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String> {
-        let ws = self.now()?;
+    async fn run(&self, what: &ToRun, feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String> {
+        let (ws, files) = match what {
+            ToRun::Flows(paths) => {
+                (self.now()?, paths.iter().map(|p| flow_file(&self.base, p)).collect::<Result<Vec<_>, _>>()?)
+            }
+            // Its own flows, which the workspace's `flows` need not hold.
+            ToRun::Plan(plan) => {
+                let ws = self.planned(plan)?;
+                let files = find::flow_files(&[], &ws, &self.base)?;
+                (ws, files)
+            }
+        };
         let platform = prep::platform(self.platform.as_deref(), &ws)?;
-        let files = paths.iter().map(|p| flow_file(&self.base, p)).collect::<Result<Vec<_>, _>>()?;
         let found = prep::flows(&files, &ws, &self.base)?;
         let left_out = found.said();
         if found.flows.is_empty() {
             return Err(std::iter::once("no flows to run".to_string()).chain(left_out).collect::<Vec<_>>().join("\n"));
         }
-        let devices = prep::devices_for(&found.flows).await;
-        let unclear = prep::unclear(&devices, &found.flows, platform.as_deref(), &BTreeMap::new());
+        let mut devices = prep::devices_for(&found.flows).await;
+        let mut named = BTreeMap::new();
+        let planned = ws.plan_devices();
+        if !planned.is_empty() {
+            (devices, named) = prep::pick_devices(devices, &planned, &found.flows)?;
+        }
+        let unclear = prep::unclear(&devices, &found.flows, platform.as_deref(), &named);
         if !unclear.is_empty() {
             return Err(unclear.join("\n"));
         }
@@ -264,6 +289,7 @@ impl Bench for Desk {
         sinks.push(feed);
         let mut options = self.options(ws, platform, run.clone());
         options.cancel = Some(cancel);
+        options.devices = named;
         let mut bus = Bus::new(sinks);
         let summary = engine.run_flows(&found.flows, &options, &mut bus).await;
         let faults = bus.finish();
@@ -271,6 +297,25 @@ impl Bench for Desk {
             return Err(format!("writing the results: {}", faults.join("; ")));
         }
         Ok(Ran { run, passed: summary.passed(), failed: summary.failed(), left_out })
+    }
+
+    fn plans(&self) -> Vec<PlanChoice> {
+        let ws = self.written().unwrap_or_else(|_| lock(&self.read).clone());
+        ws.plans
+            .iter()
+            .map(|(name, plan)| {
+                // What its button would run: its flows, as its tags and its environment's let them.
+                let found = self.planned(name).and_then(|p| prep::flows(&[], &p, &self.base));
+                let (flows, left_out, problem) = match found {
+                    Ok(f) => {
+                        let said = f.said();
+                        (f.flows.into_iter().map(|f| f.file).collect(), said, None)
+                    }
+                    Err(e) => (Vec::new(), Vec::new(), Some(e)),
+                };
+                PlanChoice { name: name.clone(), flows, left_out, environment: plan.environment.clone(), problem }
+            })
+            .collect()
     }
 
     fn read(&self, path: &str) -> Result<Option<String>, String> {

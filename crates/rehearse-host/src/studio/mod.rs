@@ -50,8 +50,10 @@ pub trait Bench: Send + Sync {
     /// Keeps a secret for the sessions and runs of this Studio, as `--var` would: in memory, and masked.
     fn keep(&self, name: &str, value: &str);
     /// Runs flows from a fresh start, as `rehearse test` does, with `feed` hearing too,
-    /// until they are done or `cancel` turns true.
-    async fn run(&self, paths: &[String], feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String>;
+    /// until they are done or `cancel` turns true: those named, or a plan's, as `--plan` runs it.
+    async fn run(&self, what: &ToRun, feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String>;
+    /// The workspace's plans, as they are written now.
+    fn plans(&self) -> Vec<PlanChoice>;
     /// What is wrong with a flow.
     fn check(&self, text: &str) -> Vec<Problem>;
     /// Why `Run all` would not run a flow in the environment chosen, by its tags, when it would not.
@@ -94,6 +96,30 @@ pub struct Ran {
     pub failed: usize,
     /// What its flows' tags left out, a line each.
     pub left_out: Vec<String>,
+}
+
+/// What a run of several flows runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToRun {
+    /// These flows, by their paths; with none, every one.
+    Flows(Vec<String>),
+    /// One of the workspace's plans, by its name.
+    Plan(String),
+}
+
+/// One of the workspace's plans.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanChoice {
+    pub name: String,
+    /// The flows its button would run, by their paths: those its tags, and its environment's, let run.
+    pub flows: Vec<String>,
+    /// What those tags leave out, a line each.
+    pub left_out: Vec<String>,
+    /// The environment it runs in, when it names one.
+    pub environment: Option<String>,
+    /// What is wrong with it, when it can't run.
+    pub problem: Option<String>,
 }
 
 /// The environments there are to choose from.
@@ -214,7 +240,7 @@ impl Studio {
 
     /// Runs flows, as one after another from a fresh start: the session holding the
     /// same apps ends first. What comes of it goes to the feed.
-    fn run(self: &Arc<Self>, paths: Vec<String>) -> Result<(), &'static str> {
+    fn run(self: &Arc<Self>, what: ToRun) -> Result<(), &'static str> {
         let cancel = {
             let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if running.is_some() {
@@ -229,7 +255,7 @@ impl Studio {
             let _one = studio.changing.lock().await;
             studio.end().await;
             studio.feed.run(serde_json::json!({ "state": "started" }));
-            let ran = studio.bench.run(&paths, studio.feed.run_sink(), cancel).await;
+            let ran = studio.bench.run(&what, studio.feed.run_sink(), cancel).await;
             *studio.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             studio.feed.run(match ran {
                 Ok(r) => serde_json::json!({ "state": "done", "ran": r }),

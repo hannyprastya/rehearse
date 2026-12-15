@@ -5559,6 +5559,80 @@
       "description": "Where results go",
       "type": "string"
     },
+    "plans": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "devices": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Which real device each name in its flows' devices: is, as --device says: phone: emulator-5554",
+            "type": "object"
+          },
+          "environment": {
+            "description": "The environment it runs in, unless one is asked for",
+            "type": "string"
+          },
+          "flows": {
+            "description": "Files, folders or globs, from the workspace's folder",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "platform": {
+            "enum": [
+              "windows",
+              "macos",
+              "linux",
+              "android",
+              "ios",
+              "web"
+            ]
+          },
+          "tags": {
+            "additionalProperties": false,
+            "description": "Which flows run, by their tags",
+            "properties": {
+              "exclude": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "include": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "vars": {
+            "description": "Over the workspace's and the environment's",
+            "type": "object"
+          }
+        },
+        "required": [
+          "flows"
+        ],
+        "type": "object"
+      },
+      "description": "Named sets of flows, each with what it runs with: rehearse test --plan <name>",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$"
+      },
+      "type": "object"
+    },
     "platform": {
       "enum": [
         "windows",

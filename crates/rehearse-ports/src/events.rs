@@ -101,6 +101,9 @@ pub enum Event {
         /// The environment it ran in, when the workspace has any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         environment: Option<String>,
+        /// The workspace's plan it ran, when one was asked for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<String>,
     },
     FlowStarted {
         flow: usize,

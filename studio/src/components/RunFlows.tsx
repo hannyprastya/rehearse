@@ -1,20 +1,80 @@
 import { useState } from "react";
 import { Play, Square } from "lucide-react";
+import { notInAPlan } from "../lib/plans";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
-/** Several flows run one after another, as `rehearse test` runs them. */
+/** Several flows run one after another, as `rehearse test` runs them: the workspace's plans, or flows picked here. */
 export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] }) {
-  const { batch } = studio;
+  const { batch, plans } = studio;
   const [choosing, setChoosing] = useState(false);
   const [left, setLeft] = useState<string[]>([]);
   const picked = flows.filter((f) => !left.includes(f));
   const on = studio.environments.chosen;
+  const idle = !studio.busy && !batch?.running;
+  /** Flows no plan runs: easy to forget, since no plan's button reaches them. */
+  const others = notInAPlan(flows, plans);
 
   return (
     <Card className="shrink-0 p-3 text-sm">
+      {plans.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {plans.map((p) => (
+            <div
+              key={p.name}
+              className={cn(
+                "flex min-w-0 items-center gap-2 rounded-md border border-border px-2 py-1",
+                batch?.running && batch.plan === p.name && "border-indigo-500",
+              )}
+              title={p.problem ?? [...p.flows, ...(p.leftOut ?? [])].join("\n")}
+            >
+              <span className="font-medium">{p.name}</span>
+              <span className="text-xs text-muted-foreground">
+                {p.problem
+                  ? "can't run"
+                  : `${p.flows.length} flow${p.flows.length === 1 ? "" : "s"}${p.environment ? `, in ${p.environment}` : ""}`}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!idle || p.problem !== null || p.flows.length === 0}
+                onClick={() => {
+                  setChoosing(false);
+                  studio.runPlan(p.name);
+                }}
+                title={p.problem ?? `Runs plan ${p.name} as saved, each flow from a fresh start: rehearse test --plan ${p.name}`}
+              >
+                <Play className="h-3 w-3" /> Run
+              </Button>
+            </div>
+          ))}
+          {others.length > 0 && (
+            <div
+              className="flex min-w-0 items-center gap-2 rounded-md border border-dashed border-border px-2 py-1"
+              title={`Flows no plan runs:\n${others.join("\n")}`}
+            >
+              <span className="font-medium text-muted-foreground">Not in a plan</span>
+              <span className="text-xs text-muted-foreground">
+                {others.length} flow{others.length === 1 ? "" : "s"}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!idle}
+                onClick={() => {
+                  setChoosing(false);
+                  studio.runFlows(others);
+                }}
+                title="Runs the flows no plan runs, as saved, each from a fresh start"
+              >
+                <Play className="h-3 w-3" /> Run
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {batch?.running ? (
           <Button size="sm" variant="destructive" onClick={studio.stopFlows} title="Stop after the step that is running">
@@ -39,7 +99,7 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
           </Button>
         )}
         <span className="text-xs text-muted-foreground">
-          {on ? `In ${on}. ` : ""}
+          {batch?.plan ? `Plan ${batch.plan}. ` : on ? `In ${on}. ` : ""}
           {studio.dirty && "The open flow has changes not saved: it runs as it was saved. "}
           {batch?.running && `${batch.flows.filter((f) => f.status).length} done.`}
         </span>

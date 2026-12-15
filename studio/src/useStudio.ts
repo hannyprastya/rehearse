@@ -57,6 +57,8 @@ export interface Batch {
   /** Once it is over: what it came to, or why it could not run. */
   said?: string;
   run?: string;
+  /** The plan it runs, when it is one. */
+  plan?: string;
 }
 
 export const SYSTEM = "system";
@@ -246,15 +248,16 @@ export function useStudio(client: StudioClient) {
           else if (e.type === "run") {
             setBatch((b) => {
               const flows = b?.flows ?? [];
-              if (e.state === "started") return { running: true, flows: [] };
-              if (e.state === "failed") return { running: false, flows, said: e.message };
+              const plan = b?.plan;
+              if (e.state === "started") return { running: true, flows: [], plan };
+              if (e.state === "failed") return { running: false, flows, said: e.message, plan };
               if (e.state === "done") {
                 const { passed, failed, leftOut, run } = e.ran;
                 const said = [`${passed} passed, ${failed} failed.`, ...leftOut].join("\n");
-                return { running: false, flows, said, run };
+                return { running: false, flows, said, run, plan };
               }
               const one = { file: e.file, status: e.status, ms: e.durationMs, message: e.message };
-              return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one] };
+              return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one], plan };
             });
             if (e.state !== "flow") refreshInfo().catch(fail);
           }
@@ -587,6 +590,19 @@ export function useStudio(client: StudioClient) {
     [client, fail],
   );
 
+  const runPlan = useCallback(
+    async (name: string) => {
+      setBatch({ running: true, flows: [], plan: name });
+      try {
+        await client.runPlan(name);
+      } catch (e) {
+        setBatch(null);
+        fail(e);
+      }
+    },
+    [client, fail],
+  );
+
   const rename = useCallback(
     async (to: string) => {
       const { path: from } = now.current;
@@ -752,6 +768,7 @@ export function useStudio(client: StudioClient) {
     leftOut,
     results,
     environments: info?.environments ?? { all: [], chosen: null },
+    plans: info?.plans ?? [],
     switchTo: (name: string) => void switchTo(name),
     /** Whether an agent may take steps where the app runs now. */
     agents: session.state !== "running" || session.agents,
@@ -800,6 +817,7 @@ export function useStudio(client: StudioClient) {
     tell: setNotice,
     batch,
     runFlows: (paths: string[]) => void runFlows(paths),
+    runPlan: (name: string) => void runPlan(name),
     stopFlows: () => void client.stopFlows().catch(fail),
     rename: (to: string) => void rename(to),
     remove: () => void remove(),

@@ -265,6 +265,7 @@ async fn run_session(
         seed: options.seed,
         suite: options.workspace.name.clone(),
         environment: options.workspace.chosen.as_ref().map(|c| c.name.clone()),
+        plan: options.workspace.plan.clone(),
     });
     bus.emit(Event::FlowStarted {
         flow: 1,
