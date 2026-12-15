@@ -57,9 +57,10 @@ pub(crate) fn render(doc: &RunDoc) -> String {
         doc.passed, doc.failed
     ));
     s.push_str(&format!(
-        "<h1>{}{} passed, {} failed</h1><p>Run {} on {}{}, {}. Rehearse {}. Random data from seed <code>{}</code>: <code>--seed {}</code> makes it again.</p>",
+        "<h1>{}{} passed{}, {} failed</h1><p>Run {} on {}{}, {}. Rehearse {}. Random data from seed <code>{}</code>: <code>--seed {}</code> makes it again.</p>",
         doc.plan.as_deref().map(|p| format!("Plan {}: ", esc(p))).unwrap_or_default(),
         doc.passed,
+        if doc.flaky > 0 { format!(" ({} flaky)", doc.flaky) } else { String::new() },
         doc.failed,
         esc(&doc.run),
         esc(&doc.platform),
@@ -72,8 +73,9 @@ pub(crate) fn render(doc: &RunDoc) -> String {
     for f in &doc.flows {
         let class = flow_class(f.status);
         s.push_str(&format!(
-            "<h2 class=\"{class}\">{} &middot; {class}</h2><p><code>{}</code> &middot; {:.1}s</p>",
+            "<h2 class=\"{class}\">{} &middot; {class}{}</h2><p><code>{}</code> &middot; {:.1}s</p>",
             esc(&f.name),
+            if f.flaky { format!(" on try {}, flaky", f.tries.len() + 1) } else { String::new() },
             esc(&f.file),
             f.duration_ms as f64 / 1000.0
         ));
@@ -83,46 +85,64 @@ pub(crate) fn render(doc: &RunDoc) -> String {
         for v in &f.videos {
             s.push_str(&format!("<video controls preload=\"metadata\" src=\"{}\"></video>", href(v)));
         }
-        s.push_str("<table><tr><th>#</th><th>Step</th><th>Status</th><th>Detail</th><th>Screen</th></tr>");
-        for st in &f.steps {
-            let num: Vec<String> = st.step.iter().map(ToString::to_string).collect();
-            let class = step_class(st.status);
-            let mut detail = String::new();
-            if let Some(e) = &st.element {
-                detail.push_str(&format!("<div>{}</div>", esc(e)));
-            }
-            if st.unsettled {
-                detail.push_str("<div class=\"warned\">the screen was still moving</div>");
-            }
-            if let Some(fl) = &st.failure {
-                detail.push_str(&format!("<pre>{}: {}</pre>", fl.code, esc(&fl.message)));
-                for n in &fl.nearest {
-                    detail.push_str(&format!("<div>nearest: {}</div>", esc(n)));
-                }
-            }
-            for file in &st.files {
-                detail.push_str(&format!("<div><a href=\"{}\">{}</a></div>", href(file), esc(file)));
-            }
-            if !st.logs.is_empty() {
-                detail.push_str(&format!("<pre>{}</pre>", esc(&st.logs.join("\n"))));
-            }
-            let shot = st
-                .screenshot
-                .as_ref()
-                .map(|p| format!("<a href=\"{0}\"><img src=\"{0}\" alt=\"\"></a>", href(p)))
-                .unwrap_or_default();
+        // The tries before, each folded away: what failed then, with its screens.
+        for (n, t) in f.tries.iter().enumerate() {
+            let tclass = flow_class(t.status);
+            let why = t.failure.as_ref().map(|fl| format!(": {}: {}", fl.code, esc(&fl.message))).unwrap_or_default();
             s.push_str(&format!(
-                "<tr><td>{}</td><td><code>{}</code>{}</td><td class=\"{class}\">{class}</td><td>{detail}</td><td>{shot}</td></tr>",
-                num.join("."),
-                esc(&st.text),
-                st.app.as_ref().map(|a| format!(" <small>on {}</small>", esc(a))).unwrap_or_default()
+                "<details><summary class=\"{tclass}\">Try {} &middot; {tclass}{why} &middot; {:.1}s</summary>{}</details>",
+                n + 1,
+                t.duration_ms as f64 / 1000.0,
+                steps_table(&t.steps)
             ));
         }
-        s.push_str("</table>");
+        s.push_str(&steps_table(&f.steps));
         if !f.logs.is_empty() {
             s.push_str(&format!("<pre>{}</pre>", esc(&f.logs.join("\n"))));
         }
     }
     s.push_str("</body></html>\n");
+    s
+}
+
+/// A flow's steps, or a try's, as a table.
+fn steps_table(steps: &[crate::StepDoc]) -> String {
+    let mut s = String::from("<table><tr><th>#</th><th>Step</th><th>Status</th><th>Detail</th><th>Screen</th></tr>");
+    for st in steps {
+        let num: Vec<String> = st.step.iter().map(ToString::to_string).collect();
+        let class = step_class(st.status);
+        let mut detail = String::new();
+        if let Some(e) = &st.element {
+            detail.push_str(&format!("<div>{}</div>", esc(e)));
+        }
+        if st.unsettled {
+            detail.push_str("<div class=\"warned\">the screen was still moving</div>");
+        }
+        if let Some(fl) = &st.failure {
+            detail.push_str(&format!("<pre>{}: {}</pre>", fl.code, esc(&fl.message)));
+            for n in &fl.nearest {
+                detail.push_str(&format!("<div>nearest: {}</div>", esc(n)));
+            }
+        }
+        for file in &st.files {
+            detail.push_str(&format!("<div><a href=\"{}\">{}</a></div>", href(file), esc(file)));
+        }
+        if !st.logs.is_empty() {
+            detail.push_str(&format!("<pre>{}</pre>", esc(&st.logs.join("\n"))));
+        }
+        let shot = st
+            .screenshot
+            .as_ref()
+            .map(|p| format!("<a href=\"{0}\"><img src=\"{0}\" alt=\"\"></a>", href(p)))
+            .unwrap_or_default();
+        s.push_str(&format!(
+            "<tr><td>{}</td><td><code>{}</code>{}</td><td class=\"{class}\">{class}</td><td>{detail}</td><td>{shot}</td></tr>",
+            num.join("."),
+            esc(&st.text),
+            st.app.as_ref().map(|a| format!(" <small>on {}</small>", esc(a))).unwrap_or_default()
+        ));
+    }
+    s.push_str("</table>");
+    s.push_str("</table>");
     s
 }

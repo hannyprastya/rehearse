@@ -412,6 +412,7 @@ mod tests {
                 file: "flows/sign-in.yaml".into(),
                 time: "t".into(),
                 properties: Default::default(),
+                attempt: 1,
             },
             Event::GuideStarted {
                 flow: 1,
@@ -496,6 +497,7 @@ mod tests {
                 file: "flows/sign-in.yaml".into(),
                 time: "t".into(),
                 properties: Default::default(),
+                attempt: 1,
             },
             Event::GuideStarted { flow: 1, title: "Signing in".into(), intro: None, locale: "en".into(), look },
             shot("r/guide/01.png"),

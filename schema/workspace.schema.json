@@ -5598,6 +5598,11 @@
               "web"
             ]
           },
+          "retries": {
+            "description": "In place of the workspace's retries",
+            "minimum": 0,
+            "type": "integer"
+          },
           "tags": {
             "additionalProperties": false,
             "description": "Which flows run, by their tags",
@@ -5642,6 +5647,11 @@
         "ios",
         "web"
       ]
+    },
+    "retries": {
+      "description": "How many more times a flow that failed runs, from a fresh start; one that passes then is marked flaky. 0 when not given",
+      "minimum": 0,
+      "type": "integer"
     },
     "reverse": {
       "items": {

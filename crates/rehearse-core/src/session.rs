@@ -273,6 +273,7 @@ async fn run_session(
         file: source.file.clone(),
         time: now(),
         properties: flow.properties.clone(),
+        attempt: 1,
     });
     let mut stopped: Option<oneshot::Sender<()>> = None;
     let (status, failure) = {
@@ -360,7 +361,7 @@ async fn run_session(
     let duration_ms = started.elapsed().as_millis() as u64;
     bus.emit(Event::FlowFinished { flow: 1, status, duration_ms, failure });
     let passed = usize::from(status == FlowStatus::Passed);
-    bus.emit(Event::RunFinished { passed, failed: 1 - passed, duration_ms });
+    bus.emit(Event::RunFinished { passed, failed: 1 - passed, duration_ms, flaky: 0 });
     bus.finish();
     if let Some(s) = stopped {
         let _ = s.send(());

@@ -131,6 +131,7 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
               <span className="font-mono">{f.file}</span>
               <span className="min-w-0 break-words text-muted-foreground">
                 {f.status ?? "running"}
+                {(f.attempt ?? 1) > 1 && (f.status === "passed" ? ` on try ${f.attempt}, flaky` : ` (try ${f.attempt})`)}
                 {f.ms !== undefined && ` in ${(f.ms / 1000).toFixed(1)} s`}
                 {f.message && `: ${f.message}`}
               </span>

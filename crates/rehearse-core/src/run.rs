@@ -149,6 +149,7 @@ pub(crate) async fn run_flow(
     bus: &mut Bus,
     index: usize,
     source: &FlowSource,
+    attempt: u32,
 ) -> FlowStatus {
     let started = Instant::now();
     let flow = &source.flow;
@@ -158,9 +159,14 @@ pub(crate) async fn run_flow(
         file: source.file.clone(),
         time: now(),
         properties: flow.properties.clone(),
+        attempt,
     });
 
     let mut run = FlowRun::new(engine, opts, bus, index, flow);
+    if attempt > 1 {
+        // Each try's pictures and failure bundle of its own: `01-sign-in-try2`.
+        run.slug = format!("{}-try{attempt}", run.slug);
+    }
 
     let (status, failure) = match run.prepare(&source.file).await {
         Err(f) => (FlowStatus::Error, Some(f)),

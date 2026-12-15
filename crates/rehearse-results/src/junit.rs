@@ -67,6 +67,22 @@ pub(crate) fn render(doc: &RunDoc) -> String {
                 xml(&body)
             ));
         }
+        // The tries before, as Maven Surefire writes reruns, which CI tools read: `flakyFailure`
+        // where the flow passed in the end, `rerunFailure` where it failed every time.
+        let rerun = if f.status == Some(FlowStatus::Passed) { "flaky" } else { "rerun" };
+        for t in &f.tries {
+            if let Some(fl) = &t.failure {
+                // A try that never got to its steps is an error, as for a test.
+                let kind = if t.status == Some(FlowStatus::Error) { "Error" } else { "Failure" };
+                let rerun = format!("{rerun}{kind}");
+                s.push_str(&format!(
+                    "      <{rerun} type=\"{}\" message=\"{}\">{}</{rerun}>\n",
+                    fl.code,
+                    xml(&fl.message),
+                    xml(&fl.message)
+                ));
+            }
+        }
         let logs: Vec<String> =
             f.logs.iter().cloned().chain(f.steps.iter().flat_map(|st| st.logs.iter().cloned())).collect();
         if !logs.is_empty() {

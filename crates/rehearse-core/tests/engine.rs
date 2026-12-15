@@ -2138,3 +2138,71 @@ async fn steps_held_at_any_depth_take_the_calling_steps_app() {
     let c = run(&r, &yaml, &options_in(dir.path())).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
 }
+
+// Retries: a flow that failed runs again from a fresh start.
+
+fn retrying(n: u32) -> RunOptions {
+    let mut o = options();
+    o.workspace.retries = n;
+    o.workspace.timeouts.launch = rehearse_flow::Dur(Duration::from_millis(300));
+    o
+}
+
+fn attempts(c: &Collect) -> Vec<u32> {
+    c.events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::FlowStarted { attempt, .. } => Some(attempt),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_flow_that_fails_then_passes_is_counted_passed_and_flaky() {
+    // The app doesn't connect the first time, as on a busy machine; it does the second.
+    let launches = Arc::new(Mutex::new(0));
+    let seen = launches.clone();
+    let r = rig_with(move |_| {
+        let mut n = seen.lock().unwrap();
+        *n += 1;
+        (*n > 1).then(|| FakeDriver::new(ContractApp::new()))
+    });
+    let c = run(&r, &flow(SIGN_IN), &retrying(2)).await;
+    assert_eq!(attempts(&c), [1, 2], "one more try, and no third once it passed");
+    assert_eq!(c.flow_status(), [FlowStatus::Error, FlowStatus::Passed]);
+    assert!(
+        matches!(c.events().last(), Some(Event::RunFinished { passed: 1, failed: 0, flaky: 1, .. })),
+        "{:?}",
+        c.events().last()
+    );
+    assert_eq!(*launches.lock().unwrap(), 2, "each try from a fresh start");
+}
+
+#[tokio::test]
+async fn a_real_fault_fails_every_try_and_a_guide_runs_once() {
+    let r = rig();
+    let c = run(&r, &flow("  - tap: { id: nowhere }\n"), &retrying(1)).await;
+    assert_eq!(attempts(&c), [1, 2]);
+    assert_eq!(c.flow_status(), [FlowStatus::Failed, FlowStatus::Failed]);
+    assert!(matches!(c.events().last(), Some(Event::RunFinished { passed: 0, failed: 1, flaky: 0, .. })));
+    let shots: Vec<String> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::Artifact { artifact, .. } => Some(artifact.path),
+            _ => None,
+        })
+        .collect();
+    assert!(shots.iter().any(|p| p.starts_with("01-contract/")), "{shots:?}");
+    assert!(shots.iter().any(|p| p.starts_with("01-contract-try2/")), "each try's files apart: {shots:?}");
+
+    let mut once = retrying(3);
+    once.guide = Some(rehearse_core::GuideOptions::default());
+    let c = run(&r, &flow("  - tap: { id: nowhere }\n"), &once).await;
+    assert_eq!(attempts(&c), [1], "a guide is written from one run");
+
+    // Nothing passes by default: a flow runs once.
+    let c = run(&r, &flow("  - tap: { id: nowhere }\n"), &options()).await;
+    assert_eq!(attempts(&c), [1]);
+}

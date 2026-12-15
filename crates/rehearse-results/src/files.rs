@@ -97,8 +97,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.jsonl");
         let mut s = JsonlSink::create(&path).unwrap();
-        s.event(&Event::RunFinished { passed: 1, failed: 0, duration_ms: 5 }).unwrap();
-        s.event(&Event::RunFinished { passed: 1, failed: 0, duration_ms: 6 }).unwrap();
+        s.event(&Event::RunFinished { passed: 1, failed: 0, duration_ms: 5, flaky: 0 }).unwrap();
+        s.event(&Event::RunFinished { passed: 1, failed: 0, duration_ms: 6, flaky: 0 }).unwrap();
         let text = std::fs::read_to_string(path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);

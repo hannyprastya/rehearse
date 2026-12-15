@@ -58,6 +58,7 @@ const KNOWN: Record<string, { what: string; start: string }> = {
   order: { what: "Flows that run first, by file name", start: "order: [sign-in]" },
   tags: { what: "Which flows run, by their tags", start: "tags:\n  include: [smoke]\n  exclude: [slow]" },
   continueOnFailure: { what: "Go on to the next flow when one fails", start: "continueOnFailure: true" },
+  retries: { what: "Run a flow that failed again, from a fresh start: passing then, it is marked flaky", start: "retries: 1" },
   failOnAppError: { what: "An error the app throws fails the step it came in", start: "failOnAppError: true" },
   output: { what: "Where results go", start: "output: rehearse-results" },
   reverse: { what: "Ports of this machine that Android apps reach", start: "reverse: [8080]" },

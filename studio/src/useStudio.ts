@@ -53,7 +53,7 @@ export interface Message {
 /** Several flows run together: each as it starts and ends. */
 export interface Batch {
   running: boolean;
-  flows: Array<{ file: string; status?: string; ms?: number; message?: string | null }>;
+  flows: Array<{ file: string; status?: string; ms?: number; message?: string | null; attempt?: number }>;
   /** Once it is over: what it came to, or why it could not run. */
   said?: string;
   run?: string;
@@ -252,11 +252,14 @@ export function useStudio(client: StudioClient) {
               if (e.state === "started") return { running: true, flows: [], plan };
               if (e.state === "failed") return { running: false, flows, said: e.message, plan };
               if (e.state === "done") {
-                const { passed, failed, leftOut, run } = e.ran;
-                const said = [`${passed} passed, ${failed} failed.`, ...leftOut].join("\n");
+                const { passed, failed, flaky, leftOut, run } = e.ran;
+                const some = flaky ? ` (${flaky} flaky)` : "";
+                const said = [`${passed} passed${some}, ${failed} failed.`, ...leftOut].join("\n");
                 return { running: false, flows, said, run, plan };
               }
-              const one = { file: e.file, status: e.status, ms: e.durationMs, message: e.message };
+              // A flow's start gives its try; its end keeps the one it had.
+              const attempt = e.attempt ?? flows.find((f) => f.file === e.file)?.attempt;
+              const one = { file: e.file, status: e.status, ms: e.durationMs, message: e.message, attempt };
               return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one], plan };
             });
             if (e.state !== "flow") refreshInfo().catch(fail);

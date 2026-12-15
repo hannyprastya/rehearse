@@ -9,16 +9,18 @@ pub struct Console {
     json: bool,
     /// Before each line: a shard's name, when several run at once.
     prefix: String,
+    /// The try of the flow running now, from 1.
+    attempt: u32,
 }
 
 impl Console {
     pub fn new(json: bool) -> Self {
-        Self { json, prefix: String::new() }
+        Self { json, prefix: String::new(), attempt: 1 }
     }
 
     /// Lines marked as one shard's: `[2] `.
     pub fn for_shard(json: bool, shard: usize) -> Self {
-        Self { json, prefix: format!("[{shard}] ") }
+        Self { json, prefix: format!("[{shard}] "), attempt: 1 }
     }
 }
 
@@ -46,7 +48,14 @@ impl Sink for Console {
                     println!("{}environment: {e}", self.prefix);
                 }
             }
-            Event::FlowStarted { name, file, .. } => println!("\n{}{name}  ({file})", self.prefix),
+            Event::FlowStarted { name, file, attempt, .. } => {
+                self.attempt = *attempt;
+                if *attempt > 1 {
+                    println!("{}  => running it again from a fresh start: try {attempt}", self.prefix);
+                } else {
+                    println!("\n{}{name}  ({file})", self.prefix);
+                }
+            }
             Event::SetupFinished { failure: Some(f), .. } => println!("{}  setup failed: {}", self.prefix, f.message),
             Event::StepFinished { step, verb, status, duration_ms, unsettled, failure, .. } => {
                 let num: Vec<String> = step.iter().map(ToString::to_string).collect();
@@ -67,13 +76,21 @@ impl Sink for Console {
                     FlowStatus::Hung => "hung",
                     FlowStatus::Error => "could not start",
                 };
-                println!("{}  => {word}", self.prefix);
+                match (status, self.attempt) {
+                    (FlowStatus::Passed, n) if n > 1 => println!("{}  => passed on try {n}: flaky", self.prefix),
+                    _ => println!("{}  => {word}", self.prefix),
+                }
                 if let (FlowStatus::Error, Some(f)) = (status, failure) {
                     println!("{}     {}: {}", self.prefix, f.code, f.message);
                 }
             }
-            Event::RunFinished { passed, failed, duration_ms } => {
-                println!("\n{}{passed} passed, {failed} failed, in {:.1}s", self.prefix, *duration_ms as f64 / 1000.0);
+            Event::RunFinished { passed, failed, duration_ms, flaky } => {
+                let flaky = if *flaky > 0 { format!(" ({flaky} flaky)") } else { String::new() };
+                println!(
+                    "\n{}{passed} passed{flaky}, {failed} failed, in {:.1}s",
+                    self.prefix,
+                    *duration_ms as f64 / 1000.0
+                );
             }
             _ => {}
         }

@@ -370,9 +370,16 @@ impl Server {
         let summary = opened.engine.run_flows(&flows, &opened.options, &mut opened.bus).await;
         opened.bus.finish();
         let notes = notes.lock().map(|n| n.clone()).unwrap_or_default();
-        let mut out = format!("{said}{} passed, {} failed\n", summary.passed(), summary.failed());
+        let flaky = if summary.flaky.is_empty() { String::new() } else { format!(" ({} flaky)", summary.flaky.len()) };
+        let mut out = format!("{said}{} passed{flaky}, {} failed\n", summary.passed(), summary.failed());
         for (name, status) in &summary.flows {
             out.push_str(&format!("\n{name}: {status:?}").to_lowercase());
+            if let Some(n) = notes.tries.get(name) {
+                out.push_str(&format!(" on try {n}"));
+                if summary.flaky.contains(name) {
+                    out.push_str(", after failing: flaky");
+                }
+            }
             if let Some(f) = notes.failures.iter().find(|f| &f.0 == name) {
                 out.push_str(&format!("\n  {}", f.1));
             }
@@ -394,6 +401,8 @@ struct Notes {
     names: Vec<String>,
     failures: Vec<(String, String)>,
     bundles: Vec<String>,
+    /// The last try of each flow that was run again.
+    tries: std::collections::BTreeMap<String, u32>,
 }
 
 #[derive(Debug)]
@@ -403,7 +412,12 @@ impl Sink for Collect {
     fn event(&mut self, e: &Event) -> std::io::Result<()> {
         let Ok(mut n) = self.0.lock() else { return Ok(()) };
         match e {
-            Event::FlowStarted { name, .. } => n.names.push(name.clone()),
+            Event::FlowStarted { name, attempt: 1, .. } => n.names.push(name.clone()),
+            // Run again: what failed before is no longer its result.
+            Event::FlowStarted { name, attempt, .. } => {
+                n.failures.retain(|(f, _)| f != name);
+                n.tries.insert(name.clone(), *attempt);
+            }
             Event::FlowFinished { flow, failure: Some(f), .. } => {
                 let name = n.names.get(flow.saturating_sub(1)).cloned().unwrap_or_default();
                 let mut line = format!("{}: {}", f.code, f.message);

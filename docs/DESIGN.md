@@ -491,6 +491,7 @@ vars: { server: http://localhost:8080 }
 env: [MANAGER_PASSWORD]             # the only environment variables flows may read
 secrets: [env.MANAGER_PASSWORD]     # shown as *** in results and logs
 continueOnFailure: true
+retries: 1                          # a flow that failed runs once more; passing then, it is flaky
 output: rehearse-results
 timeouts: { step: 10s, settle: 2s, launch: 30s, ready: 30s, command: 5m }
 screenshots: all                    # or failures, or none
@@ -503,6 +504,7 @@ platform: android                   # when more than one could run a flow here; 
 - A flow names a workspace app (`app: till`, or `apps: { manager: till, staff: staff }`), or describes its own. A name the workspace doesn't have is refused, with the names it has.
 - The workspace's `setup:` runs before each flow's own, and is stopped at each flow's end with it, since each flow starts fresh. Its `reverse:` ports join the flow's.
 - A flow's `vars` add to the workspace's; where both name the same variable, the flow's wins.
+- **Retries.** `retries: 1` (or `rehearse test --retries 1`, which wins) runs a flow that failed once more, from a fresh start, as every flow starts. One that passes then counts as passed and is marked **flaky**; a real fault fails every try, and the flow fails. It is for what a slow or busy machine does now and then (an app that took too long to answer, an emulator's "isn't responding" dialog), so that it costs a red run no longer, and is still seen: the console says `passed on try 2: flaky`, and the run `1 passed (1 flaky)`. A guide run is never retried. 0, the default, runs each flow once.
 - **Tags.** A flow's `tags:` choose what runs: `rehearse test --include-tags smoke --exclude-tags slow`, over the workspace's `tags: { include, exclude }`. A flow left out is said, with why.
 - With no workspace file, a flow that describes everything itself still runs. Unknown keys are refused, by name.
 - **A folder** in `flows` (`flows/login`), here or in a plan, means every flow under it, at any depth.
@@ -527,7 +529,7 @@ plans:
 ```
 
 - `rehearse test --plan smoke` runs one; so do `rehearse guide --plan`, Studio's button for each, and MCP's `run_flow { plan }`. A plan or paths: never both.
-- **What it holds:** `flows` (needed: files, folders or globs, which need not be among the workspace's `flows`), and any of `tags`, `environment`, `platform`, `devices` (which real device each name is, as `--device` says), `vars` and `order`. Each takes the workspace's place; its `vars` lie over the workspace's and the environment's.
+- **What it holds:** `flows` (needed: files, folders or globs, which need not be among the workspace's `flows`), and any of `tags`, `environment`, `platform`, `devices` (which real device each name is, as `--device` says), `vars`, `order` and `retries`. Each takes the workspace's place; its `vars` lie over the workspace's and the environment's.
 - **Which wins:** the command line, then the plan, then the workspace. `-e`, `--platform`, `--device`, `--var` and the tag options all win over the plan's.
 - **An environment's tags still only narrow.** A plan can't get a flow run that its environment leaves out, so `prod`'s exclusions hold whatever a plan says.
 - **`devices:` names serials**, which differ from machine to machine: keep it for emulators and a lab's own phones, and give others with `--device`.
@@ -570,7 +572,7 @@ All of this keeps from accidents, not from someone who means to: who can edit th
 
 | Command | Does |
 | --- | --- |
-| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--environment` (`-e`), `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--plan name` (one of the workspace's `plans:`, in place of paths), `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
+| `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--environment` (`-e`), `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--retries n` (a flow that failed runs again, up to n more times; see Retries), `--plan name` (one of the workspace's `plans:`, in place of paths), `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
 | `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video`, `--guides <folder>` |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, and every plan, without running them; `--plan name` checks one plan and its flows |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
@@ -731,6 +733,7 @@ Every run writes `rehearse-results/<run>/`:
 - `events.jsonl`: the same as it happened, one event per line, which `--json` prints too;
 - **A video** of a flow, when it says `video: true` or the run is `rehearse test --video`: `video.mp4` in the flow's folder, and in the report. An Android device records it with `screenrecord`, in parts of three minutes (its limit), which slows a phone a little while it runs. On Windows it is the window of the app the flow started last, taken ten times a second as it is drawn (covered or not) and encoded here; macOS and Linux can't yet, and the flow's log says so rather than failing it.
 - `junit.xml`, for any CI: a `<testsuite>` named by the workspace's `name:` (`rehearse` when none), a `<testcase>` per flow with its `properties:` (`properties: { team: payments, ticket: PAY-12 }` in a flow); and `report.html`, for people;
+- **A flow run again** (`retries:`) is one flow in `run.json`, its last try's steps as ever, with the tries before under `tries` (each its status, failure and steps) and `flaky: true` when it passed in the end; the run counts `flaky`. Each try's pictures and bundles have a folder of their own: `01-sign-in`, then `01-sign-in-try2`. `junit.xml` writes the tries before as Maven Surefire does, which CI tools read: `<flakyFailure>` (or `<flakyError>`, for a try that never got to its steps) in a test that passed, `<rerunFailure>` (or `<rerunError>`) in one that failed every time. The report folds each earlier try away under its heading, its screens kept;
 - per failed step, its bundle: `step.json`, `tree.json`, `screen.png`, `log.txt`.
 
 | A step is | When |

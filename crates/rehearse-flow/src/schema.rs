@@ -474,6 +474,7 @@ pub fn workspace() -> Value {
             },
             "screenshots": { "enum": ["all", "failures", "none"] },
             "continueOnFailure": { "type": "boolean" },
+            "retries": { "type": "integer", "minimum": 0, "description": "How many more times a flow that failed runs, from a fresh start; one that passes then is marked flaky. 0 when not given" },
             "failOnAppError": { "type": "boolean" },
             "tags": tag_filter(),
             "environment": text("The environment used when none is asked for"),
@@ -503,7 +504,8 @@ fn plan() -> Value {
             "platform": { "enum": Workspace::PLATFORMS },
             "devices": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Which real device each name in its flows' devices: is, as --device says: phone: emulator-5554" },
             "vars": { "type": "object", "description": "Over the workspace's and the environment's" },
-            "order": strings()
+            "order": strings(),
+            "retries": { "type": "integer", "minimum": 0, "description": "In place of the workspace's retries" }
         },
         "additionalProperties": false
     })
