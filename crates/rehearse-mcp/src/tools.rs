@@ -74,6 +74,7 @@ pub(crate) fn list() -> Value {
         { "name": "run_flow", "description": "Runs flows from a fresh start, as `rehearse test` does, after stopping the session. Answers with each flow's result and, for a failure, the step, the error and its bundle's files.",
           "inputSchema": schema(json!({
               "path": { "type": "string", "description": "A flow file or a folder of them, relative to the workspace. Default: the workspace's flows." },
+              "plan": { "type": "string", "description": "One of rehearse.yaml's `plans:`, in place of `path`: its flows, with its variables, platform and devices, as `rehearse test --plan` runs it." },
               "yaml": { "type": "string", "description": "A flow as YAML, its `app` naming one of rehearse.yaml's `apps:`. One that writes its app out, as `steps_so_far` gives it, is saved as a file and run by `path`." },
               "tags": { "type": "array", "items": { "type": "string" } },
               "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android", "ios", "web"] }
@@ -200,7 +201,7 @@ impl Server {
             stopped = "The session that was running was stopped first.\n".into();
         }
         let platform = arg(args, "platform").map(String::from);
-        let mut opened = match self.bench.open_run(std::slice::from_ref(&source), platform).await {
+        let mut opened = match self.bench.open_run(std::slice::from_ref(&source), platform, None).await {
             Ok(o) => o,
             Err(e) => return failed(e),
         };
@@ -318,6 +319,10 @@ impl Server {
             .unwrap_or_default();
         let mut left_out = Vec::new();
         let given = arg(args, "yaml").is_some();
+        let plan = arg(args, "plan");
+        if plan.is_some() && (given || arg(args, "path").is_some()) {
+            return failed("give `plan`, or `path` or `yaml`: not both");
+        }
         let flows = match arg(args, "yaml") {
             Some(_) if !self.bench.agents() => return failed(LOOK_ONLY),
             Some(y) => match flow_from_yaml(&*self.bench, y, self.allow_commands) {
@@ -330,7 +335,12 @@ impl Server {
             },
             None => {
                 let paths: Vec<String> = arg(args, "path").map(|p| vec![p.to_string()]).unwrap_or_default();
-                match self.bench.flows_to_run(&paths, &tags) {
+                let found = match plan {
+                    Some(p) if !tags.is_empty() => Err(format!("plan `{p}` has its own tags: leave out `tags`")),
+                    Some(p) => self.bench.plan_to_run(p),
+                    None => self.bench.flows_to_run(&paths, &tags),
+                };
+                match found {
                     Ok((f, said)) if f.is_empty() => return failed(format!("no flows to run\n{}", said.join("\n"))),
                     Ok((f, said)) => {
                         left_out = said;
@@ -345,7 +355,7 @@ impl Server {
             h.session.stop().await;
             said.push_str("The session was stopped first, so the flows start fresh.\n");
         }
-        let mut opened = match self.bench.open_run(&flows, arg(args, "platform").map(String::from)).await {
+        let mut opened = match self.bench.open_run(&flows, arg(args, "platform").map(String::from), plan).await {
             Ok(o) => o,
             Err(e) => return failed(e),
         };

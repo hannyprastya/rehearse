@@ -63,12 +63,22 @@ pub fn glob_regex(pattern: &str) -> Result<Regex, String> {
     Regex::new(&r).map_err(|e| format!("`{pattern}`: {e}"))
 }
 
+/// A pattern of the workspace's `flows` (or a plan's) as a glob: a folder that is there means
+/// every flow under it.
+fn pattern(p: &str, base: &Path) -> Result<Regex, String> {
+    let plain = p.trim_end_matches('/');
+    if !plain.is_empty() && !plain.contains(['*', '?']) && base.join(plain).is_dir() {
+        return glob_regex(&format!("{plain}/**"));
+    }
+    glob_regex(p)
+}
+
 /// The flow files: those given (folders walked), else the workspace's `flows`.
 pub fn flow_files(given: &[PathBuf], ws: &Workspace, base: &Path) -> Result<Vec<PathBuf>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     if given.is_empty() {
-        let patterns: Vec<Regex> = ws.flows.iter().map(|p| glob_regex(p)).collect::<Result<_, _>>()?;
+        let patterns: Vec<Regex> = ws.flows.iter().map(|p| pattern(p, base)).collect::<Result<_, _>>()?;
         let mut all = Vec::new();
         walk(base, &mut all).map_err(|e| format!("{}: {e}", base.display()))?;
         for p in all {
@@ -113,6 +123,28 @@ mod tests {
         let r = glob_regex("*.yaml").unwrap();
         assert!(r.is_match("a.yaml"));
         assert!(!r.is_match("x/a.yaml"));
+    }
+
+    #[test]
+    fn a_folder_in_flows_means_every_flow_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["flows/login/a.yaml", "flows/login/deep/b.yaml", "flows/login.yaml", "flows/other/c.yaml"] {
+            let p = dir.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+        }
+        let names = |flows: &[&str]| {
+            let ws = Workspace { flows: flows.iter().map(|f| (*f).to_string()).collect(), ..Workspace::default() };
+            let found = flow_files(&[], &ws, dir.path()).unwrap();
+            found
+                .iter()
+                .map(|p| p.strip_prefix(dir.path()).unwrap().to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&["flows/login"]), ["flows/login/a.yaml", "flows/login/deep/b.yaml"]);
+        assert_eq!(names(&["flows/login/"]), ["flows/login/a.yaml", "flows/login/deep/b.yaml"]);
+        assert_eq!(names(&["flows/login.yaml", "flows/other"]), ["flows/login.yaml", "flows/other/c.yaml"]);
+        assert_eq!(names(&["flows/*.yaml"]), ["flows/login.yaml"], "a glob is a glob");
     }
 
     #[test]

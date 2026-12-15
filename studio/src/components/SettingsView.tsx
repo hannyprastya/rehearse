@@ -36,6 +36,10 @@ const KNOWN: Record<string, { what: string; start: string }> = {
     start: "ai:\n  provider: anthropic\n  model: claude-opus-5-5\n  keyEnv: ANTHROPIC_API_KEY",
   },
   flows: { what: "Which files are flows", start: 'flows: ["flows/**/*.yaml"]' },
+  plans: {
+    what: "Named sets of flows, each with its environment, devices and values: a Run button each, and rehearse test --plan",
+    start: "plans:\n  smoke:\n    flows: [flows/login]\n    tags:\n      include: [smoke]",
+  },
   timeouts: {
     what: "How long a step, a launch and the rest may take",
     start: "timeouts:\n  step: 10s\n  launch: 30s",

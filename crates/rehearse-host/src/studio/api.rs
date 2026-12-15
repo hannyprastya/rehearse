@@ -99,6 +99,7 @@ fn info(studio: &Studio) -> Value {
         "shared": studio.bench.shared(),
         "running": studio.runs(),
         "environments": studio.bench.environments(),
+        "plans": studio.bench.plans(),
         "ai": {
             // Where the screen goes: to another's address, when the workspace gives one.
             "provider": spec.as_ref().and_then(|s| s.url.clone()).unwrap_or(provider),
@@ -292,11 +293,19 @@ struct Run {
     /// The flows; with none, every one.
     #[serde(default)]
     paths: Vec<String>,
+    /// A plan, in place of paths.
+    #[serde(default)]
+    plan: Option<String>,
 }
 
 async fn run(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
     let r: Run = body(req).await?;
-    studio.run(r.paths).map_err(|e| problem(StatusCode::CONFLICT, e))?;
+    let what = match (r.plan, r.paths.is_empty()) {
+        (Some(_), false) => return Err(problem(StatusCode::BAD_REQUEST, "a plan or paths, not both")),
+        (Some(p), true) => super::ToRun::Plan(p),
+        (None, _) => super::ToRun::Flows(r.paths),
+    };
+    studio.run(what).map_err(|e| problem(StatusCode::CONFLICT, e))?;
     Ok(json!({}))
 }
 

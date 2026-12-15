@@ -97,6 +97,52 @@ pub fn settle(ws: Workspace, given: Option<&str>) -> Result<Workspace, String> {
     }
 }
 
+/// The workspace as a plan has it, when one is asked for, in the environment asked for (else the
+/// plan's, else the workspace's own), with the plan's variables over the environment's.
+pub fn settle_plan(ws: Workspace, plan: Option<&str>, given: Option<&str>) -> Result<Workspace, String> {
+    let ws = match plan {
+        Some(p) => ws.with_plan(p)?,
+        None => ws,
+    };
+    Ok(settle(ws, given)?.with_plan_vars())
+}
+
+/// `--device`, over the plan's devices: a name given there wins over the plan's.
+pub fn device_args(ws: &Workspace, given: &[String]) -> Vec<String> {
+    let named = |d: &String| d.split_once('=').map(|(n, _)| n.to_string());
+    let asked: Vec<String> = given.iter().filter_map(named).collect();
+    let planned = ws.plan_devices().into_iter().filter(|d| named(d).is_none_or(|n| !asked.contains(&n)));
+    planned.chain(given.iter().cloned()).collect()
+}
+
+/// What is wrong with a plan: its flows match nothing, it names an environment there isn't, or a
+/// device none of its flows has.
+pub fn plan_problems(ws: &Workspace, name: &str, base: &Path) -> Vec<String> {
+    let planned = match ws.clone().with_plan(name) {
+        Ok(p) => p,
+        Err(e) => return vec![e],
+    };
+    let mut out = Vec::new();
+    let plan = &ws.plans[name];
+    if let Some(e) = &plan.environment {
+        out.extend(ws.pick_environment(Some(e)).err().map(|e| format!("plan `{name}`: {e}")));
+    }
+    let files = match crate::find::flow_files(&[], &planned, base) {
+        Ok(f) => f,
+        Err(e) => {
+            out.push(format!("plan `{name}`: {e}"));
+            return out;
+        }
+    };
+    let (flows, _) = read_flows(&files, &planned, base);
+    for device in plan.devices.keys() {
+        if !flows.iter().any(|f| f.flow.devices.contains_key(device)) {
+            out.push(format!("plan `{name}`: none of its flows names a device `{device}` under `devices:`"));
+        }
+    }
+    out
+}
+
 /// Reads every flow; returns the flows, and every error with its file.
 pub fn read_flows(files: &[PathBuf], ws: &Workspace, base: &Path) -> (Vec<FlowSource>, Vec<String>) {
     let mut flows = Vec::new();
@@ -369,7 +415,7 @@ pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[Fl
             return Err(format!("--device {g}: write it as name=serial, such as phone=emulator-5554"));
         };
         if !flows.iter().any(|f| f.flow.devices.contains_key(name)) {
-            return Err(format!("--device {g}: no flow names a device `{name}` under `devices:`"));
+            return Err(format!("device {g}: no flow names a device `{name}` under `devices:`"));
         }
         serials.push(serial.to_string());
         named.insert(name.to_string(), serial.to_string());

@@ -370,6 +370,83 @@ fn flows_name_the_workspaces_app_and_run_in_its_order() {
 }
 
 #[test]
+fn a_plan_runs_its_flows_with_its_settings() {
+    let ws = Ws::new(
+        "screenshots: none\nvars: { pin: \"0000\" }\nplans:\n  login:\n    flows: [flows/login]\n    vars: { pin: \"1234\" }\n  smoke:\n    flows: [\"flows/**/*.yaml\"]\n    tags: { include: [smoke] }\n",
+    );
+    std::fs::create_dir(ws.path().join("flows/login")).unwrap();
+    let app = fake_app().to_string_lossy().replace('\\', "/");
+    let pin = "  - setText: { id: pin, to: \"${pin}\" }\n  - tap: { id: signIn }\n  - see: { text: Welcome back }\n";
+    for (file, tags) in [("login/a", "[smoke]"), ("login/deep", "[]"), ("other", "[]")] {
+        let yaml = format!("name: {file}\ntags: {tags}\napp: {{ {}: \"{app}\" }}\nsteps:\n{pin}", platform());
+        std::fs::write(ws.path().join("flows").join(format!("{file}.yaml")), yaml).unwrap();
+    }
+
+    let o = ws.rehearse(&["check", "--plan", "login"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("2 flows checked"), "{}", text(&o));
+    // A plan's flow outside the workspace's `flows` is read by a plain check too.
+    std::fs::create_dir(ws.path().join("more")).unwrap();
+    std::fs::write(ws.path().join("more/broken.yaml"), "name: x\nsteps: [ { tapp: {} } ]\n").unwrap();
+    std::fs::write(
+        ws.path().join("rehearse.yaml"),
+        std::fs::read_to_string(ws.path().join("rehearse.yaml")).unwrap() + "  more:\n    flows: [more]\n",
+    )
+    .unwrap();
+    let o = ws.rehearse(&["check"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("more/broken.yaml"), "{}", text(&o));
+    std::fs::remove_dir_all(ws.path().join("more")).unwrap();
+    std::fs::write(
+        ws.path().join("rehearse.yaml"),
+        std::fs::read_to_string(ws.path().join("rehearse.yaml")).unwrap().replace("  more:\n    flows: [more]\n", ""),
+    )
+    .unwrap();
+
+    // The folder's flows, with the plan's pin over the workspace's.
+    let o = ws.rehearse(&["test", "--plan", "login"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("plan: login"), "{}", text(&o));
+    assert!(text(&o).contains("2 passed, 0 failed"), "{}", text(&o));
+    let run = ws.run_json();
+    assert_eq!(run["plan"], "login");
+    let files: Vec<&str> = run["flows"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap()).collect();
+    assert_eq!(files, ["flows/login/a.yaml", "flows/login/deep.yaml"]);
+    let junit = std::fs::read_to_string(ws.run_dir().join("junit.xml")).unwrap();
+    assert!(junit.contains("<property name=\"plan\" value=\"login\"/>"), "{junit}");
+
+    // `--var` wins over the plan's: a wrong pin, and the flows fail.
+    let o = ws.rehearse(&["test", "--plan", "login", "--var", "pin=9999"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+
+    // Its tags pick among every flow, in any folder. It has no pin, so the command line gives one.
+    let o = ws.rehearse(&["test", "--plan", "smoke", "--var", "pin=1234"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("2 flows left out, since only flows tagged `smoke` run"), "{}", text(&o));
+
+    let o = ws.rehearse(&["test", "--plan", "nightly"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("no plan `nightly`: this workspace has login, smoke"), "{}", text(&o));
+    let o = ws.rehearse(&["test", "--plan", "login", "flows/other.yaml"]);
+    assert_eq!(o.status.code(), Some(2), "a plan or paths, never both: {}", text(&o));
+}
+
+#[test]
+fn check_finds_a_plan_that_matches_nothing_or_names_what_is_not_there() {
+    let ws = Ws::new(
+        "plans:\n  gone: { flows: [flows/nowhere] }\n  away: { flows: [flows], environment: stg }\n  phones: { flows: [flows], devices: { phone: emulator-5554 } }\n",
+    );
+    ws.flow("a", "", SIGN_IN);
+    let o = ws.rehearse(&["check"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let out = text(&o);
+    assert!(out.contains("plan `gone`: no flows match flows/nowhere"), "{out}");
+    assert!(out.contains("plan `away`: no environment `stg`"), "{out}");
+    assert!(out.contains("plan `phones`: none of its flows names a device `phone`"), "{out}");
+}
+
+#[test]
 fn check_release_fails_a_build_that_carries_the_driver() {
     let ws = Ws::new("");
     std::fs::create_dir_all(ws.path().join("build/data")).unwrap();

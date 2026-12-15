@@ -77,6 +77,9 @@ pub struct RunDoc {
     /// The environment it ran in, when the workspace has any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// The workspace's plan it ran, when one was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
     pub flows: Vec<FlowDoc>,
     pub passed: usize,
     pub failed: usize,
@@ -109,7 +112,7 @@ impl Report {
 
     pub fn add(&mut self, e: &Event) {
         match e {
-            Event::RunStarted { version, rehearse, run, time, platform, seed, suite, environment } => {
+            Event::RunStarted { version, rehearse, run, time, platform, seed, suite, environment, plan } => {
                 self.doc = RunDoc {
                     version: version.clone(),
                     rehearse: rehearse.clone(),
@@ -119,6 +122,7 @@ impl Report {
                     seed: *seed,
                     suite: suite.clone(),
                     environment: environment.clone(),
+                    plan: plan.clone(),
                     ..RunDoc::default()
                 };
             }

@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{AiSpec, Flow, Workspace};
-use rehearse_host::studio::{Bench, Choice, Environments, Opened, Problem, Ran, Server};
+use rehearse_host::studio::{Bench, Choice, Environments, Opened, PlanChoice, Problem, Ran, Server, ToRun};
 use rehearse_ports::events::Failure;
 use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
 use rehearse_ports::{Event, Sink};
@@ -63,16 +63,23 @@ impl Bench for Desk {
     }
     async fn run(
         &self,
-        paths: &[String],
+        what: &ToRun,
         mut feed: Box<dyn Sink>,
         mut cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<Ran, String> {
-        let (name, file) = ("x".to_string(), paths[0].clone());
+        let file = match what {
+            ToRun::Flows(paths) => paths[0].clone(),
+            ToRun::Plan(name) => format!("plan {name}"),
+        };
+        let name = "x".to_string();
         feed.event(&Event::FlowStarted { flow: 1, name, file, time: String::new(), properties: Default::default() })
             .unwrap();
         // Until it is stopped, as a long one would go on.
         let _ = cancel.wait_for(|c| *c).await;
         Ok(Ran { run: "r".into(), passed: 0, failed: 1, left_out: Vec::new() })
+    }
+    fn plans(&self) -> Vec<PlanChoice> {
+        vec![PlanChoice { name: "login".into(), flows: vec!["a.yaml".into()], ..PlanChoice::default() }]
     }
     fn check(&self, text: &str) -> Vec<Problem> {
         Flow::from_yaml(text)
@@ -468,6 +475,28 @@ async fn flows_are_renamed_deleted_and_run_together() {
     assert!(!p.desk.dir.path().join("b.yaml").exists());
     let step = p.ask("POST", "/api/step/read", json!({ "yaml": "tap: { id: a }\ntimeout: 5s" })).await.json();
     assert_eq!(step, json!({ "tap": { "id": "a" }, "timeout": "5s" }));
+    p.close().await;
+}
+
+#[tokio::test]
+async fn a_plan_is_listed_and_run_by_its_name() {
+    let p = Page::open(None).await;
+    let info = p.ask("GET", "/api/info", Value::Null).await.json();
+    assert_eq!(info["plans"][0]["name"], "login");
+    assert_eq!(info["plans"][0]["flows"], json!(["a.yaml"]));
+    let both = p.ask("POST", "/api/run", json!({ "plan": "login", "paths": ["a.yaml"] })).await;
+    assert_eq!(both.status, 400, "a plan or paths: {}", both.body);
+    let run = p.ask("POST", "/api/run", json!({ "plan": "login" })).await;
+    assert_eq!(run.status, 200, "{}", run.body);
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["running"], true);
+    p.ask("DELETE", "/api/run", Value::Null).await;
+    for _ in 0..100 {
+        if p.ask("GET", "/api/info", Value::Null).await.json()["running"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["running"], false);
     p.close().await;
 }
 

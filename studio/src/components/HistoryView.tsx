@@ -117,6 +117,7 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
                   )}
                 </div>
                 <div className="mt-1 text-muted-foreground">
+                  {r.plan && `plan ${r.plan}, `}
                   {r.environment && `${r.environment}, `}
                   {r.platform}, {seconds(r.durationMs)}
                 </div>

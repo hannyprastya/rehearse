@@ -157,6 +157,12 @@ pub struct Workspace {
     /// Accounts `http` steps sign in as, by name; a flow's own win.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub accounts: BTreeMap<String, crate::steps::Account>,
+    /// Named sets of flows, each with what it runs with: `rehearse test --plan smoke`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plans: BTreeMap<String, crate::Plan>,
+    /// The plan of this run, once chosen: never written in the file.
+    #[serde(skip)]
+    pub plan: Option<String>,
 }
 
 impl Default for Workspace {
@@ -184,6 +190,8 @@ impl Default for Workspace {
             reverse: Vec::new(),
             order: Vec::new(),
             accounts: BTreeMap::new(),
+            plans: BTreeMap::new(),
+            plan: None,
         }
     }
 }
@@ -237,6 +245,10 @@ impl Workspace {
         for (name, e) in &self.environments {
             crate::Environment::check_name(name)?;
             e.validate().map_err(|m| format!("environment `{name}`: {m}"))?;
+        }
+        for (name, p) in &self.plans {
+            crate::Plan::check_name(name)?;
+            p.validate().map_err(|m| format!("plan `{name}`: {m}"))?;
         }
         for (name, app) in &self.apps {
             app.check_data().map_err(|e| format!("app `{name}`: {e}"))?;

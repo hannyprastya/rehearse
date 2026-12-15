@@ -36,6 +36,8 @@ export interface StudioClient {
   keepSecret(name: string, value: string): Promise<void>;
   /** Runs flows one after another from a fresh start; `follow` tells how it goes. */
   runFlows(paths: string[]): Promise<void>;
+  /** Runs one of the workspace's plans, as `rehearse test --plan` does. */
+  runPlan(name: string): Promise<void>;
   stopFlows(): Promise<void>;
   checkFlow(yaml: string): Promise<Checked>;
   /** A file the workspace is written in: its own, when none is named. */
@@ -138,6 +140,7 @@ export function live(token: string): StudioClient {
     readStep: (yaml) => send("POST", "step/read", { yaml }),
     keepSecret: async (name, value) => void (await send("PUT", "secret", { name, value })),
     runFlows: async (paths) => void (await send("POST", "run", { paths })),
+    runPlan: async (plan) => void (await send("POST", "run", { plan })),
     stopFlows: async () => void (await send("DELETE", "run")),
     checkFlow: (yaml) => send("POST", "flow/check", { yaml }),
     workspace: (file) => get(`workspace?${q({ file })}`),

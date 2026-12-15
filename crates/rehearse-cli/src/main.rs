@@ -96,6 +96,10 @@ struct TestArgs {
     paths: Vec<PathBuf>,
     #[command(flatten)]
     common: Common,
+    /// A plan of the workspace's (`plans:`): its flows, with its environment, platform, devices and
+    /// variables. What this command line says wins over it.
+    #[arg(long, value_name = "NAME", conflicts_with = "paths")]
+    plan: Option<String>,
     /// The environment to run in (`dev`, `stg`): one under `environments:`, or with a file of its own.
     /// Default: REHEARSE_ENVIRONMENT, else the workspace's `environment:`.
     #[arg(long, short = 'e', value_name = "NAME")]
@@ -158,8 +162,11 @@ struct DevicesArgs {
 
 #[derive(Debug, Args)]
 struct CheckArgs {
-    /// Flow files or folders. Default: the workspace's `flows`.
+    /// Flow files or folders. Default: the workspace's `flows`, and every plan's.
     paths: Vec<PathBuf>,
+    /// Only this plan's flows, and the plan itself.
+    #[arg(long, value_name = "NAME", conflicts_with = "paths")]
+    plan: Option<String>,
     /// In place of flows: a built app (an APK, an app bundle, a folder) to check carries no driver,
     /// for the build that ships. Exits 1 when it does.
     #[arg(long, value_name = "BUILD")]
@@ -225,12 +232,31 @@ fn check(a: CheckArgs) -> ExitCode {
         Ok(w) => w,
         Err(e) => return bad(e),
     };
-    let files = match find::flow_files(&a.paths, &ws, &base) {
+    let plans: Vec<String> = match &a.plan {
+        Some(p) => vec![p.clone()],
+        None if a.paths.is_empty() => ws.plans.keys().cloned().collect(),
+        None => Vec::new(),
+    };
+    let found = match &a.plan {
+        Some(p) => ws.clone().with_plan(p).and_then(|planned| find::flow_files(&[], &planned, &base)),
+        None => find::flow_files(&a.paths, &ws, &base),
+    };
+    let mut files = match found {
         Ok(f) => f,
         Err(e) => return bad(e),
     };
+    // With nothing named, every plan's flows too: they need not be among the workspace's.
+    if a.plan.is_none() && a.paths.is_empty() {
+        for p in &plans {
+            let more = ws.clone().with_plan(p).and_then(|planned| find::flow_files(&[], &planned, &base));
+            files.extend(more.unwrap_or_default().into_iter().filter(|f| !files.contains(f)).collect::<Vec<_>>());
+        }
+    }
     let (flows, mut errors) = prep::read_flows(&files, &ws, &base);
     errors.extend(ws.uneven_variables());
+    for p in &plans {
+        errors.extend(prep::plan_problems(&ws, p, &base));
+    }
     // The default there is, though none may be asked for here.
     if let Some(name) = ws.environment.as_deref() {
         errors.extend(ws.pick_environment(Some(name)).err());
@@ -288,7 +314,7 @@ async fn test(a: TestArgs) -> ExitCode {
 /// across Android devices with `--shards`.
 async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&GuideRun>) -> ExitCode {
     let loaded = prep::load_workspace(a.common.workspace.as_deref())
-        .and_then(|(ws, base)| Ok((prep::settle(ws, a.environment.as_deref())?, base)));
+        .and_then(|(ws, base)| Ok((prep::settle_plan(ws, a.plan.as_deref(), a.environment.as_deref())?, base)));
     let (mut ws, base) = match loaded {
         Ok(w) => w,
         Err(e) => return bad(e),
@@ -328,6 +354,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         };
     }
     let output = prep::output(a.output.as_deref(), &ws, &base);
+    let device_args = prep::device_args(&ws, &a.devices);
     // A flow starts fresh: a session holding the same apps would be in its way.
     for s in rehearse_host::find(&output).await {
         sessions::stop_one(&s).await;
@@ -358,8 +385,8 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
 
     let mut devices = prep::devices_for(&flows).await;
     let mut named = std::collections::BTreeMap::new();
-    if !a.devices.is_empty() {
-        match prep::pick_devices(devices, &a.devices, &flows) {
+    if !device_args.is_empty() {
+        match prep::pick_devices(devices, &device_args, &flows) {
             Ok((d, n)) => (devices, named) = (d, n),
             Err(e) => return bad(e),
         }

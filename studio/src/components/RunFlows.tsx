@@ -5,16 +5,50 @@ import type { Studio } from "../useStudio";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
-/** Several flows run one after another, as `rehearse test` runs them. */
+/** Several flows run one after another, as `rehearse test` runs them: the workspace's plans, or flows picked here. */
 export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] }) {
-  const { batch } = studio;
+  const { batch, plans } = studio;
   const [choosing, setChoosing] = useState(false);
   const [left, setLeft] = useState<string[]>([]);
   const picked = flows.filter((f) => !left.includes(f));
   const on = studio.environments.chosen;
+  const idle = !studio.busy && !batch?.running;
 
   return (
     <Card className="shrink-0 p-3 text-sm">
+      {plans.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {plans.map((p) => (
+            <div
+              key={p.name}
+              className={cn(
+                "flex min-w-0 items-center gap-2 rounded-md border border-border px-2 py-1",
+                batch?.running && batch.plan === p.name && "border-indigo-500",
+              )}
+              title={p.problem ?? p.flows.join("\n")}
+            >
+              <span className="font-medium">{p.name}</span>
+              <span className="text-xs text-muted-foreground">
+                {p.problem
+                  ? "can't run"
+                  : `${p.flows.length} flow${p.flows.length === 1 ? "" : "s"}${p.environment ? `, in ${p.environment}` : ""}`}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!idle || p.problem !== null || p.flows.length === 0}
+                onClick={() => {
+                  setChoosing(false);
+                  studio.runPlan(p.name);
+                }}
+                title={p.problem ?? `Runs plan ${p.name} as saved, each flow from a fresh start: rehearse test --plan ${p.name}`}
+              >
+                <Play className="h-3 w-3" /> Run
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {batch?.running ? (
           <Button size="sm" variant="destructive" onClick={studio.stopFlows} title="Stop after the step that is running">
@@ -39,7 +73,7 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
           </Button>
         )}
         <span className="text-xs text-muted-foreground">
-          {on ? `In ${on}. ` : ""}
+          {batch?.plan ? `Plan ${batch.plan}. ` : on ? `In ${on}. ` : ""}
           {studio.dirty && "The open flow has changes not saved: it runs as it was saved. "}
           {batch?.running && `${batch.flows.filter((f) => f.status).length} done.`}
         </span>

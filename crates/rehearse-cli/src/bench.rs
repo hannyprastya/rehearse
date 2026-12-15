@@ -20,6 +20,20 @@ pub struct Bench {
 }
 
 impl Bench {
+    /// The workspace as a plan has it. This server stays in its environment, so a plan that names
+    /// another is refused, and says how to start one in it.
+    fn planned(&self, plan: &str) -> Result<Workspace, String> {
+        let ws = self.ws.clone().with_plan(plan)?;
+        let here = self.ws.chosen.as_ref().map(|c| c.name.clone());
+        if let Some(wanted) = ws.plans[plan].environment.clone().filter(|w| here.as_ref() != Some(w)) {
+            let here = here.map_or("no environment".to_string(), |h| format!("`{h}`"));
+            return Err(format!(
+                "plan `{plan}` runs in `{wanted}`, and this server is in {here}: start it with `rehearse mcp -e {wanted}`"
+            ));
+        }
+        Ok(ws.with_plan_vars())
+    }
+
     /// The paths asked for, from the workspace's folder. Where agents may not act, only those of
     /// the workspace's own flows: another file would be the agent's own say in what runs.
     fn asked(&self, paths: &[String]) -> Result<Vec<PathBuf>, String> {
@@ -54,6 +68,13 @@ impl Workbench for Bench {
         Ok((found.flows, said))
     }
 
+    fn plan_to_run(&self, plan: &str) -> Result<(Vec<FlowSource>, Vec<String>), String> {
+        // The workspace's own, named in its file: no more an agent's say than its `flows` are.
+        let found = prep::flows(&[], &self.planned(plan)?, &self.base)?;
+        let said = found.said();
+        Ok((found.flows, said))
+    }
+
     fn leaves_out(&self, flow: &rehearse_flow::Flow) -> Option<String> {
         self.ws.leaves_out(&flow.tags)
     }
@@ -62,10 +83,24 @@ impl Workbench for Bench {
         self.ws.agents()
     }
 
-    async fn open_run(&self, flows: &[FlowSource], platform: Option<String>) -> Result<Opened, String> {
-        let platform = prep::platform(platform.as_deref(), &self.ws)?;
-        let devices = prep::devices_for(flows).await;
-        let unclear = prep::unclear(&devices, flows, platform.as_deref(), &BTreeMap::new());
+    async fn open_run(
+        &self,
+        flows: &[FlowSource],
+        platform: Option<String>,
+        plan: Option<&str>,
+    ) -> Result<Opened, String> {
+        let ws = match plan {
+            Some(p) => self.planned(p)?,
+            None => self.ws.clone(),
+        };
+        let platform = prep::platform(platform.as_deref(), &ws)?;
+        let mut devices = prep::devices_for(flows).await;
+        let mut named = BTreeMap::new();
+        let planned = ws.plan_devices();
+        if !planned.is_empty() {
+            (devices, named) = prep::pick_devices(devices, &planned, flows)?;
+        }
+        let unclear = prep::unclear(&devices, flows, platform.as_deref(), &named);
         if !unclear.is_empty() {
             return Err(unclear.join("\n"));
         }
@@ -73,7 +108,8 @@ impl Workbench for Bench {
         let (run, dir) = prep::run_folder(&self.output)?;
         // No console: stdout is the MCP channel.
         let bus = Bus::new(prep::result_sinks(&dir)?);
-        let options = prep::options(self.ws.clone(), self.base.clone(), platform, self.vars.clone(), run);
+        let mut options = prep::options(ws, self.base.clone(), platform, self.vars.clone(), run);
+        options.devices = named;
         Ok(Opened { engine, options, bus, results: dir })
     }
 
@@ -122,5 +158,32 @@ mod tests {
             assert!(bench("prod").read_flows(&given(no)).is_err(), "{no}");
         }
         assert_eq!(bench("dev").read_flows(&given("../out.yaml")).unwrap().len(), 1, "elsewhere as ever");
+    }
+
+    #[test]
+    fn a_plan_runs_in_this_servers_environment_or_says_how_to_start_one_in_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().to_path_buf();
+        std::fs::create_dir_all(base.join("flows/login")).unwrap();
+        let flow = "name: x\napp: { web: http://localhost }\nsteps:\n  - wait: 1ms\n";
+        for f in ["flows/login/a.yaml", "flows/b.yaml"] {
+            std::fs::write(base.join(f), flow).unwrap();
+        }
+        let ws = Workspace::from_yaml(
+            "environments: { prod: {}, dev: {} }\nplans:\n  login: { flows: [flows/login], vars: { who: staff } }\n  release: { flows: [flows], environment: prod }\n",
+        )
+        .unwrap();
+        let bench = Bench {
+            ws: ws.in_environment("dev").unwrap(),
+            base: base.clone(),
+            output: base.join("out"),
+            vars: BTreeMap::new(),
+        };
+        let (flows, _) = bench.plan_to_run("login").unwrap();
+        assert_eq!(flows.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["flows/login/a.yaml"]);
+        assert_eq!(bench.planned("login").unwrap().vars["who"], serde_yaml_ng::Value::from("staff"));
+        let e = bench.plan_to_run("release").unwrap_err();
+        assert!(e.contains("runs in `prod`, and this server is in `dev`") && e.contains("rehearse mcp -e prod"), "{e}");
+        assert!(bench.plan_to_run("nightly").unwrap_err().contains("no plan `nightly`"));
     }
 }

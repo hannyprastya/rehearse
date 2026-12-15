@@ -38,7 +38,14 @@ impl Sink for Console {
             return Ok(());
         }
         match e {
-            Event::RunStarted { environment: Some(e), .. } => println!("{}environment: {e}", self.prefix),
+            Event::RunStarted { environment, plan, .. } => {
+                if let Some(p) = plan {
+                    println!("{}plan: {p}", self.prefix);
+                }
+                if let Some(e) = environment {
+                    println!("{}environment: {e}", self.prefix);
+                }
+            }
             Event::FlowStarted { name, file, .. } => println!("\n{}{name}  ({file})", self.prefix),
             Event::SetupFinished { failure: Some(f), .. } => println!("{}  setup failed: {}", self.prefix, f.message),
             Event::StepFinished { step, verb, status, duration_ms, unsettled, failure, .. } => {

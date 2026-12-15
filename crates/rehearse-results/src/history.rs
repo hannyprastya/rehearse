@@ -19,6 +19,9 @@ pub struct PastRun {
     pub platform: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// The workspace's plan it ran, when one was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
     pub rehearse: String,
     pub seed: u64,
     pub passed: usize,
@@ -100,6 +103,7 @@ pub fn past_runs(output: &Path, last: usize) -> Vec<PastRun> {
                 time: d.time,
                 platform: d.platform,
                 environment: d.environment,
+                plan: d.plan,
                 rehearse: d.rehearse,
                 seed: d.seed,
                 passed: d.passed,

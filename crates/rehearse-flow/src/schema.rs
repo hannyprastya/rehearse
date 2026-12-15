@@ -477,10 +477,34 @@ pub fn workspace() -> Value {
             "tags": tag_filter(),
             "environment": text("The environment used when none is asked for"),
             "environments": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$" }, "additionalProperties": environment_body(), "description": "Where the flows run, and what differs there; one may have a file of its own instead, rehearse.<name>.yaml" },
-            "platform": { "enum": Workspace::PLATFORMS }
+            "platform": { "enum": Workspace::PLATFORMS },
+            "plans": {
+                "type": "object",
+                "description": "Named sets of flows, each with what it runs with: rehearse test --plan <name>",
+                "propertyNames": { "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$" },
+                "additionalProperties": plan()
+            }
         },
         "additionalProperties": false,
         "$defs": defs()
+    })
+}
+
+/// One plan: which flows, and what they run with.
+fn plan() -> Value {
+    json!({
+        "type": "object",
+        "required": ["flows"],
+        "properties": {
+            "flows": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Files, folders or globs, from the workspace's folder" },
+            "tags": tag_filter(),
+            "environment": text("The environment it runs in, unless one is asked for"),
+            "platform": { "enum": Workspace::PLATFORMS },
+            "devices": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Which real device each name in its flows' devices: is, as --device says: phone: emulator-5554" },
+            "vars": { "type": "object", "description": "Over the workspace's and the environment's" },
+            "order": strings()
+        },
+        "additionalProperties": false
     })
 }
 

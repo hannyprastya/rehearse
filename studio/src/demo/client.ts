@@ -61,6 +61,7 @@ export function demoClient(): StudioClient {
         shared: [],
         running: false,
         environments: { all: ["dev", "stg"].map((name) => ({ name, agents: true, file: null })), chosen: environment },
+        plans: [{ name: "smoke", flows: i.flows, environment: null, problem: null }],
         session: on ? { state: "running", flow: i.activeFlow, apps: ["till"], platform: "android", environment, agents: true } : { state: "none" },
         ai: { provider: "demo", model: "made-up answers", problem: null, busy: false },
       };
@@ -86,6 +87,7 @@ export function demoClient(): StudioClient {
     readStep: async (yaml) => readStep(`- ${yaml}`),
     keepSecret: async () => {},
     runFlows: async () => {},
+    runPlan: async () => {},
     stopFlows: async () => {},
     checkFlow: async (yaml) => ({
       problems: till.checkFlow(yaml).map((d) => ({ line: d.line, step: null, message: d.message })),

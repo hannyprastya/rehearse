@@ -100,7 +100,20 @@ export interface StudioInfo {
   /** Several flows are being run. */
   running: boolean;
   environments: Environments;
+  /** The workspace's plans, as `rehearse test --plan` runs them. */
+  plans?: Plan[];
   ai: AiInfo;
+}
+
+/** One of the workspace's plans: named flows, with what they run with. */
+export interface Plan {
+  name: string;
+  /** Its flows' files, before their tags are read. */
+  flows: string[];
+  /** The environment it runs in, when it names one. */
+  environment: string | null;
+  /** Why it can't run, when it can't. */
+  problem: string | null;
 }
 
 export interface FlowText {
@@ -203,6 +216,8 @@ export interface PastRun {
   files: string[];
   session: boolean;
   environment?: string;
+  /** The plan it ran, when one was. */
+  plan?: string;
 }
 
 export interface PastStep {

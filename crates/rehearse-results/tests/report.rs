@@ -17,6 +17,7 @@ fn events() -> Vec<Event> {
             seed: 42,
             suite: Some("Shop & team".into()),
             environment: Some("stg".into()),
+            plan: Some("smoke".into()),
         },
         Event::FlowStarted {
             flow: 1,
@@ -150,6 +151,7 @@ fn run_json_folds_the_events() {
     let doc: RunDoc = serde_json::from_slice(&std::fs::read(dir.path().join("run.json")).unwrap()).unwrap();
     assert_eq!(doc.version, "rehearse-results/1");
     assert_eq!((doc.passed, doc.failed), (0, 2));
+    assert_eq!(doc.plan.as_deref(), Some("smoke"));
     let f = &doc.flows[0];
     assert_eq!(f.status, Some(FlowStatus::Failed));
     assert_eq!(f.apps.len(), 1);
@@ -190,6 +192,7 @@ fn junit_counts_and_escapes() {
     assert!(x.contains("<property name=\"ticket\" value=\"PAY-12 &lt;x&gt;\"/>"), "{x}");
     assert_eq!(x.matches("name=\"ticket\"").count(), 1, "only the flow that has it: {x}");
     assert_eq!(x.matches("<property name=\"environment\" value=\"stg\"/>").count(), 2, "where each ran: {x}");
+    assert_eq!(x.matches("<property name=\"plan\" value=\"smoke\"/>").count(), 2, "the plan each ran in: {x}");
 }
 
 #[test]
@@ -197,6 +200,7 @@ fn the_html_report_runs_nothing_from_the_app() {
     let dir = tempfile::tempdir().unwrap();
     write_all(dir.path());
     let h = std::fs::read_to_string(dir.path().join("report.html")).unwrap();
+    assert!(h.contains("<h1>Plan smoke: "), "the plan's name heads it");
     assert!(!h.contains("<script"), "no script, the app's text included");
     assert!(h.contains("Sale &lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(h.contains("Content-Security-Policy"));

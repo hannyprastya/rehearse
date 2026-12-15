@@ -6,6 +6,7 @@
 mod environment;
 mod error;
 mod flow;
+mod plan;
 pub mod schema;
 mod selector;
 mod step;
@@ -19,6 +20,7 @@ pub use flow::{
     AndroidBuild, AppDriver, AppSpec, Command, DeviceSpec, Flow, GuideLook, GuideSpec, IosBuild, Permission, Ready,
     SYSTEM, SetupCommand,
 };
+pub use plan::Plan;
 pub use selector::{Selector, TextMatch};
 pub use step::{Condition, Say, Step, StepKind};
 pub use values::{Dur, Text};

@@ -50,8 +50,18 @@ pub trait Workbench: Send + Sync {
     fn agents(&self) -> bool {
         true
     }
-    /// An engine that can run these flows, and a new run's options and results.
-    async fn open_run(&self, flows: &[FlowSource], platform: Option<String>) -> Result<Opened, String>;
+    /// The flows of one of the workspace's plans, as `rehearse test --plan` runs it, and a line on each left out.
+    fn plan_to_run(&self, plan: &str) -> Result<(Vec<FlowSource>, Vec<String>), String> {
+        Err(format!("no plan `{plan}` here"))
+    }
+    /// An engine that can run these flows, and a new run's options and results: with a plan's
+    /// settings, when they are a plan's.
+    async fn open_run(
+        &self,
+        flows: &[FlowSource],
+        platform: Option<String>,
+        plan: Option<&str>,
+    ) -> Result<Opened, String>;
     /// What there is to run on, one line each.
     async fn devices(&self) -> Vec<String>;
     /// A flow given as YAML in a call, read as the workspace reads flows (its named apps).
