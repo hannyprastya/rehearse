@@ -34,6 +34,9 @@ pub struct Plan {
     /// Flows that run first, in this order, in place of the workspace's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<String>,
+    /// How many more times a flow that failed runs, in place of the workspace's `retries`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
 }
 
 impl Plan {
@@ -87,6 +90,9 @@ impl Workspace {
         if !plan.order.is_empty() {
             self.order = plan.order;
         }
+        if let Some(r) = plan.retries {
+            self.retries = r;
+        }
         self.plan = Some(name.to_string());
         Ok(self)
     }
@@ -112,7 +118,7 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    const WS: &str = "flows: [\"flows/**/*.yaml\"]\nvars: { site: shared, lang: en }\ntags: { exclude: [slow] }\nplatform: web\nenvironments:\n  dev:\n    vars: { site: dev }\n  prod:\n    vars: { site: prod }\n    tags: { include: [smoke] }\nenvironment: dev\nplans:\n  login:\n    flows: [flows/login]\n  smoke:\n    flows: [\"flows/**/*.yaml\"]\n    tags: { include: [smoke] }\n    environment: prod\n    platform: android\n    devices: { phone: emulator-5554 }\n    vars: { site: planned, extra: x }\n    order: [sign-in]\n";
+    const WS: &str = "flows: [\"flows/**/*.yaml\"]\nvars: { site: shared, lang: en }\ntags: { exclude: [slow] }\nplatform: web\nenvironments:\n  dev:\n    vars: { site: dev }\n  prod:\n    vars: { site: prod }\n    tags: { include: [smoke] }\nenvironment: dev\nplans:\n  login:\n    flows: [flows/login]\n  smoke:\n    flows: [\"flows/**/*.yaml\"]\n    tags: { include: [smoke] }\n    environment: prod\n    platform: android\n    devices: { phone: emulator-5554 }\n    vars: { site: planned, extra: x }\n    order: [sign-in]\n    retries: 2\n";
 
     #[test]
     fn a_plan_takes_the_place_of_what_it_names_and_leaves_the_rest() {
@@ -130,6 +136,7 @@ mod tests {
         assert_eq!(ws.platform.as_deref(), Some("android"));
         assert_eq!(ws.environment.as_deref(), Some("prod"));
         assert_eq!(ws.order, ["sign-in"]);
+        assert_eq!(ws.retries, 2, "the plan's, over the workspace's none");
         assert_eq!(ws.plan_devices(), ["phone=emulator-5554"]);
     }
 

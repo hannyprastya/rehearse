@@ -72,11 +72,18 @@ impl Bench for Desk {
             ToRun::Plan(name) => format!("plan {name}"),
         };
         let name = "x".to_string();
-        feed.event(&Event::FlowStarted { flow: 1, name, file, time: String::new(), properties: Default::default() })
-            .unwrap();
+        feed.event(&Event::FlowStarted {
+            flow: 1,
+            name,
+            file,
+            time: String::new(),
+            properties: Default::default(),
+            attempt: 1,
+        })
+        .unwrap();
         // Until it is stopped, as a long one would go on.
         let _ = cancel.wait_for(|c| *c).await;
-        Ok(Ran { run: "r".into(), passed: 0, failed: 1, left_out: Vec::new() })
+        Ok(Ran { run: "r".into(), passed: 0, failed: 1, flaky: 0, left_out: Vec::new() })
     }
     fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
         Some(Flow::from_yaml(one).ok()?.same_setup(&Flow::from_yaml(other).ok()?))

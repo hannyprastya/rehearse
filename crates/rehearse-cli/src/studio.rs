@@ -296,7 +296,7 @@ impl Bench for Desk {
         if !faults.is_empty() {
             return Err(format!("writing the results: {}", faults.join("; ")));
         }
-        Ok(Ran { run, passed: summary.passed(), failed: summary.failed(), left_out })
+        Ok(Ran { run, passed: summary.passed(), failed: summary.failed(), flaky: summary.flaky.len(), left_out })
     }
 
     fn plans(&self) -> Vec<PlanChoice> {

@@ -83,6 +83,18 @@ pub enum ArtifactKind {
     Log,
 }
 
+fn first() -> u32 {
+    1
+}
+
+fn is_first(n: &u32) -> bool {
+    *n == 1
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
@@ -113,6 +125,10 @@ pub enum Event {
         /// The flow's `properties:`.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         properties: std::collections::BTreeMap<String, String>,
+        /// Which try this is, from 1: a flow that failed is run again from a fresh start, as
+        /// `retries:` allows. Its events until `flowFinished` are this try's.
+        #[serde(default = "first", skip_serializing_if = "is_first")]
+        attempt: u32,
     },
     /// In a guide run (`rehearse guide`), once the apps are up: the guide's heading.
     GuideStarted {
@@ -226,5 +242,8 @@ pub enum Event {
         passed: usize,
         failed: usize,
         duration_ms: u64,
+        /// Of those passed, how many failed first and passed when run again.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        flaky: usize,
     },
 }

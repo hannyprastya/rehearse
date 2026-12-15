@@ -447,6 +447,24 @@ fn check_finds_a_plan_that_matches_nothing_or_names_what_is_not_there() {
 }
 
 #[test]
+fn a_flow_that_failed_runs_again_as_retries_allow() {
+    let ws = Ws::new("timeouts: { step: 1s }\nscreenshots: none\nretries: 1\n");
+    ws.flow("typo", "", "  - tap: { text: Sign inn }\n");
+    let o = ws.rehearse(&["test"]);
+    assert_eq!(o.status.code(), Some(1), "a real fault fails every try: {}", text(&o));
+    assert!(text(&o).contains("running it again from a fresh start: try 2"), "{}", text(&o));
+    let run = ws.run_json();
+    assert_eq!(run["flows"].as_array().unwrap().len(), 1, "one flow, with its tries");
+    assert_eq!(run["flows"][0]["tries"].as_array().unwrap().len(), 1);
+    let junit = std::fs::read_to_string(ws.run_dir().join("junit.xml")).unwrap();
+    assert!(junit.contains("<rerunFailure type=\"no_match\""), "{junit}");
+
+    // The command line wins: no second try.
+    let o = ws.rehearse(&["test", "--retries", "0"]);
+    assert!(!text(&o).contains("try 2"), "{}", text(&o));
+}
+
+#[test]
 fn check_release_fails_a_build_that_carries_the_driver() {
     let ws = Ws::new("");
     std::fs::create_dir_all(ws.path().join("build/data")).unwrap();

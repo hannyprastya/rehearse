@@ -140,6 +140,10 @@ struct TestArgs {
     /// The seed for `random.*` in scripts: the one a past run's results give makes its data again.
     #[arg(long)]
     seed: Option<u64>,
+    /// How many more times a flow that failed runs, from a fresh start; one that passes then is
+    /// marked flaky. Default: the workspace's `retries` (0).
+    #[arg(long, value_name = "N")]
+    retries: Option<u32>,
 }
 
 #[derive(Debug, Args)]
@@ -324,6 +328,9 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
     }
     if !a.exclude_tags.is_empty() {
         ws.tags.exclude = a.exclude_tags.clone();
+    }
+    if let Some(r) = a.retries {
+        ws.retries = r;
     }
     let vars = match prep::parse_vars(&a.vars) {
         Ok(v) => v,

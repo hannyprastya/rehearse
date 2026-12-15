@@ -25,6 +25,7 @@ fn events() -> Vec<Event> {
             file: "flows/sale.yaml".into(),
             time: "t".into(),
             properties: [("ticket".to_string(), "PAY-12 <x>".to_string())].into(),
+            attempt: 1,
         },
         Event::AppConnected {
             flow: 1,
@@ -113,6 +114,7 @@ fn events() -> Vec<Event> {
             file: "flows/sign-in.yaml".into(),
             time: "t".into(),
             properties: Default::default(),
+            attempt: 1,
         },
         Event::FlowFinished {
             flow: 2,
@@ -124,7 +126,7 @@ fn events() -> Vec<Event> {
                 nearest: vec![],
             }),
         },
-        Event::RunFinished { passed: 0, failed: 2, duration_ms: 40200 },
+        Event::RunFinished { passed: 0, failed: 2, duration_ms: 40200, flaky: 0 },
     ]
 }
 
@@ -208,4 +210,94 @@ fn the_html_report_runs_nothing_from_the_app() {
     assert!(h.contains("<img src=\"01-sale/steps/001.png\""));
     assert!(h.contains("sale 41 &lt;queued&gt;"));
     assert!(!h.contains("http://") && !h.contains("https://"), "nothing loaded from elsewhere");
+}
+
+/// A flow that failed on its first try and passed on its second.
+fn flaky_events() -> Vec<Event> {
+    let started = |attempt| Event::FlowStarted {
+        flow: 1,
+        name: "Sync".into(),
+        file: "flows/sync.yaml".into(),
+        time: "t".into(),
+        properties: Default::default(),
+        attempt,
+    };
+    let step = |status, failure: Option<Failure>| {
+        vec![
+            Event::StepStarted {
+                flow: 1,
+                step: vec![1],
+                verb: "see".into(),
+                text: "see: { text: Synced }".into(),
+                app: None,
+            },
+            Event::StepFinished {
+                flow: 1,
+                step: vec![1],
+                verb: "see".into(),
+                status,
+                duration_ms: 10,
+                unsettled: false,
+                element: None,
+                failure,
+            },
+        ]
+    };
+    let missed = Failure {
+        code: ErrorCode::NoMatch,
+        message: "nothing matches `text=\"Synced\"` after 10s".into(),
+        nearest: vec![],
+    };
+    let mut ev = vec![Event::RunStarted {
+        version: "rehearse-results/1".into(),
+        rehearse: "0.0.1".into(),
+        run: "r2".into(),
+        time: "t".into(),
+        platform: "web".into(),
+        seed: 1,
+        suite: None,
+        environment: None,
+        plan: None,
+    }];
+    ev.push(started(1));
+    ev.extend(step(StepStatus::Failed, Some(missed.clone())));
+    ev.push(Event::FlowFinished { flow: 1, status: FlowStatus::Failed, duration_ms: 10_000, failure: Some(missed) });
+    ev.push(started(2));
+    ev.extend(step(StepStatus::Passed, None));
+    ev.push(Event::FlowFinished { flow: 1, status: FlowStatus::Passed, duration_ms: 900, failure: None });
+    ev.push(Event::RunFinished { passed: 1, failed: 0, duration_ms: 11_000, flaky: 1 });
+    ev
+}
+
+#[test]
+fn a_flow_that_passed_on_its_second_try_is_flaky_and_keeps_its_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ReportSink::new(dir.path());
+    for e in flaky_events() {
+        s.event(&e).unwrap();
+    }
+    s.finish().unwrap();
+    let doc: RunDoc = serde_json::from_slice(&std::fs::read(dir.path().join("run.json")).unwrap()).unwrap();
+    assert_eq!((doc.passed, doc.failed, doc.flaky), (1, 0, 1));
+    assert_eq!(doc.flows.len(), 1, "one flow, with its tries: {:?}", doc.flows);
+    let f = &doc.flows[0];
+    assert!(f.flaky);
+    assert_eq!(f.tries.len(), 1);
+    assert_eq!(f.tries[0].status, Some(FlowStatus::Failed));
+    assert_eq!(f.tries[0].steps[0].status, Some(StepStatus::Failed));
+    assert_eq!(f.steps[0].status, Some(StepStatus::Passed));
+
+    let x = std::fs::read_to_string(dir.path().join("junit.xml")).unwrap();
+    assert!(x.contains("<flakyFailure type=\"no_match\""), "{x}");
+    assert!(!x.contains("<failure"), "it passed: {x}");
+    let h = std::fs::read_to_string(dir.path().join("report.html")).unwrap();
+    assert!(h.contains("1 passed (1 flaky)") && h.contains("on try 2, flaky"), "{h}");
+    assert!(h.contains("<details><summary class=\"failed\">Try 1"), "{h}");
+
+    // Past runs say how many were flaky.
+    let out = tempfile::tempdir().unwrap();
+    let run = out.path().join("2026-12-15_10-00-00");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::copy(dir.path().join("run.json"), run.join("run.json")).unwrap();
+    assert_eq!(rehearse_results::past_runs(out.path(), 10)[0].flaky, 1);
 }

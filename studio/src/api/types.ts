@@ -189,8 +189,10 @@ export type RunEvent =
       status?: "passed" | "failed" | "crashed" | "hung" | "error";
       durationMs?: number;
       message?: string | null;
+      /** Which try, from 1, when it starts: a flow that failed runs again as `retries:` allows. */
+      attempt?: number;
     }
-  | { type: "run"; state: "done"; ran: { run: string; passed: number; failed: number; leftOut: string[] } }
+  | { type: "run"; state: "done"; ran: { run: string; passed: number; failed: number; flaky?: number; leftOut: string[] } }
   | { type: "run"; state: "failed"; message: string };
 
 export type FeedEvent = LogLine | AgentEvent | RunEvent | { type: "session" };
@@ -220,6 +222,8 @@ export interface PastRun {
   durationMs: number;
   files: string[];
   session: boolean;
+  /** Of those passed, how many failed first and passed when run again. */
+  flaky?: number;
   environment?: string;
   /** The plan it ran, when one was. */
   plan?: string;

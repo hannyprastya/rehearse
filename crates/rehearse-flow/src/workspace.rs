@@ -79,6 +79,10 @@ fn yes() -> bool {
     true
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// The keys `tags:` took the place of, with what to write now.
 fn renamed(mut e: FlowError) -> FlowError {
     for (old, new) in [("includeTags", "include"), ("excludeTags", "exclude")] {
@@ -123,6 +127,10 @@ pub struct Workspace {
     pub screenshots: Screenshots,
     #[serde(default = "yes")]
     pub continue_on_failure: bool,
+    /// How many more times a flow that failed runs, from a fresh start: one that passes then is
+    /// counted passed and marked flaky. 0, the default, runs each once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub retries: u32,
     /// An uncaught error in the app fails the step it came during.
     #[serde(default)]
     pub fail_on_app_error: bool,
@@ -179,6 +187,7 @@ impl Default for Workspace {
             ai: None,
             screenshots: Screenshots::default(),
             continue_on_failure: true,
+            retries: 0,
             fail_on_app_error: false,
             tags: crate::TagFilter::default(),
             environment: None,

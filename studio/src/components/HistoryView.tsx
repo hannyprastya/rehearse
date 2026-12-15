@@ -115,6 +115,7 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
                   ) : (
                     <Badge variant={r.failed === 0 ? "success" : "destructive"}>
                       {r.failed === 0 ? `${r.passed} passed` : `${r.failed} failed`}
+                      {r.flaky ? `, ${r.flaky} flaky` : ""}
                     </Badge>
                   )}
                 </div>

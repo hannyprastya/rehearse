@@ -96,6 +96,8 @@ pub struct FlowSource {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunSummary {
     pub flows: Vec<(String, FlowStatus)>,
+    /// The flows that failed first and passed when run again: passed, and counted among `flows`.
+    pub flaky: Vec<String>,
 }
 
 impl RunSummary {
@@ -142,11 +144,25 @@ impl Engine {
             plan: options.workspace.plan.clone(),
         });
         let mut summary = RunSummary::default();
+        // A guide is written once, from a flow's one run.
+        let tries = if options.guide.is_some() { 1 } else { options.workspace.retries.saturating_add(1) };
         for (i, source) in flows.iter().enumerate() {
             if options.cancelled() {
                 break;
             }
-            let status = crate::run::run_flow(self, options, bus, i + 1, source).await;
+            // A flow that failed runs again from a fresh start, as `retries:` allows: one that
+            // passes then is flaky, and a real fault fails every time.
+            let mut attempt = 1;
+            let status = loop {
+                let status = crate::run::run_flow(self, options, bus, i + 1, source, attempt).await;
+                if status == FlowStatus::Passed || attempt >= tries || options.cancelled() {
+                    break status;
+                }
+                attempt += 1;
+            };
+            if status == FlowStatus::Passed && attempt > 1 {
+                summary.flaky.push(source.flow.name.clone());
+            }
             summary.flows.push((source.flow.name.clone(), status));
             if status != FlowStatus::Passed && !options.workspace.continue_on_failure {
                 break;
@@ -156,6 +172,7 @@ impl Engine {
             passed: summary.passed(),
             failed: summary.failed(),
             duration_ms: started.elapsed().as_millis() as u64,
+            flaky: summary.flaky.len(),
         });
         summary
     }

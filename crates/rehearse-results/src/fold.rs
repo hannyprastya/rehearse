@@ -57,6 +57,24 @@ pub struct FlowDoc {
     /// Lines the apps printed outside any step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logs: Vec<String>,
+    /// The tries before this one, when it failed and was run again (`retries:`), the first first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tries: Vec<FlowTry>,
+    /// It failed, then passed when run again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flaky: bool,
+}
+
+/// A try of a flow that was run again: how it went, and its steps.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowTry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<FlowStatus>,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
+    pub steps: Vec<StepDoc>,
 }
 
 /// `run.json`: a run, versioned.
@@ -83,7 +101,14 @@ pub struct RunDoc {
     pub flows: Vec<FlowDoc>,
     pub passed: usize,
     pub failed: usize,
+    /// Of those passed, how many failed first and passed when run again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub flaky: usize,
     pub duration_ms: u64,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Events folded into a [`RunDoc`].
@@ -126,14 +151,31 @@ impl Report {
                     ..RunDoc::default()
                 };
             }
-            Event::FlowStarted { flow, name, file, time, properties } => self.doc.flows.push(FlowDoc {
-                index: *flow,
-                name: name.clone(),
-                file: file.clone(),
-                time: time.clone(),
-                properties: properties.clone(),
-                ..FlowDoc::default()
-            }),
+            Event::FlowStarted { flow, name, file, time, properties, attempt } => {
+                // Another try: the last one kept beside it, as it went.
+                let mut tries = Vec::new();
+                if *attempt > 1 {
+                    if let Some(at) = self.doc.flows.iter().rposition(|f| f.index == *flow) {
+                        let last = self.doc.flows.remove(at);
+                        tries = last.tries;
+                        tries.push(FlowTry {
+                            status: last.status,
+                            duration_ms: last.duration_ms,
+                            failure: last.failure,
+                            steps: last.steps,
+                        });
+                    }
+                }
+                self.doc.flows.push(FlowDoc {
+                    index: *flow,
+                    name: name.clone(),
+                    file: file.clone(),
+                    time: time.clone(),
+                    properties: properties.clone(),
+                    tries,
+                    ..FlowDoc::default()
+                });
+            }
             Event::AppConnected { flow, app, driver, driver_version, platform, locale } => {
                 if let Some(f) = self.flow(*flow) {
                     f.apps.push(serde_json::json!({ "app": app, "driver": driver, "driverVersion": driver_version, "platform": platform, "locale": locale }));
@@ -205,13 +247,15 @@ impl Report {
                     f.status = Some(*status);
                     f.duration_ms = *duration_ms;
                     f.failure = failure.clone();
+                    f.flaky = *status == FlowStatus::Passed && !f.tries.is_empty();
                 }
             }
             // The guide writer reads these; run.json holds the run.
             Event::GuideStarted { .. } | Event::GuideStep { .. } | Event::GuideAfter { .. } => {}
-            Event::RunFinished { passed, failed, duration_ms } => {
+            Event::RunFinished { passed, failed, duration_ms, flaky } => {
                 self.doc.passed = *passed;
                 self.doc.failed = *failed;
+                self.doc.flaky = *flaky;
                 self.doc.duration_ms = *duration_ms;
             }
         }

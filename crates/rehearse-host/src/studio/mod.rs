@@ -99,6 +99,9 @@ pub struct Ran {
     pub run: String,
     pub passed: usize,
     pub failed: usize,
+    /// Of those passed, how many failed first and passed when run again.
+    #[serde(default)]
+    pub flaky: usize,
     /// What its flows' tags left out, a line each.
     pub left_out: Vec<String>,
 }

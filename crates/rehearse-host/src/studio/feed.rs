@@ -97,9 +97,9 @@ struct RunSink {
 impl Sink for RunSink {
     fn event(&mut self, e: &Event) -> std::io::Result<()> {
         match e {
-            Event::FlowStarted { flow, file, .. } => {
+            Event::FlowStarted { flow, file, attempt, .. } => {
                 self.files.insert(*flow, file.clone());
-                self.log.feed.run(json!({ "state": "flow", "file": file }));
+                self.log.feed.run(json!({ "state": "flow", "file": file, "attempt": attempt }));
             }
             Event::FlowFinished { flow, status, duration_ms, failure } => {
                 let file = self.files.remove(flow).unwrap_or_default();

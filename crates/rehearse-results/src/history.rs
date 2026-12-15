@@ -9,6 +9,10 @@ use serde::Serialize;
 
 use crate::{RunDoc, safe_relative};
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// A run, in a line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +30,9 @@ pub struct PastRun {
     pub seed: u64,
     pub passed: usize,
     pub failed: usize,
+    /// Of those passed, how many failed first and passed when run again.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub flaky: usize,
     pub duration_ms: u64,
     /// The flows it ran, by file.
     pub files: Vec<String>,
@@ -108,6 +115,7 @@ pub fn past_runs(output: &Path, last: usize) -> Vec<PastRun> {
                 seed: d.seed,
                 passed: d.passed,
                 failed: d.failed,
+                flaky: d.flaky,
                 duration_ms: d.duration_ms,
                 files: d.flows.into_iter().map(|f| f.file).collect(),
                 session: is_session(&dir),
