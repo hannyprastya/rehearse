@@ -87,6 +87,7 @@ export function demoClient(): StudioClient {
     readStep: async (yaml) => readStep(`- ${yaml}`),
     keepSecret: async () => {},
     runFlows: async () => {},
+    adoptFlow: async () => ({ vars: [], moved: [] }),
     runPlan: async () => {},
     stopFlows: async () => {},
     checkFlow: async (yaml) => ({

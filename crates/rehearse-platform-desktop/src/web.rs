@@ -283,6 +283,18 @@ impl Device for Web {
         driver.resize(width, height).await.map_err(DeviceError)
     }
 
+    async fn navigate(&self, _app: &AppSpec, running: &dyn Running, url: &str) -> Result<(), DeviceError> {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(DeviceError(format!("its page is `{url}`, a folder Rehearse serves, not an address to go to")));
+        }
+        let driver =
+            crate::lock(&self.open).iter().find(|(pid, _)| *pid == running.pid()).and_then(|(_, d)| d.upgrade());
+        let driver = driver.ok_or_else(|| {
+            DeviceError("on the web only an app with `driver: outside` can be sent to another address".into())
+        })?;
+        driver.navigate(url).await.map_err(DeviceError)
+    }
+
     async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
         let build = app.web.as_deref().ok_or_else(|| DeviceError("the app has no web build".into()))?;
         let (base, server) = if build.starts_with("http://") || build.starts_with("https://") {

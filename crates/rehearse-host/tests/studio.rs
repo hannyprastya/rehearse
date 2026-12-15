@@ -78,8 +78,13 @@ impl Bench for Desk {
         let _ = cancel.wait_for(|c| *c).await;
         Ok(Ran { run: "r".into(), passed: 0, failed: 1, left_out: Vec::new() })
     }
-    fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
-        Some(Flow::from_yaml(one).ok()?.same_setup(&Flow::from_yaml(other).ok()?))
+    fn source(&self, path: &str, text: &str) -> Result<FlowSource, Failure> {
+        let flow = Flow::from_yaml(text).map_err(|e| Failure {
+            code: rehearse_protocol::ErrorCode::BadFlow,
+            message: e.to_string(),
+            nearest: Vec::new(),
+        })?;
+        Ok(FlowSource { file: path.to_string(), flow })
     }
     fn plans(&self) -> Vec<PlanChoice> {
         vec![PlanChoice { name: "login".into(), flows: vec!["a.yaml".into()], ..PlanChoice::default() }]
@@ -409,7 +414,7 @@ async fn an_environment_is_switched_and_keeps_its_rules() {
     assert_eq!(p.ask("PUT", "/api/environment", json!({ "name": "prod" })).await.status, 200);
 
     let check = p.ask("POST", "/api/flow/check", json!({ "yaml": FLOW })).await.json();
-    assert_eq!(check, json!({ "problems": [], "leftOut": "on prod, no", "sameSetup": null }), "no app runs");
+    assert_eq!(check, json!({ "problems": [], "leftOut": "on prod, no" }));
     let run = p.ask("POST", "/api/session", json!({ "path": "a.yaml", "yaml": FLOW, "run": true })).await;
     assert_eq!(run.status, 400, "{}", run.body);
     assert!(p.desk.device.lock().unwrap().is_none(), "no app was started for it");
@@ -418,14 +423,6 @@ async fn an_environment_is_switched_and_keeps_its_rules() {
     p.started().await;
     let s = p.ask("GET", "/api/info", Value::Null).await.json()["session"].clone();
     assert_eq!((&s["environment"], &s["agents"]), (&json!("prod"), &json!(false)));
-
-    // Another flow with the same app goes on with the one running; one with another app does not.
-    let same = FLOW.replace("name: Contract", "name: Other").replace("wait: 1ms", "wait: 2ms");
-    let check = p.ask("POST", "/api/flow/check", json!({ "yaml": same })).await.json();
-    assert_eq!(check["sameSetup"], true);
-    let other = FLOW.replace("app.exe", "other.exe");
-    let check = p.ask("POST", "/api/flow/check", json!({ "yaml": other })).await.json();
-    assert_eq!(check["sameSetup"], false);
     let by_hand = p.ask("POST", "/api/step", json!({ "step": "tap: { id: signIn }" })).await;
     assert_eq!(by_hand.json()["status"], "passed", "{}", by_hand.body);
     let goal = p.ask("POST", "/api/ai/agent", json!({ "goal": "Sign in" })).await;
@@ -486,6 +483,27 @@ async fn flows_are_renamed_deleted_and_run_together() {
     assert!(!p.desk.dir.path().join("b.yaml").exists());
     let step = p.ask("POST", "/api/step/read", json!({ "yaml": "tap: { id: a }\ntimeout: 5s" })).await.json();
     assert_eq!(step, json!({ "tap": { "id": "a" }, "timeout": "5s" }));
+    p.close().await;
+}
+
+#[tokio::test]
+async fn the_running_app_takes_on_another_flow_or_says_why_it_cannot() {
+    let p = Page::open(None).await;
+    let none = p.ask("POST", "/api/session/adopt", json!({ "path": "b.yaml", "yaml": FLOW })).await;
+    assert_eq!(none.status, 409, "no app runs: {}", none.body);
+    p.started().await;
+    let same = FLOW.replace("name: Contract", "name: Other") + "vars: { who: staff }\n";
+    let taken = p.ask("POST", "/api/session/adopt", json!({ "path": "b.yaml", "yaml": same })).await;
+    assert_eq!(taken.status, 200, "{}", taken.body);
+    assert_eq!(taken.json()["vars"], json!(["who"]));
+    let info = p.ask("GET", "/api/info", Value::Null).await.json();
+    assert_eq!(info["session"]["flow"], "b.yaml", "the session is the open flow's now");
+    assert_eq!(p.ask("GET", "/api/vars", Value::Null).await.json()["who"], "staff");
+    let other = FLOW.replace("app.exe", "other.exe");
+    let refused = p.ask("POST", "/api/session/adopt", json!({ "path": "c.yaml", "yaml": other })).await;
+    assert_eq!(refused.status, 409);
+    assert!(refused.json()["message"].as_str().unwrap().contains("must start again"), "{}", refused.body);
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["session"]["flow"], "b.yaml");
     p.close().await;
 }
 

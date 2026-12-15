@@ -520,15 +520,3 @@ fn an_app_may_be_anothers_on_the_same_phone() {
     let e = Flow::from_yaml("name: x\napp: { windows: a.exe, user: staff }\nsteps:\n  - tap: { id: a }\n").unwrap_err();
     assert!(e.to_string().contains("no `android` build"), "{e}");
 }
-
-#[test]
-fn flows_with_the_same_apps_and_setup_share_an_app_however_their_steps_differ() {
-    let read = |yaml: &str| Flow::from_yaml(yaml).unwrap();
-    let a = read("name: a\ntags: [smoke]\napp: { web: http://localhost }\nsteps:\n  - tap: { id: a }\n");
-    let b = read("name: b\napp: { web: http://localhost }\nsteps:\n  - see: { id: b }\nteardown:\n  - wait: 1ms\n");
-    assert!(a.same_setup(&b));
-    let other_app = read("name: c\napp: { web: http://localhost:9000 }\nsteps:\n  - tap: { id: a }\n");
-    assert!(!a.same_setup(&other_app));
-    let own_vars = read("name: d\napp: { web: http://localhost }\nvars: { pin: \"1\" }\nsteps:\n  - tap: { id: a }\n");
-    assert!(!a.same_setup(&own_vars));
-}

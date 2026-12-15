@@ -378,18 +378,6 @@ pub const SINGLE_APP: &str = "app";
 pub const SYSTEM: &str = "system";
 
 impl Flow {
-    /// Whether an app started for one of these flows serves the other as well: the same apps,
-    /// devices, setup, accounts, variables and ports. Their names, tags and steps may differ.
-    pub fn same_setup(&self, other: &Flow) -> bool {
-        self.app == other.app
-            && self.apps == other.apps
-            && self.devices == other.devices
-            && self.setup == other.setup
-            && self.accounts == other.accounts
-            && self.vars == other.vars
-            && self.reverse == other.reverse
-    }
-
     /// Reads and checks a flow.
     pub fn from_yaml(text: &str) -> Result<Flow, FlowError> {
         let flow: Flow = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;

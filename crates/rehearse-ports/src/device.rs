@@ -192,6 +192,12 @@ pub trait Device: Send + Sync + fmt::Debug {
         Ok(())
     }
 
+    /// The running app's page sent to another address: a web page driven from outside, in a session
+    /// that takes on another flow whose app starts elsewhere.
+    async fn navigate(&self, _app: &AppSpec, _running: &dyn Running, _url: &str) -> Result<(), DeviceError> {
+        Err(DeviceError(format!("a {} app can't be sent to another address", self.platform())))
+    }
+
     /// Opens a link on the device, for the app (or the system) to handle: a deep link into the app.
     async fn open_link(&self, _app: &AppSpec, _link: &str) -> Result<(), DeviceError> {
         Err(DeviceError(format!("a {} device can't open links yet", self.platform())))

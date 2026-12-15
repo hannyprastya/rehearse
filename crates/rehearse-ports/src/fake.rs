@@ -836,6 +836,11 @@ impl Device for FakeDevice {
         Ok(())
     }
 
+    async fn navigate(&self, _app: &AppSpec, _running: &dyn Running, url: &str) -> Result<(), DeviceError> {
+        lock(&self.log).push(format!("navigate {url}"));
+        Ok(())
+    }
+
     async fn kill_app(&self, _app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError> {
         lock(&self.log).push("kill".into());
         running.stop().await
