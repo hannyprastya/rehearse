@@ -1,6 +1,7 @@
 import type {
   Advice,
   Checked,
+  Devices,
   FeedEvent,
   FlakyStep,
   FlowText,
@@ -8,6 +9,7 @@ import type {
   PastRun,
   PastRunFull,
   Problem,
+  RunChoices,
   ScreenView,
   Step,
   StepReport,
@@ -35,9 +37,9 @@ export interface StudioClient {
   /** Keeps a secret under a variable's name: in Studio's memory, and nowhere on the disk. */
   keepSecret(name: string, value: string): Promise<void>;
   /** Runs flows one after another from a fresh start; `follow` tells how it goes. */
-  runFlows(paths: string[]): Promise<void>;
+  runFlows(paths: string[], choices?: RunChoices): Promise<void>;
   /** Runs one of the workspace's plans, as `rehearse test --plan` does. */
-  runPlan(name: string): Promise<void>;
+  runPlan(name: string, choices?: RunChoices): Promise<void>;
   stopFlows(): Promise<void>;
   checkFlow(yaml: string): Promise<Checked>;
   /** A file the workspace is written in: its own, when none is named. */
@@ -56,6 +58,15 @@ export interface StudioClient {
   runs(): Promise<PastRun[]>;
   run(run: string): Promise<PastRunFull>;
   runFile(run: string, path: string): Promise<Blob>;
+  /** Opens in this machine's own app a file a past run wrote (its folder, when `path` is ""), or with no run a guide's. */
+  show(run: string | null, path: string): Promise<void>;
+  /** Prints a past run's report to `report.pdf` beside it; answers with that name. */
+  reportPdf(run: string): Promise<string>;
+  devices(): Promise<Devices>;
+  /** Boots an emulator, the one named or else the first, and answers once it is ready with its serial. */
+  startDevice(name?: string): Promise<string>;
+  /** Puts back what runs that were killed left on devices; answers with what was done. */
+  restoreDevices(): Promise<string[]>;
   flaky(): Promise<FlakyStep[]>;
   chat(asked: string, flow: string, talk: string, app: string): Promise<Advice>;
   startAgent(goal: string, app: string): Promise<void>;
@@ -139,8 +150,8 @@ export function live(token: string): StudioClient {
     deleteFlow: async (path, version) => void (await send("DELETE", `flow?${q({ path, version })}`)),
     readStep: (yaml) => send("POST", "step/read", { yaml }),
     keepSecret: async (name, value) => void (await send("PUT", "secret", { name, value })),
-    runFlows: async (paths) => void (await send("POST", "run", { paths })),
-    runPlan: async (plan) => void (await send("POST", "run", { plan })),
+    runFlows: async (paths, choices) => void (await send("POST", "run", { paths, choices })),
+    runPlan: async (plan, choices) => void (await send("POST", "run", { plan, choices })),
     stopFlows: async () => void (await send("DELETE", "run")),
     checkFlow: (yaml) => send("POST", "flow/check", { yaml }),
     workspace: (file) => get(`workspace?${q({ file })}`),
@@ -197,6 +208,11 @@ export function live(token: string): StudioClient {
     runs: () => get("runs"),
     run: (run) => get(`runs/one?${q({ run })}`),
     runFile: async (run, path) => (await ask(`runs/file?${q({ run, path })}`)).blob(),
+    show: async (run, path) => void (await send("POST", "show", { run: run ?? undefined, path })),
+    reportPdf: async (run) => (await send<{ path: string }>("POST", "runs/pdf", { run })).path,
+    devices: () => get("devices"),
+    startDevice: async (name) => (await send<{ serial: string }>("POST", "devices/start", { name })).serial,
+    restoreDevices: async () => (await send<{ said: string[] }>("POST", "devices/restore", {})).said,
     flaky: () => get("flaky"),
     chat: (asked, flow, talk, app) => send("POST", "ai/chat", { asked, flow, talk, app }),
     startAgent: async (goal, app) => void (await send("POST", "ai/agent", { goal, app })),

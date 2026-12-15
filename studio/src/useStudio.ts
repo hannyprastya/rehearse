@@ -8,6 +8,7 @@ import type {
   LogLine,
   Problem,
   Proposal,
+  RunChoices,
   ScreenView,
   SessionState,
   Step,
@@ -59,6 +60,10 @@ export interface Batch {
   run?: string;
   /** The plan it runs, when it is one. */
   plan?: string;
+  /** The guides it wrote, and the videos and PDFs made from them, by their paths in the guides folder. */
+  guides?: string[];
+  /** A guide is being written: it takes longer, as its video or PDF is made after the flows. */
+  guide?: boolean;
 }
 
 export const SYSTEM = "system";
@@ -251,18 +256,19 @@ export function useStudio(client: StudioClient) {
             setBatch((b) => {
               const flows = b?.flows ?? [];
               const plan = b?.plan;
-              if (e.state === "started") return { running: true, flows: [], plan };
+              const guide = b?.guide;
+              if (e.state === "started") return { running: true, flows: [], plan, guide };
               if (e.state === "failed") return { running: false, flows, said: e.message, plan };
               if (e.state === "done") {
-                const { passed, failed, flaky, leftOut, run } = e.ran;
+                const { passed, failed, flaky, leftOut, run, guides, said: made } = e.ran;
                 const some = flaky ? ` (${flaky} flaky)` : "";
-                const said = [`${passed} passed${some}, ${failed} failed.`, ...leftOut].join("\n");
-                return { running: false, flows, said, run, plan };
+                const said = [`${passed} passed${some}, ${failed} failed.`, ...leftOut, ...(made ?? [])].join("\n");
+                return { running: false, flows, said, run, plan, guides };
               }
               // A flow's start gives its try; its end keeps the one it had.
               const attempt = e.attempt ?? flows.find((f) => f.file === e.file)?.attempt;
               const one = { file: e.file, status: e.status, ms: e.durationMs, message: e.message, attempt };
-              return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one], plan };
+              return { running: true, flows: [...flows.filter((f) => f.file !== e.file), one], plan, guide };
             });
             if (e.state !== "flow") refreshInfo().catch(fail);
           }
@@ -584,10 +590,10 @@ export function useStudio(client: StudioClient) {
   );
 
   const runFlows = useCallback(
-    async (paths: string[]) => {
-      setBatch({ running: true, flows: [] });
+    async (paths: string[], choices?: RunChoices) => {
+      setBatch({ running: true, flows: [], guide: choices?.guide !== undefined });
       try {
-        await client.runFlows(paths);
+        await client.runFlows(paths, choices);
       } catch (e) {
         setBatch(null);
         fail(e);
@@ -597,10 +603,10 @@ export function useStudio(client: StudioClient) {
   );
 
   const runPlan = useCallback(
-    async (name: string) => {
-      setBatch({ running: true, flows: [], plan: name });
+    async (name: string, choices?: RunChoices) => {
+      setBatch({ running: true, flows: [], plan: name, guide: choices?.guide !== undefined });
       try {
-        await client.runPlan(name);
+        await client.runPlan(name, choices);
       } catch (e) {
         setBatch(null);
         fail(e);
@@ -823,8 +829,10 @@ export function useStudio(client: StudioClient) {
     share: (name: string, file: string) => void share(name, file),
     tell: setNotice,
     batch,
-    runFlows: (paths: string[]) => void runFlows(paths),
-    runPlan: (name: string) => void runPlan(name),
+    runFlows: (paths: string[], choices?: RunChoices) => void runFlows(paths, choices),
+    runPlan: (name: string, choices?: RunChoices) => void runPlan(name, choices),
+    /** Tells of something that went wrong, in the bar above the page. */
+    fail,
     stopFlows: () => void client.stopFlows().catch(fail),
     rename: (to: string) => void rename(to),
     remove: () => void remove(),

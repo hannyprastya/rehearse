@@ -23,7 +23,7 @@ use rehearse_core::Session;
 use rehearse_flow::AiSpec;
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, watch};
@@ -51,7 +51,14 @@ pub trait Bench: Send + Sync {
     fn keep(&self, name: &str, value: &str);
     /// Runs flows from a fresh start, as `rehearse test` does, with `feed` hearing too,
     /// until they are done or `cancel` turns true: those named, or a plan's, as `--plan` runs it.
-    async fn run(&self, what: &ToRun, feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String>;
+    /// `choices` are what `rehearse test`'s and `rehearse guide`'s options would say.
+    async fn run(
+        &self,
+        what: &ToRun,
+        choices: &Choices,
+        feed: Box<dyn Sink>,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<Ran, String>;
     /// The workspace's plans, as they are written now.
     fn plans(&self) -> Vec<PlanChoice>;
     /// What is wrong with a flow.
@@ -89,6 +96,74 @@ pub trait Bench: Send + Sync {
     fn flaky_steps(&self) -> Value;
     /// The model the workspace names.
     fn ai(&self) -> Option<AiSpec>;
+    /// Opens, in this machine's own app for it, a file a past run wrote (its folder, when `path`
+    /// is empty) or, with no run, a guide's page by its path in the guides folder. Nothing else.
+    fn show(&self, _run: Option<&str>, _path: &str) -> Result<(), String> {
+        Err("nothing can be opened here".into())
+    }
+    /// Prints a past run's `report.html` to `report.pdf` beside it, and gives that name.
+    async fn report_pdf(&self, _run: &str) -> Result<String, String> {
+        Err("no PDF can be printed here".into())
+    }
+    /// The devices attached, and the emulators there are to start.
+    async fn devices(&self) -> Devices {
+        Devices::default()
+    }
+    /// Boots an emulator (the one named, else the first), waits until it is ready, and gives its serial.
+    async fn start_device(&self, _name: Option<&str>) -> Result<String, String> {
+        Err("no emulator can be started here".into())
+    }
+    /// Puts back what runs that were killed left on devices, as `rehearse devices restore` does.
+    async fn restore_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// What a run is asked for beside its flows: `rehearse test`'s options, and `rehearse guide`'s.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct Choices {
+    /// `--video`.
+    pub video: bool,
+    /// `--no-ai`.
+    pub no_ai: bool,
+    /// `--screenshots`: all, failures or none.
+    pub screenshots: Option<String>,
+    /// `--retries`.
+    pub retries: Option<u32>,
+    pub include_tags: Vec<String>,
+    pub exclude_tags: Vec<String>,
+    /// `--seed`, as text: a page's numbers can't hold every seed.
+    pub seed: Option<String>,
+    /// The seed of this past run, by its folder: to make its data again.
+    pub seed_of: Option<String>,
+    /// A guide is written, as `rehearse guide` writes it.
+    pub guide: Option<GuideChoice>,
+}
+
+/// `rehearse guide`'s options.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct GuideChoice {
+    /// md, html, video or pdf.
+    pub format: String,
+    pub all_steps: bool,
+    pub crop: bool,
+    pub locale: Option<String>,
+}
+
+/// The devices there are.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Devices {
+    /// A line each: `android: emulator-5554`.
+    pub attached: Vec<String>,
+    /// The Android emulators (AVDs) there are to start.
+    pub emulators: Vec<String>,
+    /// Why there are none to start, when that is known.
+    pub problem: Option<String>,
+    /// What runs that were killed left on devices, a line each.
+    pub left: Vec<String>,
 }
 
 /// What a run of several flows came to.
@@ -104,6 +179,10 @@ pub struct Ran {
     pub flaky: usize,
     /// What its flows' tags left out, a line each.
     pub left_out: Vec<String>,
+    /// The guides it wrote, and the videos and PDFs made from them, by their paths in the guides folder.
+    pub guides: Vec<String>,
+    /// What came of making them, a line each.
+    pub said: Vec<String>,
 }
 
 /// What a run of several flows runs.
@@ -248,7 +327,7 @@ impl Studio {
 
     /// Runs flows, as one after another from a fresh start: the session holding the
     /// same apps ends first. What comes of it goes to the feed.
-    fn run(self: &Arc<Self>, what: ToRun) -> Result<(), &'static str> {
+    fn run(self: &Arc<Self>, what: ToRun, choices: Choices) -> Result<(), &'static str> {
         let cancel = {
             let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if running.is_some() {
@@ -263,7 +342,7 @@ impl Studio {
             let _one = studio.changing.lock().await;
             studio.end().await;
             studio.feed.run(serde_json::json!({ "state": "started" }));
-            let ran = studio.bench.run(&what, studio.feed.run_sink(), cancel).await;
+            let ran = studio.bench.run(&what, &choices, studio.feed.run_sink(), cancel).await;
             *studio.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             studio.feed.run(match ran {
                 Ok(r) => serde_json::json!({ "state": "done", "ran": r }),

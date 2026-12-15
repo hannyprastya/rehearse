@@ -136,7 +136,7 @@ fn page(method: &Method, path: &str) -> Reply {
             let mut r = bytes_of("text/html; charset=utf-8", INDEX.replace(NONCE, &nonce).into());
             // Scripts only from the file beside the page: text from an app can never become one.
             let policy = format!(
-                "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; img-src data: blob:; \
+                "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; img-src data: blob:; media-src blob:; \
                  connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             );
             if let Ok(v) = HeaderValue::from_str(&policy) {

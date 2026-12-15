@@ -13,14 +13,16 @@ use clap::Args;
 use rehearse_core::Bus;
 use rehearse_flow::steps::StepsFile;
 use rehearse_flow::{AiSpec, Environment, Flow, Step, Workspace};
-use rehearse_host::studio::{Bench, Choice, Environments, Opened, PlanChoice, Problem, Ran, Server, ToRun};
+use rehearse_host::studio::{
+    Bench, Choice, Choices, Devices, Environments, Opened, PlanChoice, Problem, Ran, Server, ToRun,
+};
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
 use rehearse_protocol::ErrorCode;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::{bad, exit, find, prep};
+use crate::{bad, exit, find, guides, prep};
 
 #[derive(Debug, Args)]
 pub struct StudioArgs {
@@ -216,6 +218,54 @@ impl Desk {
         prep::output(self.output.as_deref(), &self.ws(), &self.base)
     }
 
+    /// Where guides go, as `rehearse guide` puts them.
+    fn guides(&self) -> PathBuf {
+        self.base.join("guides")
+    }
+
+    /// A past run's folder.
+    fn run_folder(&self, run: &str) -> Option<PathBuf> {
+        within(&self.output(), run).filter(|p| p.is_dir())
+    }
+
+    /// What `show` may open: a past run's folder, a file it wrote, or a guide's, of the kinds in SHOWN.
+    fn showable(&self, run: Option<&str>, path: &str) -> Result<PathBuf, String> {
+        let place = match run {
+            Some(r) if path.is_empty() => self.run_folder(r),
+            Some(r) => self.result(r, path),
+            None => within(&self.guides(), path).filter(|p| p.is_file()),
+        };
+        let place = place.ok_or_else(|| format!("{path}: no such file"))?;
+        let kind = place.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        if !place.is_dir() && !SHOWN.contains(&kind) {
+            return Err(format!("{path}: only a report, a guide, a video or a PDF opens from here"));
+        }
+        Ok(place)
+    }
+
+    /// The page's choices, as the command line's: the seed a past run had, when that is asked for.
+    fn picked(&self, c: &Choices) -> Result<prep::Choices, String> {
+        let seed = match (&c.seed, &c.seed_of) {
+            (Some(s), _) if !s.trim().is_empty() => {
+                Some(s.trim().parse::<u64>().map_err(|_| format!("seed {s}: a whole number"))?)
+            }
+            (_, Some(run)) => {
+                Some(rehearse_results::past_run(&self.output(), run).map(|d| d.seed).ok_or(format!("no run {run}"))?)
+            }
+            _ => None,
+        };
+        let tags = |t: &[String]| t.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        Ok(prep::Choices {
+            include_tags: tags(&c.include_tags),
+            exclude_tags: tags(&c.exclude_tags),
+            retries: c.retries,
+            screenshots: c.screenshots.clone(),
+            seed,
+            video: c.video,
+            no_ai: c.no_ai,
+        })
+    }
+
     /// A file under the results folder, links followed, and nothing outside it.
     fn result(&self, run: &str, path: &str) -> Option<PathBuf> {
         let output = self.output();
@@ -255,8 +305,19 @@ impl Bench for Desk {
         lock(&self.kept).insert(name.to_string(), value.to_string());
     }
 
-    async fn run(&self, what: &ToRun, feed: Box<dyn Sink>, cancel: watch::Receiver<bool>) -> Result<Ran, String> {
-        let (ws, files) = match what {
+    async fn run(
+        &self,
+        what: &ToRun,
+        choices: &Choices,
+        feed: Box<dyn Sink>,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<Ran, String> {
+        let picked = self.picked(choices)?;
+        let guide = match &choices.guide {
+            Some(g) => Some((guides::Kind::parse(&g.format)?, g)),
+            None => None,
+        };
+        let (mut ws, files) = match what {
             ToRun::Flows(paths) => {
                 (self.now()?, paths.iter().map(|p| flow_file(&self.base, p)).collect::<Result<Vec<_>, _>>()?)
             }
@@ -267,6 +328,7 @@ impl Bench for Desk {
                 (ws, files)
             }
         };
+        picked.settle(&mut ws)?;
         let platform = prep::platform(self.platform.as_deref(), &ws)?;
         let found = prep::flows(&files, &ws, &self.base)?;
         let left_out = found.said();
@@ -286,17 +348,54 @@ impl Bench for Desk {
         let engine = prep::engine(devices).await?;
         let (run, results) = prep::run_folder(&self.output())?;
         let mut sinks = prep::result_sinks(&results)?;
+        let guides_root = self.guides();
+        if let Some((kind, _)) = guide {
+            sinks.push(Box::new(rehearse_results::GuideSink::new(&guides_root, kind.pages())));
+        }
         sinks.push(feed);
         let mut options = self.options(ws, platform, run.clone());
+        picked.apply(&mut options);
+        if let Some((kind, g)) = guide {
+            options.guide = Some(rehearse_core::GuideOptions {
+                all_steps: g.all_steps,
+                crop: g.crop,
+                video: kind == guides::Kind::Video,
+            });
+            options.locale = g.locale.clone().filter(|l| !l.is_empty());
+        }
         options.cancel = Some(cancel);
         options.devices = named;
+        let started = std::time::SystemTime::now();
         let mut bus = Bus::new(sinks);
         let summary = engine.run_flows(&found.flows, &options, &mut bus).await;
         let faults = bus.finish();
         if !faults.is_empty() {
             return Err(format!("writing the results: {}", faults.join("; ")));
         }
-        Ok(Ran { run, passed: summary.passed(), failed: summary.failed(), flaky: summary.flaky.len(), left_out })
+        let (mut made, mut said) = (Vec::new(), Vec::new());
+        if let Some((kind, _)) = guide {
+            made = guides::finish(&guides_root, started, kind, &mut |line, _| said.push(line)).await;
+            if made.is_empty() {
+                said.push(
+                    "No guide written: a flow writes one when it passes and has steps with `say:` (or choose all steps)"
+                        .into(),
+                );
+            }
+        }
+        let guides = made
+            .iter()
+            .filter_map(|p| p.strip_prefix(&guides_root).ok())
+            .map(|p| p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+            .collect();
+        Ok(Ran {
+            run,
+            passed: summary.passed(),
+            failed: summary.failed(),
+            flaky: summary.flaky.len(),
+            left_out,
+            guides,
+            said,
+        })
     }
 
     fn plans(&self) -> Vec<PlanChoice> {
@@ -456,6 +555,76 @@ impl Bench for Desk {
     fn ai(&self) -> Option<AiSpec> {
         self.ws().ai
     }
+
+    fn show(&self, run: Option<&str>, path: &str) -> Result<(), String> {
+        let place = self.showable(run, path)?;
+        let mut command = opener();
+        command.arg(place.as_os_str());
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command.spawn().map(drop).map_err(|e| format!("{path} could not be opened: {e}"))
+    }
+
+    async fn report_pdf(&self, run: &str) -> Result<String, String> {
+        let page = self.result(run, "report.html").ok_or("that run has no report")?;
+        let out = page.with_extension("pdf");
+        let mut said = Vec::new();
+        match guides::print_pdf(&page, &out, &mut |line, _| said.push(line)).await {
+            Some(_) => Ok("report.pdf".into()),
+            None => Err(said.join("\n")),
+        }
+    }
+
+    async fn devices(&self) -> Devices {
+        let mut d = Devices { attached: crate::bench::attached().await, ..Devices::default() };
+        match rehearse_platform_android::Adb::find() {
+            Some(adb) => match rehearse_platform_android::emulator::list(&adb) {
+                Ok(e) => d.emulators = e,
+                Err(e) => d.problem = Some(e),
+            },
+            None => d.problem = Some("no adb: install the Android SDK's platform-tools".into()),
+        }
+        for (serial, lines, _) in rehearse_platform_android::pending(&rehearse_platform_android::state_dir()) {
+            d.left.push(format!("a run that was killed left {} change(s) on {serial}", lines.len()));
+        }
+        d
+    }
+
+    async fn start_device(&self, name: Option<&str>) -> Result<String, String> {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let log = std::env::temp_dir().join(format!("rehearse-emulator-{stamp}.log"));
+        rehearse_platform_android::emulator::start(name.filter(|n| !n.is_empty()), false, false, false, &log).await
+    }
+
+    async fn restore_devices(&self) -> Vec<String> {
+        let mut said: Vec<String> = rehearse_platform_desktop::restore_left().into_iter().collect();
+        said.extend(rehearse_platform_ios::restore_left().await);
+        said.extend(rehearse_platform_android::restore_left().await);
+        said
+    }
+}
+
+/// What Studio opens in the machine's own apps: reports, guides, videos, PDFs, and the files beside them.
+const SHOWN: [&str; 6] = ["html", "md", "pdf", "mp4", "xml", "json"];
+
+/// The program that opens a file or folder in the app the machine gives it.
+fn opener() -> std::process::Command {
+    std::process::Command::new(if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    })
+}
+
+/// A file or folder under `root`, links followed, and nothing outside it.
+fn within(root: &Path, path: &str) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let place = rehearse_results::safe_relative(&root, path)?.canonicalize().ok()?;
+    place.starts_with(&root).then_some(place)
 }
 
 pub async fn studio(a: StudioArgs) -> ExitCode {
@@ -556,13 +725,7 @@ async fn open(url: &str) {
         Ok(p) => p,
         Err(_) => return eprintln!("(open the link above in a browser)"),
     };
-    let mut command = if cfg!(target_os = "macos") {
-        tokio::process::Command::new("open")
-    } else if cfg!(windows) {
-        tokio::process::Command::new("explorer.exe")
-    } else {
-        tokio::process::Command::new("xdg-open")
-    };
+    let mut command = tokio::process::Command::from(opener());
     command.arg(page.as_os_str());
     command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if command.spawn().is_err() {
@@ -732,5 +895,44 @@ mod tests {
         assert_eq!((p[0].line, p[0].step), (None, Some(1)), "{p:?}");
         assert!(desk.check("name: x\napp: shop\nsteps:\n  - tap: { id: a }\n").is_empty());
         assert!(desk.check("name: x\napp: shop\nsteps:\n").is_empty(), "no steps yet is no mistake");
+    }
+
+    #[test]
+    fn only_results_and_guides_of_a_few_kinds_are_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "output: out\n");
+        let run = dir.path().join("out/2026-12-15_10-00-00");
+        std::fs::create_dir_all(&run).unwrap();
+        for f in ["report.html", "junit.xml", "run.sh"] {
+            std::fs::write(run.join(f), "").unwrap();
+        }
+        let guide = dir.path().join("guides/login/en");
+        std::fs::create_dir_all(&guide).unwrap();
+        std::fs::write(guide.join("index.pdf"), "%PDF-").unwrap();
+        std::fs::write(dir.path().join("secret.html"), "").unwrap();
+        let r = Some("2026-12-15_10-00-00");
+        assert!(desk.showable(r, "report.html").is_ok());
+        assert!(desk.showable(r, "junit.xml").is_ok());
+        assert!(desk.showable(r, "").unwrap().is_dir(), "its folder");
+        assert!(desk.showable(None, "login/en/index.pdf").is_ok());
+        assert!(desk.showable(r, "run.sh").unwrap_err().contains("only a report"), "nothing that would run");
+        assert!(desk.showable(r, "../../secret.html").is_err());
+        assert!(desk.showable(None, "../secret.html").is_err());
+        assert!(desk.showable(None, "login/en").is_err(), "a guide's folder is no page");
+        assert!(desk.showable(Some(".."), "").is_err());
+    }
+
+    #[test]
+    fn a_seed_is_given_as_text_or_taken_from_a_past_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "output: out\n");
+        let max = Choices { seed: Some("18446744073709551615".into()), ..Choices::default() };
+        assert_eq!(desk.picked(&max).unwrap().seed, Some(u64::MAX), "exactly, though a page's numbers can't hold it");
+        let bad = Choices { seed: Some("12x".into()), ..Choices::default() };
+        assert!(desk.picked(&bad).is_err());
+        let none = Choices { seed_of: Some("no-such".into()), ..Choices::default() };
+        assert!(desk.picked(&none).unwrap_err().contains("no run"));
+        let tags = Choices { include_tags: vec![" smoke ".into(), String::new()], ..Choices::default() };
+        assert_eq!(desk.picked(&tags).unwrap().include_tags, vec!["smoke".to_string()]);
     }
 }

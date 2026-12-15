@@ -6,7 +6,7 @@ import { Label } from "./ui/label";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 
 /** A dialog over the page, closed by Escape too. */
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <Shown open onOpenChange={(open) => !open && onClose()}>
       <DialogContent aria-describedby={undefined}>
@@ -18,7 +18,7 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
 }
 
 /** A field with its label above it, and what is wrong with it below. */
-function Field({ label, wrong, children }: { label: string; wrong?: string | false; children: (id: string) => ReactNode }) {
+export function Field({ label, wrong, children }: { label: string; wrong?: string | false; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
     <div className="space-y-1.5">

@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use base64::Engine as _;
 use rehearse_video::{Render, render};
 
 fn browser() -> Option<PathBuf> {
@@ -82,4 +83,23 @@ fn frames_in_make_an_mp4() {
     assert_eq!(bytes as usize, out.len());
     assert_eq!(&out[4..8], b"ftyp");
     assert!(rehearse_video::Mp4::new(Vec::new(), 63, 48, 10).is_err(), "an odd width");
+}
+
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_page_with_its_picture_prints_to_a_pdf() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // A picture beside the page, as a guide's are: a 1x1 PNG.
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+        .unwrap();
+    std::fs::write(dir.path().join("01.png"), &png).unwrap();
+    let page = dir.path().join("index.html");
+    std::fs::write(&page, "<!doctype html><h1>Sign in</h1><p>Type your name.</p><img src=\"01.png\">").unwrap();
+    let out = dir.path().join("index.pdf");
+    let bytes = rehearse_video::pdf(&browser, &page, &out).await.unwrap();
+    let pdf = std::fs::read(&out).unwrap();
+    assert_eq!(&pdf[..5], b"%PDF-");
+    assert_eq!(bytes as usize, pdf.len());
 }

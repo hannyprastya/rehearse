@@ -5,6 +5,7 @@ mod bench;
 mod console;
 mod dotenv;
 mod find;
+mod guides;
 mod prep;
 mod sessions;
 mod shards;
@@ -323,14 +324,17 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         Ok(w) => w,
         Err(e) => return bad(e),
     };
-    if !a.include_tags.is_empty() {
-        ws.tags.include = a.include_tags.clone();
-    }
-    if !a.exclude_tags.is_empty() {
-        ws.tags.exclude = a.exclude_tags.clone();
-    }
-    if let Some(r) = a.retries {
-        ws.retries = r;
+    let choices = prep::Choices {
+        include_tags: a.include_tags.clone(),
+        exclude_tags: a.exclude_tags.clone(),
+        retries: a.retries,
+        screenshots: a.screenshots.clone(),
+        seed: a.seed,
+        video: a.video,
+        no_ai: a.no_ai,
+    };
+    if let Err(e) = choices.settle(&mut ws) {
+        return bad(e);
     }
     let vars = match prep::parse_vars(&a.vars) {
         Ok(v) => v,
@@ -352,14 +356,6 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         Ok(p) => p,
         Err(e) => return bad(e),
     };
-    if let Some(s) = &a.screenshots {
-        ws.screenshots = match s.as_str() {
-            "all" => rehearse_flow::Screenshots::All,
-            "failures" => rehearse_flow::Screenshots::Failures,
-            "none" => rehearse_flow::Screenshots::None,
-            other => return bad(format!("--screenshots {other}: all, failures or none")),
-        };
-    }
     let output = prep::output(a.output.as_deref(), &ws, &base);
     let device_args = prep::device_args(&ws, &a.devices);
     // A flow starts fresh: a session holding the same apps would be in its way.
@@ -372,11 +368,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         Err(e) => return bad(e),
     };
     let mut options = prep::options(ws, base, platform, vars, run);
-    if let Some(seed) = a.seed {
-        options.seed = seed;
-    }
-    options.video = a.video;
-    options.no_ai = a.no_ai;
+    choices.apply(&mut options);
     options.cancel = Some(cancel);
     if let Some(g) = guide {
         options.guide = Some(g.options);
@@ -415,7 +407,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         Err(e) => return bad(e),
     };
     if let Some(g) = guide {
-        sinks.push(Box::new(rehearse_results::GuideSink::new(&options.base.join(&g.folder), g.format)));
+        sinks.push(Box::new(rehearse_results::GuideSink::new(&options.base.join(&g.folder), g.kind.pages())));
     }
     sinks.push(Box::new(console::Console::new(a.common.json)));
     let mut bus = Bus::new(sinks);
@@ -707,7 +699,8 @@ struct GuideArgs {
     /// The apps' language: set on Android 13 and later and on iOS; `${rehearse.locale}` for a desktop app's `args:`.
     #[arg(long)]
     locale: Option<String>,
-    /// md (the default), html, or video: an animated page that plays, and `guide.mp4` rendered from it.
+    /// md (the default), html, video (an animated page that plays, and `guide.mp4` rendered from it), or
+    /// pdf (the html page, and `index.pdf` printed from it).
     #[arg(long, default_value = "md")]
     format: String,
     /// Where the guides go, from the workspace's folder.
@@ -720,16 +713,14 @@ struct GuideArgs {
 struct GuideRun {
     options: rehearse_core::GuideOptions,
     locale: Option<String>,
-    format: rehearse_results::GuideFormat,
+    kind: guides::Kind,
     folder: PathBuf,
 }
 
 async fn guide(a: GuideArgs) -> ExitCode {
-    let format = match a.format.as_str() {
-        "md" | "markdown" => rehearse_results::GuideFormat::Markdown,
-        "html" => rehearse_results::GuideFormat::Html,
-        "video" => rehearse_results::GuideFormat::Video,
-        other => return bad(format!("--format {other}: md, html or video")),
+    let kind = match guides::Kind::parse(&a.format) {
+        Ok(k) => k,
+        Err(e) => return bad(e),
     };
     if a.test.watch {
         return bad("a guide is written once: leave out --watch");
@@ -738,10 +729,10 @@ async fn guide(a: GuideArgs) -> ExitCode {
         options: rehearse_core::GuideOptions {
             all_steps: a.all_steps,
             crop: a.crop,
-            video: format == rehearse_results::GuideFormat::Video,
+            video: kind == guides::Kind::Video,
         },
         locale: a.locale.clone(),
-        format,
+        kind,
         folder: a.guides.clone(),
     };
     let started = std::time::SystemTime::now();
@@ -749,79 +740,15 @@ async fn guide(a: GuideArgs) -> ExitCode {
     // The pages this run wrote.
     let root = prep::load_workspace(a.test.common.workspace.as_deref()).map(|(_, base)| base.join(&a.guides));
     if let Ok(root) = root {
-        let mut pages: Vec<PathBuf> = walk_pages(&root)
-            .into_iter()
-            .filter(|p| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t >= started))
-            .collect();
-        pages.sort();
-        for p in &pages {
-            println!("Guide: {}", p.display());
-            if p.file_name().is_some_and(|n| n == "guide.html") {
-                render_video(p).await;
-            }
-        }
-        if pages.is_empty() && !a.test.common.json {
+        let made = guides::finish(&root, started, kind, &mut |line, problem| {
+            if problem { eprintln!("{line}") } else { println!("{line}") }
+        })
+        .await;
+        if made.is_empty() && !a.test.common.json {
             println!(
                 "No guide written: a flow writes one when it passes and has steps with `say:` (or use --all-steps)"
             );
         }
     }
     code
-}
-
-/// The guide pages under a folder.
-fn walk_pages(root: &std::path::Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(p) = stack.pop() {
-        if p.is_dir() {
-            if let Ok(d) = std::fs::read_dir(&p) {
-                stack.extend(d.flatten().map(|e| e.path()));
-            }
-        } else if p.file_stem().is_some_and(|s| s == "index") || p.file_name().is_some_and(|n| n == "guide.html") {
-            out.push(p);
-        }
-    }
-    out
-}
-
-/// Renders a video guide's page to `guide.mp4` beside it, in this machine's
-/// Chrome or Edge, at the size and length its storyboard gives.
-async fn render_video(page: &std::path::Path) {
-    let Some(dir) = page.parent() else { return };
-    let board: serde_json::Value = match std::fs::read(dir.join("storyboard.json")).map(|b| serde_json::from_slice(&b))
-    {
-        Ok(Ok(v)) => v,
-        _ => {
-            eprintln!("no storyboard beside {}: no video", page.display());
-            return;
-        }
-    };
-    let Some(browser) = rehearse_platform_desktop::web::find_browser() else {
-        eprintln!(
-            "no Chrome, Edge or Chromium here to render the video: {} plays in a browser as it is",
-            page.display()
-        );
-        return;
-    };
-    let num = |k: &str, d: f64| board.get(k).and_then(serde_json::Value::as_f64).unwrap_or(d);
-    let r = rehearse_video::Render {
-        width: num("width", 1920.0) as u32,
-        height: num("height", 1080.0) as u32,
-        fps: num("fps", 30.0) as u32,
-        seconds: num("total", 1.0),
-    };
-    let out = dir.join("guide.mp4");
-    let started = std::time::Instant::now();
-    eprintln!("rendering {} ({:.0}s at {}x{})", out.display(), r.seconds, r.width, r.height);
-    match rehearse_video::render(&browser, page, &out, r).await {
-        Ok(done) => println!(
-            "Video: {} ({} frames, {:.1} MB, rendered in {:.0}s)",
-            out.display(),
-            done.frames,
-            done.bytes as f64 / 1_048_576.0,
-            started.elapsed().as_secs_f64()
-        ),
-        Err(e) => eprintln!("the video could not be rendered: {e}"),
-    }
 }

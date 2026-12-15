@@ -73,7 +73,9 @@ impl GuideSink {
         // What an earlier, longer guide left goes: only this guide's files stay.
         for e in std::fs::read_dir(&dir)?.flatten() {
             let p = e.path();
-            if p.extension().is_some_and(|x| x == "png" || x == "md" || x == "html" || x == "mp4" || x == "json") {
+            if p.extension()
+                .is_some_and(|x| x == "png" || x == "md" || x == "html" || x == "mp4" || x == "json" || x == "pdf")
+            {
                 std::fs::remove_file(p)?;
             }
         }
@@ -301,7 +303,9 @@ fn html(d: &Draft, pictures: &[Option<String>]) -> String {
         "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\"><title>{}</title><style>\
          body{{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1d1d1f}}\
          li{{margin:0 0 2rem}}img{{display:block;max-width:100%;max-height:70vh;margin:.75rem 0;border:1px solid #ddd;border-radius:8px}}\
-         .note{{color:#666;font-style:italic}}</style><h1>{}</h1>",
+         .note{{color:#666;font-style:italic}}\
+         @page{{margin:14mm}}@media print{{body{{margin:0;max-width:none}}li{{break-inside:avoid}}img{{max-height:150mm}}}}\
+         </style><h1>{}</h1>",
         esc(&d.locale),
         esc(&d.title),
         esc(&d.title)
@@ -459,6 +463,21 @@ mod tests {
         assert!(page.contains("Tap <strong>Invite someone</strong>."), "{page}");
         assert!(page.contains("Read the code &lt;b&gt;."), "{page}");
         assert!(page.contains("<img src=\"01.png\" alt=\"Step 1\">"), "{page}");
+        // Printed to a PDF, a step and its picture stay on one page.
+        assert!(page.contains("@media print{") && page.contains("li{break-inside:avoid}"), "{page}");
+    }
+
+    #[test]
+    fn a_pdf_left_by_an_earlier_guide_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("sign-in/en/index.pdf");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "%PDF-").unwrap();
+        let mut sink = GuideSink::new(dir.path(), GuideFormat::Markdown);
+        for e in events(FlowStatus::Passed) {
+            sink.event(&e).unwrap();
+        }
+        assert!(!old.exists());
     }
 
     #[test]

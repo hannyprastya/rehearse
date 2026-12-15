@@ -9,7 +9,8 @@ use crate::junit::xml as esc;
 const STYLE: &str = "body{font:14px/1.45 system-ui,sans-serif;margin:2rem;color:#1d1d1f}h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:2rem}\
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #e5e5e5;vertical-align:top}\
 .passed{color:#1a7f37}.failed,.crashed,.hung,.error{color:#c62828}.warned,.skipped{color:#8a6d00}code{font-size:.9em}\
-pre{white-space:pre-wrap;background:#f6f6f6;padding:.5rem;margin:.25rem 0}img{max-width:240px;border:1px solid #ddd}video{max-width:360px;display:block;margin:.5rem 0}";
+pre{white-space:pre-wrap;background:#f6f6f6;padding:.5rem;margin:.25rem 0}img{max-width:240px;border:1px solid #ddd}video{max-width:360px;display:block;margin:.5rem 0}\
+@page{margin:12mm}@media print{body{margin:0}img,video,tr{break-inside:avoid}}";
 
 fn flow_class(s: Option<FlowStatus>) -> &'static str {
     match s {

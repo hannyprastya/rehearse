@@ -118,15 +118,20 @@ impl Workbench for Bench {
     }
 
     async fn devices(&self) -> Vec<String> {
-        let mut out = vec![format!("{}: this machine", std::env::consts::OS)];
-        for d in rehearse_platform_android::AndroidDevice::connected().await {
-            out.push(format!("android: {}", d.serial()));
-        }
-        for s in rehearse_platform_ios::Simulator::booted().await {
-            out.push(format!("ios: {} ({})", s.udid(), s.name()));
-        }
-        out
+        attached().await
     }
+}
+
+/// The devices there are to run on, a line each: this machine first.
+pub async fn attached() -> Vec<String> {
+    let mut out = vec![format!("{}: this machine", std::env::consts::OS)];
+    for d in rehearse_platform_android::AndroidDevice::connected().await {
+        out.push(format!("android: {}", d.serial()));
+    }
+    for s in rehearse_platform_ios::Simulator::booted().await {
+        out.push(format!("ios: {} ({})", s.udid(), s.name()));
+    }
+    out
 }
 
 #[cfg(test)]

@@ -9,7 +9,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{AiSpec, Flow, Workspace};
-use rehearse_host::studio::{Bench, Choice, Environments, Opened, PlanChoice, Problem, Ran, Server, ToRun};
+use rehearse_host::studio::{
+    Bench, Choice, Choices, Environments, GuideChoice, Opened, PlanChoice, Problem, Ran, Server, ToRun,
+};
 use rehearse_ports::events::Failure;
 use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
 use rehearse_ports::{Event, Sink};
@@ -26,6 +28,10 @@ struct Desk {
     ai: Option<AiSpec>,
     in_prod: AtomicBool,
     kept: Mutex<Vec<(String, String)>>,
+    /// What the last run was asked for beside its flows.
+    chose: Mutex<Option<Choices>>,
+    /// What the page asked to have opened.
+    shown: Mutex<Vec<(Option<String>, String)>>,
 }
 
 impl Desk {
@@ -64,9 +70,11 @@ impl Bench for Desk {
     async fn run(
         &self,
         what: &ToRun,
+        choices: &Choices,
         mut feed: Box<dyn Sink>,
         mut cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<Ran, String> {
+        *self.chose.lock().unwrap() = Some(choices.clone());
         let file = match what {
             ToRun::Flows(paths) => paths[0].clone(),
             ToRun::Plan(name) => format!("plan {name}"),
@@ -83,7 +91,7 @@ impl Bench for Desk {
         .unwrap();
         // Until it is stopped, as a long one would go on.
         let _ = cancel.wait_for(|c| *c).await;
-        Ok(Ran { run: "r".into(), passed: 0, failed: 1, flaky: 0, left_out: Vec::new() })
+        Ok(Ran { run: "r".into(), passed: 0, failed: 1, ..Ran::default() })
     }
     fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
         Some(Flow::from_yaml(one).ok()?.same_setup(&Flow::from_yaml(other).ok()?))
@@ -156,14 +164,21 @@ impl Bench for Desk {
     fn past_run(&self, _: &str) -> Option<Value> {
         None
     }
-    fn past_file(&self, _: &str, _: &str) -> Option<PathBuf> {
-        None
+    fn past_file(&self, _: &str, path: &str) -> Option<PathBuf> {
+        Some(self.dir.path().join(path)).filter(|p| !path.contains("..") && p.is_file())
     }
     fn flaky_steps(&self) -> Value {
         json!([])
     }
     fn ai(&self) -> Option<AiSpec> {
         self.ai.clone()
+    }
+    fn show(&self, run: Option<&str>, path: &str) -> Result<(), String> {
+        if path.contains("..") {
+            return Err("outside".into());
+        }
+        self.shown.lock().unwrap().push((run.map(String::from), path.into()));
+        Ok(())
     }
 }
 
@@ -215,6 +230,8 @@ impl Page {
             ai,
             in_prod: AtomicBool::new(false),
             kept: Mutex::default(),
+            chose: Mutex::default(),
+            shown: Mutex::default(),
         });
         let server = Server::bind(desk.clone()).await.unwrap();
         let url = server.url();
@@ -291,7 +308,9 @@ async fn the_page_runs_its_own_script_and_nothing_else() {
     let page = send(&p.host, "GET", "/", &[("Host", &p.host)], "").await;
     assert_eq!(page.status, 200);
     let policy = page.head.lines().find(|l| l.starts_with("content-security-policy:")).unwrap();
-    for part in ["default-src 'none'", "script-src 'self';", "frame-ancestors 'none'", "base-uri 'none'"] {
+    for part in
+        ["default-src 'none'", "script-src 'self';", "frame-ancestors 'none'", "base-uri 'none'", "media-src blob:;"]
+    {
         assert!(policy.contains(part), "{policy}");
     }
     assert!(!policy.contains("unsafe"), "{policy}");
@@ -629,5 +648,58 @@ async fn the_agent_takes_the_steps_it_may_and_is_refused_the_rest() {
     let third = asked.lock().unwrap()[2].clone();
     assert!(third.contains("may not take `run` steps"), "it is told: {third}");
     assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["ai"]["busy"], false);
+    p.close().await;
+}
+
+#[tokio::test]
+async fn a_run_takes_the_command_lines_options_and_a_guide() {
+    let p = Page::open(None).await;
+    let choices = json!({ "video": true, "retries": 2, "seed": "18446744073709551615", "includeTags": ["smoke"],
+        "guide": { "format": "pdf", "allSteps": true } });
+    let run = p.ask("POST", "/api/run", json!({ "plan": "login", "choices": choices })).await;
+    assert_eq!(run.status, 200, "{}", run.body);
+    for _ in 0..100 {
+        if p.desk.chose.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let chose = p.desk.chose.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        chose,
+        Choices {
+            video: true,
+            retries: Some(2),
+            seed: Some("18446744073709551615".into()),
+            include_tags: vec!["smoke".into()],
+            guide: Some(GuideChoice { format: "pdf".into(), all_steps: true, ..GuideChoice::default() }),
+            ..Choices::default()
+        }
+    );
+    p.ask("DELETE", "/api/run", Value::Null).await;
+    // A choice there is none of is no choice made quietly.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let wrong = p.ask("POST", "/api/run", json!({ "plan": "login", "choices": { "vidoe": true } })).await;
+    assert_eq!(wrong.status, 400, "{}", wrong.body);
+    p.close().await;
+}
+
+#[tokio::test]
+async fn results_are_opened_on_the_machine_and_never_served_as_a_page() {
+    let p = Page::open(None).await;
+    let r = p.ask("POST", "/api/show", json!({ "run": "r1", "path": "report.html" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(p.ask("POST", "/api/show", json!({ "path": "../x.html" })).await.status, 400);
+    assert_eq!(*p.desk.shown.lock().unwrap(), vec![(Some("r1".to_string()), "report.html".to_string())]);
+    // A video plays in the page; a report is only ever text there.
+    std::fs::write(p.desk.dir.path().join("v.mp4"), "....ftyp").unwrap();
+    std::fs::write(p.desk.dir.path().join("report.html"), "<script>x</script>").unwrap();
+    let video = p.ask("GET", "/api/runs/file?run=r&path=v.mp4", Value::Null).await;
+    assert!(video.head.contains("content-type: video/mp4"), "{}", video.head);
+    let report = p.ask("GET", "/api/runs/file?run=r&path=report.html", Value::Null).await;
+    assert!(report.head.contains("content-type: text/plain"), "{}", report.head);
+    // Where the binary prints no PDF and has no devices, the page is told so.
+    assert_eq!(p.ask("POST", "/api/runs/pdf", json!({ "run": "r1" })).await.status, 400);
+    assert_eq!(p.ask("GET", "/api/devices", Value::Null).await.json()["attached"], json!([]));
     p.close().await;
 }

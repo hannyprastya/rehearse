@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Play, Square } from "lucide-react";
+import { BookOpen, Play, SlidersHorizontal, Square } from "lucide-react";
+import { commandLine, summary } from "../lib/choices";
 import { notInAPlan } from "../lib/plans";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
@@ -7,6 +8,8 @@ import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Checkbox } from "./ui/checkbox";
 import { Label } from "./ui/label";
+import { MakeGuide, RunOptions, useRunChoices, type GuideSource } from "./RunOptions";
+import { GuideLinks, RunResults } from "./RunResults";
 
 /** Several flows run one after another, as `rehearse test` runs them: the workspace's plans, or flows picked here. */
 export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] }) {
@@ -18,6 +21,19 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
   const idle = !studio.busy && !batch?.running;
   /** Flows no plan runs: easy to forget, since no plan's button reaches them. */
   const others = notInAPlan(flows, plans);
+  const [choices, setChoices] = useRunChoices();
+  const [dialog, setDialog] = useState<"options" | "guide" | null>(null);
+  const chosen = summary(choices);
+  /** What a guide can be made from: the plans, the flows picked here, those in no plan. */
+  const sources: GuideSource[] = [
+    ...plans
+      .filter((p) => p.problem === null && p.flows.length > 0)
+      .map((p) => ({ key: `plan:${p.name}`, label: `Plan ${p.name}`, plan: p.name })),
+    ...(picked.length > 0
+      ? [{ key: "picked", label: picked.length === flows.length ? "All flows" : `The ${picked.length} flows picked`, flows: picked }]
+      : []),
+    ...(others.length > 0 && plans.length > 0 ? [{ key: "others", label: "Flows not in a plan", flows: others }] : []),
+  ];
 
   return (
     <Card className="shrink-0 p-3 text-sm">
@@ -44,9 +60,12 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
                 disabled={!idle || p.problem !== null || p.flows.length === 0}
                 onClick={() => {
                   setChoosing(false);
-                  studio.runPlan(p.name);
+                  studio.runPlan(p.name, choices);
                 }}
-                title={p.problem ?? `Runs plan ${p.name} as saved, each flow from a fresh start: rehearse test --plan ${p.name}`}
+                title={
+                  p.problem ??
+                  `Runs plan ${p.name} as saved, each flow from a fresh start: ${commandLine(choices, { plan: p.name })}`
+                }
               >
                 <Play className="h-3 w-3" /> Run
               </Button>
@@ -67,7 +86,7 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
                 disabled={!idle}
                 onClick={() => {
                   setChoosing(false);
-                  studio.runFlows(others);
+                  studio.runFlows(others, choices);
                 }}
                 title="Runs the flows no plan runs, as saved, each from a fresh start"
               >
@@ -88,7 +107,7 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
             disabled={studio.busy || picked.length === 0}
             onClick={() => {
               setChoosing(false);
-              studio.runFlows(picked);
+              studio.runFlows(picked, choices);
             }}
             title="Runs them as saved, each from a fresh start. The app running now ends first"
           >
@@ -99,6 +118,27 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
           <Button size="sm" variant="outline" onClick={() => setChoosing((c) => !c)}>
             Choose
           </Button>
+        )}
+        {!batch?.running && (
+          <>
+            <Button
+              size="sm"
+              variant={chosen ? "secondary" : "outline"}
+              onClick={() => setDialog("options")}
+              title="Video, retries, tags, seed: rehearse test's options, for the runs started here"
+            >
+              <SlidersHorizontal className="h-3 w-3" /> {chosen ? `Options: ${chosen}` : "Options"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={studio.busy || sources.length === 0}
+              onClick={() => setDialog("guide")}
+              title="A guide from flows that pass, as Markdown, a web page, a PDF or a video: rehearse guide"
+            >
+              <BookOpen className="h-3 w-3" /> Make a guide
+            </Button>
+          </>
         )}
         <span className="text-xs text-muted-foreground">
           {batch?.plan ? `Plan ${batch.plan}. ` : on ? `In ${on}. ` : ""}
@@ -139,7 +179,36 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
             </div>
           ))}
           {batch.said && <div className="whitespace-pre-wrap pt-1 font-medium">{batch.said}</div>}
+          {batch.running && batch.guide && (
+            <div className="pt-1 text-muted-foreground">Its guide's video or PDF is made once the flows are done.</div>
+          )}
+          {!batch.running && batch.guides && (
+            <GuideLinks client={studio.client} guides={batch.guides} fail={studio.fail} />
+          )}
+          {!batch.running && batch.run && <RunResults client={studio.client} run={batch.run} fail={studio.fail} />}
         </div>
+      )}
+      {dialog === "options" && (
+        <RunOptions
+          choices={choices}
+          onClose={() => setDialog(null)}
+          onSave={(c) => {
+            setChoices(c);
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog === "guide" && (
+        <MakeGuide
+          sources={sources}
+          onClose={() => setDialog(null)}
+          onMake={(source, guide) => {
+            setDialog(null);
+            setChoosing(false);
+            if (source.plan) studio.runPlan(source.plan, { ...choices, guide });
+            else studio.runFlows(source.flows ?? [], { ...choices, guide });
+          }}
+        />
       )}
     </Card>
   );
