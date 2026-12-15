@@ -125,13 +125,18 @@ export function demoClient(): StudioClient {
       return till.onLog((l) => onEvent(line(l)));
     },
     runs: async () =>
-      till.getPastRuns().map((r) => ({ ...r, files: ["flows/sale-offline.yaml"], session: false })),
+      till.getPastRuns().map((r) => ({ ...r, seed: String(r.seed), files: ["flows/sale-offline.yaml"], session: false })),
     run: async (run) => {
       const d = till.getPastRunDetail(run);
       const steps = (s: Old.PastStepDoc) => ({ ...s, screenshot: s.screenshotUrl });
       return { ...d, flows: d.flows.map((f) => ({ ...f, steps: f.steps.map(steps) })) };
     },
     runFile: async (_, path) => (await fetch(path)).blob(),
+    show: async () => {},
+    reportPdf: async () => "report.pdf",
+    devices: async () => ({ attached: ["android: emulator-5554"], emulators: ["Pixel_8"], problem: null, left: [] }),
+    startDevice: async () => "emulator-5556",
+    restoreDevices: async () => [],
     flaky: async () =>
       till.getFlakySteps().map((f) => ({
         file: f.flowFile,

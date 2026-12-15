@@ -192,7 +192,7 @@ export type RunEvent =
       /** Which try, from 1, when it starts: a flow that failed runs again as `retries:` allows. */
       attempt?: number;
     }
-  | { type: "run"; state: "done"; ran: { run: string; passed: number; failed: number; flaky?: number; leftOut: string[] } }
+  | { type: "run"; state: "done"; ran: Ran }
   | { type: "run"; state: "failed"; message: string };
 
 export type FeedEvent = LogLine | AgentEvent | RunEvent | { type: "session" };
@@ -211,12 +211,61 @@ export interface Advice {
   steps: Proposal[];
 }
 
+/** What a run of several flows came to. */
+export interface Ran {
+  run: string;
+  passed: number;
+  failed: number;
+  flaky?: number;
+  leftOut: string[];
+  /** The guides it wrote, and the videos and PDFs made from them, by their paths in the guides folder. */
+  guides?: string[];
+  /** What came of making them, a line each. */
+  said?: string[];
+}
+
+/** What a run is asked for beside its flows: `rehearse test`'s options. */
+export interface RunChoices {
+  video?: boolean;
+  noAi?: boolean;
+  screenshots?: "all" | "failures" | "none";
+  retries?: number;
+  includeTags?: string[];
+  excludeTags?: string[];
+  /** As text: a number here can't hold every seed. */
+  seed?: string;
+  /** The seed of this past run, by its folder. */
+  seedOf?: string;
+  guide?: GuideChoice;
+}
+
+export type GuideFormat = "md" | "html" | "video" | "pdf";
+
+/** `rehearse guide`'s options. */
+export interface GuideChoice {
+  format: GuideFormat;
+  allSteps?: boolean;
+  crop?: boolean;
+  locale?: string;
+}
+
+/** The devices there are. */
+export interface Devices {
+  attached: string[];
+  /** The Android emulators there are to start. */
+  emulators: string[];
+  problem: string | null;
+  /** What runs that were killed left on devices. */
+  left: string[];
+}
+
 export interface PastRun {
   run: string;
   time: string;
   platform: string;
   rehearse: string;
-  seed: number;
+  /** As text: a number here can't hold every seed. */
+  seed: string;
   passed: number;
   failed: number;
   durationMs: number;
@@ -252,6 +301,8 @@ export interface PastFlow {
   durationMs: number;
   failure?: Failure;
   steps: PastStep[];
+  /** Its videos, by their paths in the run, when it was recorded. */
+  videos?: string[];
 }
 
 export interface PastRunFull {

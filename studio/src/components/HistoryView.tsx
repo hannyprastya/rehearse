@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, RotateCcw } from "lucide-react";
 import type { StudioClient } from "../api/client";
 import type { FlakyStep, PastRun, PastRunFull, PastStep } from "../api/types";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { RunFlows } from "./RunFlows";
+import { RunResults } from "./RunResults";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
@@ -66,6 +67,15 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
   const shown = sessions ? (runs ?? []) : tests;
   const passed = tests.reduce((n, r) => n + r.passed, 0);
   const all = tests.reduce((n, r) => n + r.passed + r.failed, 0);
+
+  const summary = runs?.find((r) => r.run === chosen);
+  /** The flows a past run ran that are still here to run again. */
+  const again = summary ? summary.files.filter((f) => flows.includes(f)) : [];
+  const runAgain = () => {
+    if (!summary) return;
+    if (summary.plan) studio.runPlan(summary.plan, { seedOf: summary.run });
+    else studio.runFlows(again, { seedOf: summary.run });
+  };
 
   const openFlow = (file: string) =>
     flows.includes(file) && (
@@ -153,6 +163,22 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
             <CardTitle>Flows and steps</CardTitle>
             {full && <span className="truncate font-mono text-xs text-muted-foreground">{full.run}</span>}
           </CardHeader>
+          {full && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+              <RunResults client={client} run={full.run} fail={studio.fail} />
+              {summary && !summary.session && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={studio.busy || (!summary.plan && again.length === 0)}
+                  onClick={runAgain}
+                  title={`Its flows again with its seed, so random.* makes the same data: rehearse test --seed ${summary.seed}`}
+                >
+                  <RotateCcw className="h-3 w-3" /> Run again, same data
+                </Button>
+              )}
+            </div>
+          )}
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
             {full?.flows.map((f) => (
               <div key={f.index} className="space-y-1.5">
@@ -163,6 +189,7 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
                   </span>
                   {openFlow(f.file)}
                 </div>
+                {f.videos?.map((v) => <FlowVideo key={v} client={client} run={full.run} path={v} />)}
                 {f.failure && f.steps.every((s) => s.status !== "failed") && (
                   <div className="whitespace-pre-wrap text-xs text-rose-600 dark:text-rose-400">{f.failure.message}</div>
                 )}
@@ -209,6 +236,36 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
       </div>
     </div>
   );
+}
+
+/** A flow's recording, played here. */
+function FlowVideo({ client, run, path }: { client: StudioClient; run: string; path: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let made: string | null = null;
+    let over = false;
+    client.runFile(run, path).then(
+      (b) => {
+        if (over) return;
+        made = URL.createObjectURL(new Blob([b], { type: "video/mp4" }));
+        setUrl(made);
+      },
+      (e: unknown) => !over && setProblem(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      over = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [client, run, path]);
+  if (problem)
+    return (
+      <div className="text-xs text-rose-600 dark:text-rose-400">
+        {path}: {problem}
+      </div>
+    );
+  if (!url) return <div className="text-xs text-muted-foreground">Loading its video…</div>;
+  return <video controls preload="metadata" src={url} className="max-h-[360px] max-w-full rounded-md border border-border" />;
 }
 
 interface TreeFile {

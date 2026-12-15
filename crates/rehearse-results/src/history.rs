@@ -27,6 +27,8 @@ pub struct PastRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
     pub rehearse: String,
+    /// As text: a page's numbers can't hold every seed exactly.
+    #[serde(serialize_with = "as_text")]
     pub seed: u64,
     pub passed: usize,
     pub failed: usize,
@@ -39,6 +41,10 @@ pub struct PastRun {
     /// It was a session, not `rehearse test`: its steps were a person's or an
     /// agent's, taken as they went, so it says nothing of whether flows pass.
     pub session: bool,
+}
+
+fn as_text<S: serde::Serializer>(n: &u64, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&n.to_string())
 }
 
 /// A step that neither always passes nor always fails.

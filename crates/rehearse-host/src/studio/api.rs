@@ -64,6 +64,11 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
             .and_then(|r| studio.bench.past_run(&r))
             .ok_or_else(|| problem(StatusCode::NOT_FOUND, "no such run")),
         "flaky" if is(&Method::GET) => Ok(studio.bench.flaky_steps()),
+        "show" if is(&Method::POST) => show(&studio, req).await,
+        "runs/pdf" if is(&Method::POST) => report_pdf(&studio, req).await,
+        "devices" if is(&Method::GET) => Ok(json!(studio.bench.devices().await)),
+        "devices/start" if is(&Method::POST) => start_device(&studio, req).await,
+        "devices/restore" if is(&Method::POST) => Ok(json!({ "said": studio.bench.restore_devices().await })),
         "ai/chat" if is(&Method::POST) => chat(&studio, req).await,
         "ai/agent" if is(&Method::POST) => set_goal(&studio, req).await,
         "ai/agent" if is(&Method::DELETE) => {
@@ -296,6 +301,8 @@ struct Run {
     /// A plan, in place of paths.
     #[serde(default)]
     plan: Option<String>,
+    #[serde(default)]
+    choices: super::Choices,
 }
 
 async fn run(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
@@ -305,7 +312,7 @@ async fn run(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
         (Some(p), true) => super::ToRun::Plan(p),
         (None, _) => super::ToRun::Flows(r.paths),
     };
-    studio.run(what).map_err(|e| problem(StatusCode::CONFLICT, e))?;
+    studio.run(what, r.choices).map_err(|e| problem(StatusCode::CONFLICT, e))?;
     Ok(json!({}))
 }
 
@@ -421,8 +428,52 @@ fn run_file(studio: &Studio, req: &Request<Incoming>) -> Reply {
     let (Some(run), Some(path)) = (query(req, "run"), query(req, "path")) else { return none() };
     let Some(bytes) = studio.bench.past_file(&run, &path).and_then(|f| std::fs::read(f).ok()) else { return none() };
     // Only as a picture or as text: never as something a browser would run.
-    let kind = if path.ends_with(".png") { "image/png" } else { "text/plain; charset=utf-8" };
+    let kind = if path.ends_with(".png") {
+        "image/png"
+    } else if path.ends_with(".mp4") {
+        "video/mp4"
+    } else {
+        "text/plain; charset=utf-8"
+    };
     bytes_of(kind, bytes.into())
+}
+
+#[derive(Deserialize)]
+struct Show {
+    /// A past run's folder; with none, `path` is a guide's.
+    #[serde(default)]
+    run: Option<String>,
+    #[serde(default)]
+    path: String,
+}
+
+async fn show(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let s: Show = body(req).await?;
+    studio.bench.show(s.run.as_deref(), &s.path).map_err(refused)?;
+    Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+struct OfRun {
+    run: String,
+}
+
+async fn report_pdf(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let r: OfRun = body(req).await?;
+    let path = studio.bench.report_pdf(&r.run).await.map_err(refused)?;
+    Ok(json!({ "path": path }))
+}
+
+#[derive(Deserialize)]
+struct StartDevice {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn start_device(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let d: StartDevice = body(req).await?;
+    let serial = studio.bench.start_device(d.name.as_deref()).await.map_err(refused)?;
+    Ok(json!({ "serial": serial }))
 }
 
 #[derive(Deserialize)]

@@ -379,6 +379,54 @@ pub fn result_sinks(dir: &Path) -> Result<Vec<Box<dyn Sink>>, String> {
     ])
 }
 
+/// What a run is asked for beside its flows: on the command line, or in Studio.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices {
+    /// Only flows with one of these tags; none: as the workspace says.
+    pub include_tags: Vec<String>,
+    /// No flows with any of these; none: as the workspace says.
+    pub exclude_tags: Vec<String>,
+    pub retries: Option<u32>,
+    /// all, failures or none.
+    pub screenshots: Option<String>,
+    pub seed: Option<u64>,
+    pub video: bool,
+    pub no_ai: bool,
+}
+
+impl Choices {
+    /// Into the workspace: which flows run, how often, and with which pictures.
+    pub fn settle(&self, ws: &mut Workspace) -> Result<(), String> {
+        if !self.include_tags.is_empty() {
+            ws.tags.include = self.include_tags.clone();
+        }
+        if !self.exclude_tags.is_empty() {
+            ws.tags.exclude = self.exclude_tags.clone();
+        }
+        if let Some(r) = self.retries {
+            ws.retries = r;
+        }
+        if let Some(s) = &self.screenshots {
+            ws.screenshots = match s.as_str() {
+                "all" => rehearse_flow::Screenshots::All,
+                "failures" => rehearse_flow::Screenshots::Failures,
+                "none" => rehearse_flow::Screenshots::None,
+                other => return Err(format!("--screenshots {other}: all, failures or none")),
+            };
+        }
+        Ok(())
+    }
+
+    /// Into the run's options.
+    pub fn apply(&self, options: &mut RunOptions) {
+        if let Some(seed) = self.seed {
+            options.seed = seed;
+        }
+        options.video = self.video;
+        options.no_ai = self.no_ai;
+    }
+}
+
 /// A run's options, with the environment variables the workspace allows.
 pub fn options(
     ws: Workspace,
@@ -429,4 +477,38 @@ pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[Fl
     }
     let kept = devices.into_iter().filter(|d| d.serial().is_none_or(|s| serials.iter().any(|x| x == s))).collect();
     Ok((kept, named))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_win_over_the_workspace_and_go_into_the_run() {
+        let mut ws = Workspace::from_yaml("tags: { include: [all] }\nretries: 0\n").unwrap();
+        let c = Choices {
+            include_tags: vec!["smoke".into()],
+            retries: Some(2),
+            screenshots: Some("none".into()),
+            seed: Some(7),
+            video: true,
+            no_ai: true,
+            ..Choices::default()
+        };
+        c.settle(&mut ws).unwrap();
+        assert_eq!(ws.tags.include, vec!["smoke".to_string()]);
+        assert!(ws.tags.exclude.is_empty());
+        assert_eq!(ws.retries, 2);
+        assert_eq!(ws.screenshots, rehearse_flow::Screenshots::None);
+        let mut o = RunOptions::new(ws.clone(), PathBuf::new());
+        c.apply(&mut o);
+        assert_eq!((o.seed, o.video, o.no_ai), (7, true, true));
+        // Nothing chosen leaves the workspace as it is.
+        let before = ws.clone();
+        Choices::default().settle(&mut ws).unwrap();
+        assert_eq!(ws, before);
+        let bad = Choices { screenshots: Some("some".into()), ..Choices::default() };
+        assert!(bad.settle(&mut ws).unwrap_err().contains("all, failures or none"));
+    }
 }

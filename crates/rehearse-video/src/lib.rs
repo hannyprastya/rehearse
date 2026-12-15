@@ -333,8 +333,34 @@ async fn debugging_address(profile: &Path) -> Result<String, String> {
     Err("the browser did not open its debugging port".into())
 }
 
-/// A page of our own in the browser, sized, loaded and ready.
-async fn open(profile: &Path, page: &Path, r: Render) -> Result<Page, String> {
+/// Prints the page at `page` to a PDF at `out`, with the browser at `browser`:
+/// once it and its pictures have loaded, with its backgrounds, at the page size
+/// its CSS asks for (else Letter or A4, as the browser's). Gives its size in bytes.
+pub async fn pdf(browser: &Path, page: &Path, out: &Path) -> Result<u64, String> {
+    let r = Render { width: 1280, height: 1600, fps: 1, seconds: 0.0 };
+    let (page, out) = (page.to_path_buf(), out.to_path_buf());
+    with_browser(browser, r, move |profile| async move {
+        let mut p = attach(&profile).await?;
+        p.call("Page.navigate", json!({ "url": file_url(&page) })).await?;
+        let deadline = tokio::time::Instant::now() + LIMIT;
+        let loaded = "document.readyState === 'complete' && [...document.images].every(i => i.complete)";
+        while p.eval(loaded).await != Ok(Value::Bool(true)) {
+            if tokio::time::Instant::now() > deadline {
+                return Err(format!("{} did not load", page.display()));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let printed = p.call("Page.printToPDF", json!({ "printBackground": true, "preferCSSPageSize": true })).await?;
+        let data = printed.get("data").and_then(Value::as_str).ok_or("the browser printed nothing")?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+        std::fs::write(&out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+        Ok(bytes.len() as u64)
+    })
+    .await
+}
+
+/// A blank page of our own in the browser.
+async fn attach(profile: &Path) -> Result<Page, String> {
     let address = debugging_address(profile).await?;
     let (mut socket, _) = tokio_tungstenite::connect_async(address.as_str()).await.map_err(|e| e.to_string())?;
     let mut next = 1;
@@ -348,7 +374,12 @@ async fn open(profile: &Path, page: &Path, r: Render) -> Result<Page, String> {
     socket.send(Message::text(attach.to_string())).await.map_err(|e| e.to_string())?;
     let attached = answer(&mut socket, next, "Target.attachToTarget").await?;
     let session = attached.get("sessionId").and_then(Value::as_str).ok_or("no session")?.to_string();
-    let mut p = Page { socket, session, next };
+    Ok(Page { socket, session, next })
+}
+
+/// A page of our own in the browser, sized, loaded and ready.
+async fn open(profile: &Path, page: &Path, r: Render) -> Result<Page, String> {
+    let mut p = attach(profile).await?;
     p.call(
         "Emulation.setDeviceMetricsOverride",
         json!({ "width": r.width, "height": r.height, "deviceScaleFactor": 1, "mobile": false }),

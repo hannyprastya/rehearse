@@ -7,6 +7,7 @@ import type { WorkspaceEdit } from "../useWorkspace";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
+import { DevicesCard } from "./DevicesCard";
 import { YamlEditor } from "./YamlEditor";
 
 /** What each setting is for, and one to start from: those used most, first. */
@@ -177,35 +178,38 @@ export function SettingsView({ workspace, studio, dark, onRestart, onNewEnvironm
           )}
         </Card>
 
-        <Card className="flex flex-col overflow-hidden">
-          <CardHeader className="shrink-0">
-            <CardTitle>Settings for this file</CardTitle>
-          </CardHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            {settings.map((s) => {
-              const there = hasKey(text, s.name);
-              return (
-                <Button
-                  key={s.name}
-                  variant="ghost"
-                  onClick={() => pick(s.name)}
-                  title={there ? "Go to it" : "Add it, with an example to change"}
-                  className="h-auto w-full items-start justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal"
-                >
-                  {there ? (
-                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                  ) : (
-                    <Plus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0">
-                    <span className="block font-mono text-sm">{s.name}</span>
-                    <span className="block text-xs text-muted-foreground">{KNOWN[s.name]?.what ?? s.detail}</span>
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
-        </Card>
+        <div className="flex min-h-0 flex-col gap-3">
+          <DevicesCard studio={studio} />
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <CardHeader className="shrink-0">
+              <CardTitle>Settings for this file</CardTitle>
+            </CardHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              {settings.map((s) => {
+                const there = hasKey(text, s.name);
+                return (
+                  <Button
+                    key={s.name}
+                    variant="ghost"
+                    onClick={() => pick(s.name)}
+                    title={there ? "Go to it" : "Add it, with an example to change"}
+                    className="h-auto w-full items-start justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal"
+                  >
+                    {there ? (
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    ) : (
+                      <Plus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block font-mono text-sm">{s.name}</span>
+                      <span className="block text-xs text-muted-foreground">{KNOWN[s.name]?.what ?? s.detail}</span>
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );
