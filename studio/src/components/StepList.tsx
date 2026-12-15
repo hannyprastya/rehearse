@@ -1,17 +1,22 @@
 import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, FolderInput, GripVertical, Pencil, Play, Plus, SkipForward, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, FolderInput, GripVertical, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
-import { AddStep } from "./AddStep";
 import { ShareSteps } from "./Dialogs";
 import { StepForm } from "./StepForm";
 import { Button } from "./ui/button";
+
+/** Split a step's first line into its verb (e.g. `tap`) and its rest for cleaner scanning. */
+function splitStep(text: string): { verb: string | null; rest: string } {
+  const flat = text.replace(/\s*\n\s*/g, "  ").trim();
+  const m = flat.match(/^([a-zA-Z][\w-]*):\s*(.*)$/);
+  return m ? { verb: m[1], rest: m[2] } : { verb: null, rest: flat };
+}
 
 /** The flow's steps, to run, move and change with no YAML. */
 export function StepList({ studio }: { studio: Studio }) {
   const { steps, results, chosen, busy } = studio;
   const [editing, setEditing] = useState<number | null>(null);
-  const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -30,8 +35,8 @@ export function StepList({ studio }: { studio: Studio }) {
   }
 
   return (
-    <div className="flex max-h-[48%] shrink-0 flex-col border-t border-border bg-muted/30">
-      <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2 py-1">
+    <div className="flex min-h-0 flex-1 flex-col bg-muted/20">
+      <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2.5 py-1">
         {chosen ? (
           <div className="flex min-w-0 items-center gap-0.5">
             <span className="mr-1 truncate text-xs text-muted-foreground">
@@ -62,15 +67,10 @@ export function StepList({ studio }: { studio: Studio }) {
           </div>
         ) : (
           <span className="truncate text-xs text-muted-foreground">
-            {steps.length === 0 ? "No steps yet" : `${steps.length} step${steps.length === 1 ? "" : "s"}. Click one to change it`}
+            {steps.length === 0 ? "No steps yet" : `${steps.length} step${steps.length === 1 ? "" : "s"}. Click to edit, drag to reorder`}
           </span>
         )}
-        <Button variant="outline" size="xs" disabled={studio.path === null} onClick={() => setAdding((a) => !a)}>
-          <Plus className="h-3 w-3" /> Step
-        </Button>
       </div>
-
-      {adding && <AddStep studio={studio} onClose={() => setAdding(false)} />}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {steps.length === 0 && (
@@ -79,6 +79,7 @@ export function StepList({ studio }: { studio: Studio }) {
         {steps.map((s) => {
           const r = results[s.index]?.text === s.text ? results[s.index] : undefined;
           const isChosen = chosen !== null && chosen.from <= s.index && s.index <= chosen.to;
+          const { verb, rest } = splitStep(s.text);
           return (
             <div key={s.index}>
               <div
@@ -107,7 +108,7 @@ export function StepList({ studio }: { studio: Studio }) {
                   setEditing(s.index);
                 }}
                 className={cn(
-                  "group cursor-pointer select-none rounded-md px-1.5 py-0.5 hover:bg-accent",
+                  "group cursor-pointer select-none rounded-md px-1.5 py-1 hover:bg-accent",
                   isChosen && "bg-accent ring-1 ring-ring/50",
                   over === s.index && dragged !== null && dragged !== s.index && "ring-2 ring-indigo-500",
                 )}
@@ -126,8 +127,13 @@ export function StepList({ studio }: { studio: Studio }) {
                       )}
                     />
                     <span className="w-5 shrink-0 text-right text-muted-foreground">{s.index + 1}</span>
-                    <span className="truncate" title={s.text}>
-                      {s.text.replace(/\s*\n\s*/g, "  ")}
+                    {verb && (
+                      <span className="shrink-0 rounded bg-blue-500/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                        {verb}
+                      </span>
+                    )}
+                    <span className="truncate text-foreground/90" title={s.text}>
+                      {rest}
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>

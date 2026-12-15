@@ -99,8 +99,17 @@ pub(crate) struct FlowRun<'r> {
     pub http: Option<reqwest::Client>,
     /// Accounts signed in this flow, by name.
     pub signed_in: BTreeMap<String, crate::steps::http::Auth>,
-    /// The app last brought to the front (or started) on each device, by the device's name.
-    pub front: BTreeMap<String, String>,
+    /// What is in front on each device, by the device's name.
+    pub front: BTreeMap<String, Front>,
+}
+
+/// What is in front on a device: the person, and for each person the app they see when they are.
+#[derive(Debug, Clone, Default)]
+pub struct Front {
+    /// The app's `user:`; none for the device's first user.
+    pub user: Option<String>,
+    /// The app last brought to the front (or started), by its person.
+    pub apps: BTreeMap<Option<String>, String>,
 }
 
 impl std::fmt::Debug for FlowRun<'_> {
@@ -267,6 +276,18 @@ impl FlowRun<'_> {
 
     /// Readies each device as the flow's `devices:` says: its screen lock.
     async fn prepare_devices(&mut self) -> Result<(), Failure> {
+        // The people first: a device's lock is then each one's.
+        if let Some(p) = &self.placement {
+            for (place, device) in &p.devices {
+                let mut names: Vec<String> =
+                    p.apps.iter().filter(|(_, d)| *d == place).filter_map(|(a, _)| self.user_of(a)).collect();
+                names.sort();
+                names.dedup();
+                if !names.is_empty() {
+                    device.prepare_users(&names).await.map_err(|e| fail(ErrorCode::SetupFailed, e.0))?;
+                }
+            }
+        }
         for (name, spec) in &self.flow.devices {
             let Some(device) = self.named_device(name) else { continue };
             if let Some(pin) = &spec.pin {
@@ -531,7 +552,10 @@ impl FlowRun<'_> {
     }
 
     async fn launch_apps(&mut self) -> Result<(), Failure> {
-        for (name, spec) in self.specs.clone() {
+        // One person's apps after another's, so a device changes hands once for each.
+        let mut specs: Vec<(String, AppSpec)> = self.specs.clone().into_iter().collect();
+        specs.sort_by(|(_, a), (_, b)| a.user.cmp(&b.user));
+        for (name, spec) in specs {
             let args = self.resolve_all(&spec.args)?;
             self.first_args.insert(name.clone(), args.clone());
             let device = self.device_of(&name)?;
@@ -606,8 +630,21 @@ impl FlowRun<'_> {
         let events = driver.events();
         self.apps.insert(name.to_string(), AppRun { driver, running, events, texts, last_tree: None, stopped: None });
         // What started last is in front, on its device.
-        self.front.insert(self.device_name_of(name), name.to_string());
+        self.now_in_front(name);
         Ok(())
+    }
+
+    /// Notes that an app is in front on its device, and its person with it.
+    pub(crate) fn now_in_front(&mut self, app: &str) {
+        let user = self.user_of(app);
+        let front = self.front.entry(self.device_name_of(app)).or_default();
+        front.user = user.clone();
+        front.apps.insert(user, app.to_string());
+    }
+
+    /// The person an app is run as, by name; none for the device's first user.
+    pub(crate) fn user_of(&self, app: &str) -> Option<String> {
+        self.specs.get(app).and_then(|s| s.user.clone())
     }
 
     /// Waits for an app's driver to dial in, noticing if the app ends first.

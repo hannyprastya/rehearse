@@ -195,6 +195,10 @@ pub struct AppSpec {
     /// Which device, by its name in `devices:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// Whose phone it is on, where one device stands for several people's: an Android user, by name,
+    /// made for the flow when the device has none. Without it, the device's first user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Keep the app's stored data from one flow to the next.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_state: bool,
@@ -302,6 +306,17 @@ impl AppSpec {
             _ => None,
         }
     }
+}
+
+/// Whether a name can be an Android user's here: a word, and not a number, which is how
+/// Android tells its users apart and differs from one device to the next.
+fn check_user(name: &str) -> Result<(), String> {
+    let word =
+        !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+    if !word || name.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("`user: {name}` is a name of letters, digits, `-` and `_`, such as `staff`, not a number"));
+    }
+    Ok(())
 }
 
 /// A device a flow names.
@@ -459,6 +474,15 @@ impl Flow {
                     return Err(format!("app `{name}` names device `{d}`, which `devices:` does not list"));
                 }
             }
+            if let Some(u) = &app.user {
+                check_user(u).map_err(|e| format!("app `{name}`: {e}"))?;
+                if app.android.is_none() {
+                    return Err(format!(
+                        "app `{name}`: `user: {u}` is an Android user, and the app has no `android` build: elsewhere, \
+                         two people are two apps, or two devices"
+                    ));
+                }
+            }
             app.check_data().map_err(|e| format!("app `{name}`: {e}"))?;
             for os in app.data.keys() {
                 if !["windows", "macos", "linux"].contains(&os.as_str()) {
@@ -466,6 +490,22 @@ impl Flow {
                         "app `{name}`: `data` is listed per desktop OS (windows, macos, linux), not `{os}`"
                     ));
                 }
+            }
+        }
+        // The same person's same app, twice on one phone, is one app.
+        let people: Vec<(&String, &AppSpec)> =
+            apps.iter().filter(|(_, a)| a.platforms() == ["android"]).map(|(n, a)| (n, *a)).collect();
+        for (i, (name, a)) in people.iter().enumerate() {
+            let same = |b: &AppSpec| {
+                a.device == b.device
+                    && a.user == b.user
+                    && a.android.as_ref().map(|x| &x.package) == b.android.as_ref().map(|x| &x.package)
+            };
+            if let Some((other, _)) = people[i + 1..].iter().find(|(_, b)| same(b)) {
+                return Err(format!(
+                    "apps `{name}` and `{other}` are the same package on one device for the same person: give one a \
+                     `user:` (another person's phone, on the same device), or a `device:` of its own"
+                ));
             }
         }
         for (i, s) in self.setup.iter().enumerate() {
@@ -490,7 +530,7 @@ impl Flow {
     }
 }
 
-/// Checks a step and those it holds; steps a `flow:` step holds take its `on:`.
+/// Checks a step and those it holds, which take its `on:` unless they name an app themselves.
 fn check_steps_under(
     step: &Step,
     n: usize,
@@ -500,8 +540,7 @@ fn check_steps_under(
     inherited: Option<&str>,
 ) -> Result<(), String> {
     check_step(step, n, where_, apps, multi, inherited)?;
-    let passes_on =
-        if matches!(step.kind, StepKind::FlowStep(_)) { step.on.as_deref().or(inherited) } else { inherited };
+    let passes_on = step.on.as_deref().or(inherited);
     for inner in step.kind.inner_steps() {
         check_steps_under(inner, n, where_, apps, multi, passes_on)?;
     }

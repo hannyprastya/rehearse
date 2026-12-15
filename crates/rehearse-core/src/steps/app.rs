@@ -89,6 +89,7 @@ pub(super) async fn open_link(run: &mut FlowRun<'_>, step: &Step, a: &OpenLink) 
     run.link_allowed(&link)?;
     let device = run.device_of(&name)?;
     device.open_link(&spec, &link).await.map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
+    run.now_in_front(&name);
     Ok(Done::default())
 }
 

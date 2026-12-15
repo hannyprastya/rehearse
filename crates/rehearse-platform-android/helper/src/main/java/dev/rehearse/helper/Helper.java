@@ -246,9 +246,25 @@ public class Helper extends Instrumentation {
         inject(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), x2, y2);
     }
 
+    /**
+     * What has the input focus, the keyboard's own keys aside: once a key was pressed rather than the
+     * screen touched, a button of the keyboard's can be focused in its window beside the field in the app's,
+     * and the system names either.
+     */
+    private AccessibilityNodeInfo focusedField() {
+        for (AccessibilityWindowInfo w : ui.getWindows()) {
+            AccessibilityNodeInfo root = w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD ? null : w.getRoot();
+            AccessibilityNodeInfo found = root == null ? null : root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (found != null && found.isEditable()) {
+                return found;
+            }
+        }
+        return ui.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+    }
+
     /** The focused field's text, set whole, or with `text` added at its end: any language. */
     private void setText(String text, boolean append) {
-        AccessibilityNodeInfo field = ui.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        AccessibilityNodeInfo field = focusedField();
         if (field == null) {
             throw new IllegalStateException("no field has the focus");
         }

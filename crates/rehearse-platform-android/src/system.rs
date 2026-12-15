@@ -121,6 +121,23 @@ impl SystemDriver {
         self.device.shell(&format!("input {line}")).await.map(|_| ()).map_err(err)
     }
 
+    /// Closes Android's dialog that an app "isn't responding" or "keeps stopping", when it is none of the
+    /// flow's, and says whether there was one: after a switch of users a busy device's launcher raises
+    /// either, over whatever the flow is doing. One about the flow's own app is the flow's to answer.
+    async fn close_dialog_in_the_way(&self, elements: &[Element]) -> bool {
+        const CLOSE: &str = "android:id/aerr_close";
+        let Some(close) = elements.iter().find(|e| e.id.as_deref() == Some(CLOSE)) else { return false };
+        let focus = self.device.shell("dumpsys window | grep mCurrentFocus || true").await.unwrap_or_default();
+        if !crate::trouble_showing(&focus).is_some_and(|p| self.device.in_the_way(&p)) {
+            return false;
+        }
+        if self.touch("tap", close.rect.center(), serde_json::json!({})).await.is_err() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        true
+    }
+
     /// Where a node from the last tree is, or a point given.
     fn place(&self, node: Option<NodeId>, point: Option<Point>) -> Result<Point, DriverError> {
         if let Some(p) = point {
@@ -146,7 +163,10 @@ impl Driver for SystemDriver {
 
     async fn tree(&self) -> Result<Tree, DriverError> {
         if let Some(h) = &self.helper {
-            let elements = elements_of(&h.call("tree", serde_json::json!({})).await.map_err(helper_failed)?);
+            let mut elements = elements_of(&h.call("tree", serde_json::json!({})).await.map_err(helper_failed)?);
+            if self.close_dialog_in_the_way(&elements).await {
+                elements = elements_of(&h.call("tree", serde_json::json!({})).await.map_err(helper_failed)?);
+            }
             *lock(&self.last) = elements.iter().map(|e| e.rect).collect();
             return Ok(Tree { elements, settled: false });
         }

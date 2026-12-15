@@ -2047,3 +2047,94 @@ async fn a_secret_kept_stays_one_and_is_no_models() {
     assert!(!s.for_model(None, Vec::new()).await.unwrap().elements.contains("9999"));
     s.stop().await;
 }
+
+// Two people on one phone: `user:`.
+
+const PEOPLE: &str = "name: People\ndevices: { phone: { pin: \"2580\" } }\napps:\n  owner: { android: { apk: a.apk, package: dev.x }, device: phone }\n  staff: { android: { apk: a.apk, package: dev.x }, device: phone, user: staff }\nsteps:\n";
+
+fn phone_with_system() -> (Engine, Arc<FakeDevice>) {
+    let hub = FakeHub::new();
+    let make = |_: &str| Some(FakeDriver::new(ContractApp::new()));
+    let system = FakeDriver::new(ContractApp::new());
+    let phone = Arc::new(FakeDevice::new("android", hub.clone(), make).with_system(system));
+    (Engine::new(hub, vec![phone.clone()]), phone)
+}
+
+#[tokio::test]
+async fn a_persons_app_is_brought_with_them_and_only_when_another_is_there() {
+    let (engine, phone) = phone_with_system();
+    let steps = "  - { on: staff, see: { id: pin } }\n  - { on: owner, see: { id: pin } }\n  - { on: owner, see: { id: signIn } }\n  - { on: staff, see: { id: pin } }\n";
+    let c = run_on(&engine, &format!("{PEOPLE}{steps}"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let log = phone.log();
+    let at = |what: &str| log.iter().position(|l| l == what).unwrap_or_else(|| panic!("{what}: {log:?}"));
+    assert!(at("users staff") < at("lock 2580"), "the people first, so that each has the lock: {log:?}");
+    assert!(at("launch owner") < at("launch staff"), "the first user's apps first: {log:?}");
+    let fronts: Vec<&String> = log.iter().filter(|l| l.starts_with("front") || l.starts_with("person")).collect();
+    // staff's app started last, so they were in front.
+    assert_eq!(fronts, ["front dev.x", "front dev.x of staff"], "{log:?}");
+}
+
+#[tokio::test]
+async fn a_system_step_is_done_in_its_persons_hands_and_leaves_their_screen_as_it_is() {
+    let (engine, phone) = phone_with_system();
+    // The prompt over the owner's app is answered, and their app is not started over it.
+    let steps = "  - { on: owner, system: { see: { id: pin } } }\n  - { on: owner, system: pin }\n  - { on: owner, see: { id: pin } }\n  - { on: staff, system: { see: { id: pin } }, when: { see: { id: pin } } }\n";
+    let c = run_on(&engine, &format!("{PEOPLE}{steps}"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let log: Vec<String> =
+        phone.log().into_iter().filter(|l| ["front", "person", "pin"].iter().any(|p| l.starts_with(p))).collect();
+    assert_eq!(log, ["person first", "pin 2580", "person staff"]);
+}
+
+#[tokio::test]
+async fn a_persons_app_is_started_and_linked_to_in_their_hands() {
+    let (engine, phone) = phone_with_system();
+    let steps = "  - { on: owner, openLink: \"x://1\" }\n  - { on: staff, launch: }\n  - { on: owner, stop: }\n  - { on: staff, see: { id: pin } }\n";
+    let c = run_on(&engine, &format!("{PEOPLE}{steps}"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let log = phone.log();
+    let from = log.iter().position(|l| l == "launch staff").unwrap() + 1;
+    let after: Vec<&str> = log[from..].iter().map(String::as_str).collect();
+    let wanted = ["person first", "link x://1", "person staff", "stop staff", "launch staff", "stop owner"];
+    assert_eq!(after[..6], wanted, "{log:?}");
+    assert!(!after.iter().any(|l| l.starts_with("front")), "stopping the owner's app brings no one: {after:?}");
+}
+
+#[tokio::test]
+async fn a_device_with_no_users_says_so_before_anything_starts() {
+    let (engine, desktop, _) = desktop_and_phone();
+    let yaml = "name: x\napp: { windows: a.exe, android: { apk: a.apk, package: dev.x }, user: staff }\nsteps:\n  - see: { id: pin }\n";
+    let mut opts = options();
+    opts.platform = Some("windows".into());
+    let c = run_on(&engine, yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    assert!(c.failure_message().contains("has no users"), "{}", c.failure_message());
+    assert!(!desktop.log().iter().any(|l| l.starts_with("launch")), "{:?}", desktop.log());
+}
+
+#[tokio::test]
+async fn a_condition_read_from_outside_looks_at_its_own_app() {
+    let (engine, phone) = phone_with_system();
+    let yaml = PEOPLE.replace("device: phone", "device: phone, driver: outside");
+    // staff is in front; the condition is about the owner's screen.
+    let steps = "  - { on: owner, wait: 1ms, when: { see: { id: pin } } }\n";
+    let c = run_on(&engine, &format!("{yaml}{steps}"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(phone.log().iter().any(|l| l == "front dev.x"), "{:?}", phone.log());
+}
+
+#[tokio::test]
+async fn steps_held_at_any_depth_take_the_calling_steps_app() {
+    let r = rig();
+    let dir = tempfile::tempdir().unwrap();
+    let steps = "steps:\n  - retry:\n      times: 1\n      steps:\n        - setText: { id: pin, to: \"1234\" }\n        - repeat:\n            times: 1\n            steps:\n              - tap: { id: signIn }\n  - retry: { times: 1, file: look.yaml }\n";
+    std::fs::write(dir.path().join("sign-in.yaml"), steps).unwrap();
+    std::fs::write(dir.path().join("look.yaml"), "steps:\n  - see: { text: Welcome back }\n").unwrap();
+    let two = "name: Two\napps:\n  a: { windows: a.exe }\n  b: { windows: b.exe }\nsteps:\n";
+    let yaml = format!(
+        "{two}  - {{ on: b, flow: sign-in.yaml }}\n  - on: a\n    retry: {{ times: 1, steps: [{{ see: {{ id: pin }} }}] }}\n"
+    );
+    let c = run(&r, &yaml, &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
