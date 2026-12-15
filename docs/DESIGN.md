@@ -621,6 +621,7 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **Sizes.** A web page (`driver: outside`) is shown as on a phone or a tablet by a `window:` step, so the flow replays in the size it was written in.
 - **Runs.** Flows, all or those chosen, run one after another as `rehearse test` runs them, as they are saved, after ending the session. They can be stopped, and their results are with the others.
 - **Plans.** Each of the workspace's plans has a Run button, with how many flows it would run (its tags and its environment's applied) and the environment it names. It runs as `rehearse test --plan` does: in its environment, else the one chosen in the page. One that can't run (its flows match nothing, its environment isn't there) says why, and its button is off. The workspace's flows that no plan runs are beside them as **Not in a plan**, with a Run button of their own, so none is forgotten.
+- **The flows** are a tree in the sidebar, by the workspace's plans (each plan's flows, then those in no plan) or by folder, as chosen; the folders every flow shares are shown once. Finding a flow keeps only those whose path holds what is typed, with their folders open.
 - **Files.** A flow can be renamed, duplicated and deleted, each asked first; never over another file, and a delete only of the version the page read.
 - **A new flow** takes its apps, devices, setup and variables from the one that is open.
 - **Beside them:** the tree, the log, the variables (secrets masked), and the model.

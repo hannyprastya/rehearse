@@ -5,6 +5,9 @@ import { writeStep } from "../flow/yaml";
 import { SYSTEM, type Studio } from "../useStudio";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 interface Kind {
   name: string;
@@ -70,18 +73,18 @@ export function AddStep({ studio, onClose }: { studio: Studio; onClose: () => vo
       onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
       <div className="flex items-center gap-2">
-        <select
-          aria-label="What the step does"
-          value={at}
-          onChange={(e) => pick(Number(e.target.value))}
-          className="h-7 min-w-0 flex-1 cursor-pointer rounded-md border border-input bg-card px-2 text-xs"
-        >
-          {kinds.map((k, i) => (
-            <option key={k.name} value={i}>
-              {k.name}
-            </option>
-          ))}
-        </select>
+        <Select value={String(at)} onValueChange={(v) => pick(Number(v))}>
+          <SelectTrigger aria-label="What the step does" className="h-7 min-w-0 flex-1 px-2">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {kinds.map((k, i) => (
+              <SelectItem key={k.name} value={String(i)}>
+                {k.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Button type="button" variant="ghost" size="icon" className="h-6 w-6" title="Close" onClick={onClose}>
           <X className="h-3.5 w-3.5" />
         </Button>
@@ -90,13 +93,13 @@ export function AddStep({ studio, onClose }: { studio: Studio; onClose: () => vo
         <Input autoFocus className="h-7 text-xs" placeholder={kind.asks} value={given} onChange={(e) => setGiven(e.target.value)} />
       )}
       {kind.among && (
-        <div className="flex gap-3">
+        <RadioGroup value={given || kind.among[0]} onValueChange={setGiven} className="flex gap-3">
           {kind.among.map((a) => (
-            <label key={a} className="flex cursor-pointer items-center gap-1.5">
-              <input type="radio" checked={(given || kind.among?.[0]) === a} onChange={() => setGiven(a)} /> {a}
-            </label>
+            <Label key={a} className="flex cursor-pointer items-center gap-1.5 font-normal">
+              <RadioGroupItem value={a} /> {a}
+            </Label>
           ))}
-        </div>
+        </RadioGroup>
       )}
       <div className="flex items-center justify-between gap-2">
         <code className="min-w-0 truncate font-mono text-muted-foreground">{ready && writeStep(make())}</code>

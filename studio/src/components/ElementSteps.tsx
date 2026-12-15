@@ -214,9 +214,9 @@ function SecretForm({
       </div>
       <div className="text-muted-foreground">
         The flow gets only <code className="font-mono">{`\${${name}}`}</code>. What you type stays in Studio's memory.{" "}
-        <button type="button" className="cursor-pointer underline" onClick={onPlain}>
+        <Button type="button" variant="link" className="text-xs font-normal text-inherit" onClick={onPlain}>
           It's no secret
-        </button>
+        </Button>
       </div>
     </form>
   );

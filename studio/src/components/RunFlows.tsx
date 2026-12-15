@@ -5,6 +5,8 @@ import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { Checkbox } from "./ui/checkbox";
+import { Label } from "./ui/label";
 
 /** Several flows run one after another, as `rehearse test` runs them: the workspace's plans, or flows picked here. */
 export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] }) {
@@ -107,14 +109,13 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
       {choosing && (
         <div className="mt-2 grid max-h-48 grid-cols-2 gap-x-4 overflow-y-auto">
           {flows.map((f) => (
-            <label key={f} className="flex min-w-0 cursor-pointer items-center gap-2 py-0.5 font-mono text-xs">
-              <input
-                type="checkbox"
+            <Label key={f} className="flex min-w-0 cursor-pointer items-center gap-2 py-0.5 font-mono text-xs font-normal">
+              <Checkbox
                 checked={!left.includes(f)}
-                onChange={(e) => setLeft((all) => (e.target.checked ? all.filter((x) => x !== f) : [...all, f]))}
+                onCheckedChange={(c) => setLeft((all) => (c === true ? all.filter((x) => x !== f) : [...all, f]))}
               />
               <span className="truncate">{f}</span>
-            </label>
+            </Label>
           ))}
         </div>
       )}

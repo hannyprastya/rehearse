@@ -8,6 +8,8 @@ import { RunFlows } from "./RunFlows";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
+import { Checkbox } from "./ui/checkbox";
+import { Label } from "./ui/label";
 
 interface Props {
   client: StudioClient;
@@ -83,9 +85,9 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
               ? "No runs yet. `rehearse test` adds them here."
               : `${tests.length} run${tests.length === 1 ? "" : "s"}: ${passed} of ${all} flows passed (${Math.round((passed / all) * 100)}%).`}
         </span>
-        <label className="flex cursor-pointer items-center gap-1.5">
-          <input type="checkbox" checked={sessions} onChange={(e) => setSessions(e.target.checked)} /> Show sessions too
-        </label>
+        <Label className="flex cursor-pointer items-center gap-1.5 font-normal">
+          <Checkbox checked={sessions} onCheckedChange={(c) => setSessions(c === true)} /> Show sessions too
+        </Label>
       </div>
 
       <RunFlows studio={studio} flows={flows} />
@@ -97,12 +99,12 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
           </CardHeader>
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
             {shown.map((r) => (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
                 key={r.run}
                 onClick={() => setChosen(r.run)}
                 className={cn(
-                  "block w-full cursor-pointer rounded-lg border border-border p-2.5 text-left text-xs hover:bg-accent/60",
+                  "block h-auto w-full whitespace-normal rounded-lg border border-border p-2.5 text-left text-xs font-normal hover:bg-accent/60",
                   r.run === chosen && "border-foreground/30 bg-accent",
                 )}
               >
@@ -121,7 +123,7 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
                   {r.environment && `${r.environment}, `}
                   {r.platform}, {seconds(r.durationMs)}
                 </div>
-              </button>
+              </Button>
             ))}
             {flaky.length > 0 && <div className="pt-3 text-xs font-medium">Steps that pass only sometimes</div>}
             {flaky.map((f) => (
@@ -165,12 +167,12 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
                 )}
                 <div className="overflow-hidden rounded-lg border border-border">
                   {f.steps.map((s) => (
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
                       key={s.step.join(".")}
                       onClick={() => setStep(s)}
                       className={cn(
-                        "flex w-full cursor-pointer items-start gap-2 border-b border-border px-3 py-1.5 text-left font-mono text-xs last:border-0 hover:bg-accent/60",
+                        "h-auto w-full items-start justify-start gap-2 rounded-none border-b border-border px-3 py-1.5 text-left font-mono text-xs font-normal whitespace-normal last:border-0 hover:bg-accent/60",
                         step === s && "bg-accent",
                       )}
                     >
@@ -187,7 +189,7 @@ export function HistoryView({ client, studio, flows, onOpenFlow }: Props) {
                         {s.step.join(".")}. {s.text}
                       </span>
                       <span className="shrink-0 text-muted-foreground">{s.durationMs} ms</span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>

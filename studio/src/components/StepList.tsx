@@ -170,13 +170,13 @@ export function StepList({ studio }: { studio: Studio }) {
           );
         })}
         {chosen && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
             onClick={() => studio.choose(null)}
-            className="mt-1 w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent"
+            className="mt-1 h-auto w-full justify-start px-2 py-1 text-left text-xs font-normal whitespace-normal text-muted-foreground"
           >
             New steps go after step {chosen.to + 1}. Click here to add at the end again.
-          </button>
+          </Button>
         )}
       </div>
 
