@@ -23,19 +23,36 @@ pub fn is_workspace_name(name: &str) -> bool {
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    walk_to(dir, None, out)
+}
+
+/// The flow files under `dir`, `levels` deep at most (1: its own files only), or at any depth.
+fn walk_to(dir: &Path, levels: Option<usize>, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)?.filter_map(Result::ok).map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            if p.file_name().is_some_and(|n| SKIP.iter().any(|s| n == *s)) {
+            if p.file_name().is_some_and(|n| SKIP.iter().any(|s| n == *s)) || levels.is_some_and(|l| l <= 1) {
                 continue;
             }
-            walk(&p, out)?;
+            walk_to(&p, levels.map(|l| l - 1), out)?;
         } else if is_flow_file(&p) {
             out.push(p);
         }
     }
     Ok(())
+}
+
+/// Where a glob's files can be: the folder its leading plain parts name, and how many levels
+/// below it they may be (`None` past a `**`). So `tests/flows/*.yaml` reads one folder, and not
+/// a workspace's apps beside it.
+fn reach(glob: &str) -> (String, Option<usize>) {
+    let parts: Vec<&str> = glob.split('/').collect();
+    // A pattern with no wildcard names a file: its folder is the place.
+    let plain = parts.iter().position(|p| p.contains(['*', '?'])).unwrap_or(parts.len().saturating_sub(1));
+    let rest = &parts[plain..];
+    let levels = if rest.iter().any(|p| p.contains("**")) { None } else { Some(rest.len()) };
+    (parts[..plain].join("/"), levels)
 }
 
 /// A glob as a regular expression over `/`-separated relative paths:
@@ -65,12 +82,13 @@ pub fn glob_regex(pattern: &str) -> Result<Regex, String> {
 
 /// A pattern of the workspace's `flows` (or a plan's) as a glob: a folder that is there means
 /// every flow under it.
-fn pattern(p: &str, base: &Path) -> Result<Regex, String> {
+fn as_glob(p: &str, base: &Path) -> String {
+    let p = p.replace('\\', "/");
     let plain = p.trim_end_matches('/');
     if !plain.is_empty() && !plain.contains(['*', '?']) && base.join(plain).is_dir() {
-        return glob_regex(&format!("{plain}/**"));
+        return format!("{plain}/**");
     }
-    glob_regex(p)
+    p
 }
 
 /// The flow files: those given (folders walked), else the workspace's `flows`.
@@ -78,9 +96,23 @@ pub fn flow_files(given: &[PathBuf], ws: &Workspace, base: &Path) -> Result<Vec<
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     if given.is_empty() {
-        let patterns: Vec<Regex> = ws.flows.iter().map(|p| pattern(p, base)).collect::<Result<_, _>>()?;
+        let globs: Vec<String> = ws.flows.iter().map(|p| as_glob(p, base)).collect();
+        let patterns: Vec<Regex> = globs.iter().map(|g| glob_regex(g)).collect::<Result<_, _>>()?;
+        // Each pattern's own folder, walked only as deep as it reaches: a workspace's flows may sit
+        // beside apps of thousands of files, which reading every time would make Studio crawl.
         let mut all = Vec::new();
-        walk(base, &mut all).map_err(|e| format!("{}: {e}", base.display()))?;
+        for g in &globs {
+            let (folder, levels) = reach(g);
+            let at = base.join(&folder);
+            // Never above the workspace's folder, as walking from it never was.
+            let inside = Path::new(&folder).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+            if !inside || !at.is_dir() {
+                continue;
+            }
+            walk_to(&at, levels, &mut all).map_err(|e| format!("{}: {e}", at.display()))?;
+        }
+        all.sort();
+        all.dedup();
         for p in all {
             let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
             if patterns.iter().any(|r| r.is_match(&rel)) {
@@ -123,6 +155,46 @@ mod tests {
         let r = glob_regex("*.yaml").unwrap();
         assert!(r.is_match("a.yaml"));
         assert!(!r.is_match("x/a.yaml"));
+    }
+
+    #[test]
+    fn a_pattern_reaches_only_as_far_as_it_can_match() {
+        assert_eq!(reach("tests/flows/*.yaml"), ("tests/flows".into(), Some(1)));
+        assert_eq!(reach("flows/**/*.yaml"), ("flows".into(), None));
+        assert_eq!(reach("flows/a/*/b.yaml"), ("flows/a".into(), Some(2)));
+        assert_eq!(reach("**/*.yaml"), (String::new(), None));
+        assert_eq!(reach("*.yaml"), (String::new(), Some(1)));
+        assert_eq!(reach("flows/one.yaml"), ("flows".into(), Some(1)));
+        assert_eq!(reach("flows/login/**"), ("flows/login".into(), None));
+    }
+
+    #[test]
+    fn the_folders_beside_the_flows_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["tests/flows/a.yaml", "tests/flows/deep/b.yaml", "apps/x/c.yaml", "top.yaml"] {
+            let p = dir.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+        }
+        // A folder that can't be read would fail the walk: it isn't one this pattern reaches.
+        let names = |flows: &[&str]| {
+            let ws = Workspace { flows: flows.iter().map(|f| (*f).to_string()).collect(), ..Workspace::default() };
+            let found = flow_files(&[], &ws, dir.path()).unwrap();
+            found
+                .iter()
+                .map(|p| p.strip_prefix(dir.path()).unwrap().to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&["tests/flows/*.yaml"]), ["tests/flows/a.yaml"]);
+        assert_eq!(
+            names(&["tests/flows/**/*.yaml", "tests/flows/*.yaml"]),
+            ["tests/flows/a.yaml", "tests/flows/deep/b.yaml"]
+        );
+        assert_eq!(
+            names(&["**/*.yaml"]),
+            ["apps/x/c.yaml", "tests/flows/a.yaml", "tests/flows/deep/b.yaml", "top.yaml"]
+        );
+        assert_eq!(names(&["*.yaml", "../*.yaml"]), ["top.yaml"]);
     }
 
     #[test]

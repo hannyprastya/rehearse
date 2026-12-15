@@ -5,6 +5,8 @@ import { hasSelector, writeStep, type StepAt } from "../flow/yaml";
 import type { Studio } from "../useStudio";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Checkbox } from "./ui/checkbox";
+import { Label } from "./ui/label";
 
 type Path = Array<string | number>;
 
@@ -83,12 +85,12 @@ export function StepForm({ studio, step, onClose }: { studio: Studio; step: Step
         const label = WORDS[key] ?? key;
         const change = (v: Json) => setNow((s) => (s ? (put(s, f.at, v) as Step) : s));
         return (
-          <label key={f.at.join(".")} className="flex items-center gap-2">
+          <Label key={f.at.join(".")} className="flex items-center gap-2 text-xs font-normal">
             <span className="w-32 shrink-0 truncate text-muted-foreground" title={f.at.join(" › ")}>
               {label}
             </span>
             {typeof f.value === "boolean" ? (
-              <input type="checkbox" checked={f.value} onChange={(e) => change(e.target.checked)} />
+              <Checkbox checked={f.value} onCheckedChange={(c) => change(c === true)} />
             ) : (
               <Input
                 className="h-7 text-xs"
@@ -99,12 +101,12 @@ export function StepForm({ studio, step, onClose }: { studio: Studio; step: Step
                 }}
               />
             )}
-          </label>
+          </Label>
         );
       })}
       {now && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <label className="flex items-center gap-2">
+          <Label className="flex items-center gap-2 text-xs font-normal">
             <span className="text-muted-foreground">Wait at most</span>
             <Input
               className="h-7 w-20 text-xs"
@@ -112,11 +114,11 @@ export function StepForm({ studio, step, onClose }: { studio: Studio; step: Step
               value={typeof now.timeout === "string" ? now.timeout : ""}
               onChange={(e) => setNow({ ...now, timeout: e.target.value })}
             />
-          </label>
-          <label className="flex cursor-pointer items-center gap-1.5">
-            <input type="checkbox" checked={now.optional === true} onChange={(e) => setNow({ ...now, optional: e.target.checked })} />
+          </Label>
+          <Label className="flex cursor-pointer items-center gap-1.5 text-xs font-normal">
+            <Checkbox checked={now.optional === true} onCheckedChange={(c) => setNow({ ...now, optional: c === true })} />
             The flow goes on if it fails
-          </label>
+          </Label>
         </div>
       )}
       {problem && <div className="whitespace-pre-wrap text-rose-600 dark:text-rose-400">{problem}</div>}

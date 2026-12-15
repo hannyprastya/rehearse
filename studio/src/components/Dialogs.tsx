@@ -1,23 +1,31 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "./ui/button";
+import { DialogContent, DialogFooter, DialogTitle, Dialog as Shown } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 
 /** A dialog over the page, closed by Escape too. */
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement | null>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) d.showModal();
-  }, []);
   return (
-    <dialog
-      ref={ref}
-      onClose={onClose}
-      className="m-auto w-[28rem] max-w-[92vw] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl backdrop:bg-black/40"
-    >
-      <div className="mb-3 text-sm font-semibold">{title}</div>
-      {children}
-    </dialog>
+    <Shown open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle className="pr-6 text-sm">{title}</DialogTitle>
+        {children}
+      </DialogContent>
+    </Shown>
+  );
+}
+
+/** A field with its label above it, and what is wrong with it below. */
+function Field({ label, wrong, children }: { label: string; wrong?: string | false; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {children(id)}
+      {wrong && <div className="text-xs text-rose-600 dark:text-rose-400">{wrong}</div>}
+    </div>
   );
 }
 
@@ -56,24 +64,21 @@ export function NewFlow({
           if (ready) onCreate(name.trim(), file);
         }}
       >
-        <label className="block space-y-1">
-          <span>What it does</span>
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Sign in with a PIN" />
-        </label>
-        <label className="block space-y-1">
-          <span>Its file, in the workspace</span>
-          <Input className="font-mono" value={file} onChange={(e) => setOwn(e.target.value)} />
-          {taken && <span className="text-rose-600 dark:text-rose-400">That file exists already.</span>}
-        </label>
+        <Field label="What it does">
+          {(id) => <Input id={id} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Sign in with a PIN" />}
+        </Field>
+        <Field label="Its file, in the workspace" wrong={taken && "That file exists already."}>
+          {(id) => <Input id={id} className="font-mono" value={file} onChange={(e) => setOwn(e.target.value)} />}
+        </Field>
         <div className="text-muted-foreground">It takes its apps, devices, setup and variables from {from}.</div>
-        <div className="flex justify-end gap-2">
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" disabled={!ready}>
             Create
           </Button>
-        </div>
+        </DialogFooter>
       </form>
     </Dialog>
   );
@@ -83,14 +88,14 @@ export function LeaveUnsaved({ path, onClose, onLeave }: { path: string; onClose
   return (
     <Dialog title="Leave without saving?" onClose={onClose}>
       <div className="mb-4 text-xs text-muted-foreground">What you changed in {path} will be lost.</div>
-      <div className="flex justify-end gap-2">
+      <DialogFooter>
         <Button variant="outline" autoFocus onClick={onClose}>
           Stay
         </Button>
         <Button variant="destructive" onClick={onLeave}>
           Leave
         </Button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }
@@ -120,30 +125,27 @@ export function NewEnvironment({
           if (ready) onCreate(name, own ?? asked);
         }}
       >
-        <label className="block space-y-1">
-          <span>Its name</span>
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="stg" />
-          {there && <span className="text-xs text-rose-600 dark:text-rose-400">There is one of that name.</span>}
-        </label>
+        <Field label="Its name" wrong={there && "There is one of that name."}>
+          {(id) => <Input id={id} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="stg" />}
+        </Field>
         {own === null && (
-          <fieldset className="space-y-1">
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="radio" checked={!asked} onChange={() => setAsked(false)} /> In rehearse.yaml, with the rest
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="radio" checked={asked} onChange={() => setAsked(true)} /> In a file of its own, rehearse.
-              {name || "name"}.yaml
-            </label>
-          </fieldset>
+          <RadioGroup value={asked ? "own" : "shared"} onValueChange={(v) => setAsked(v === "own")} aria-label="Where it is written">
+            <Label className="flex cursor-pointer items-center gap-2 font-normal">
+              <RadioGroupItem value="shared" /> In rehearse.yaml, with the rest
+            </Label>
+            <Label className="flex cursor-pointer items-center gap-2 font-normal">
+              <RadioGroupItem value="own" /> In a file of its own, rehearse.{name || "name"}.yaml
+            </Label>
+          </RadioGroup>
         )}
-        <div className="flex justify-end gap-2">
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" disabled={!ready}>
             Continue
           </Button>
-        </div>
+        </DialogFooter>
       </form>
     </Dialog>
   );
@@ -155,12 +157,12 @@ export function SwitchWhileRunning({ name, onClose, onSwitch }: { name: string; 
       <div className="mb-4 text-sm text-muted-foreground">
         Steps are running. They stop where they are, and the app starts again in {name}.
       </div>
-      <div className="flex justify-end gap-2">
+      <DialogFooter>
         <Button variant="outline" autoFocus onClick={onClose}>
           Stay
         </Button>
         <Button onClick={onSwitch}>Switch</Button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }
@@ -195,23 +197,20 @@ export function ShareSteps({
         <div className="text-xs text-muted-foreground">
           They move to a file of their own. This flow calls it, and any other can: add it with “+ Step”.
         </div>
-        <label className="block space-y-1">
-          <span>What they do</span>
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Sign in" />
-        </label>
-        <label className="block space-y-1">
-          <span>Their file, in the workspace</span>
-          <Input className="font-mono" value={file} onChange={(e) => setOwn(e.target.value)} />
-          {there && <span className="text-xs text-rose-600 dark:text-rose-400">That file exists already.</span>}
-        </label>
-        <div className="flex justify-end gap-2">
+        <Field label="What they do">
+          {(id) => <Input id={id} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Sign in" />}
+        </Field>
+        <Field label="Their file, in the workspace" wrong={there && "That file exists already."}>
+          {(id) => <Input id={id} className="font-mono" value={file} onChange={(e) => setOwn(e.target.value)} />}
+        </Field>
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" disabled={!ready}>
             Share
           </Button>
-        </div>
+        </DialogFooter>
       </form>
     </Dialog>
   );
@@ -245,19 +244,17 @@ export function FilePath({
           if (ready) onDone(file);
         }}
       >
-        <label className="block space-y-1">
-          <span>Its file, in the workspace</span>
-          <Input autoFocus className="font-mono" value={file} onChange={(e) => setFile(e.target.value)} />
-          {there && <span className="text-xs text-rose-600 dark:text-rose-400">That file exists already.</span>}
-        </label>
-        <div className="flex justify-end gap-2">
+        <Field label="Its file, in the workspace" wrong={there && "That file exists already."}>
+          {(id) => <Input id={id} autoFocus className="font-mono" value={file} onChange={(e) => setFile(e.target.value)} />}
+        </Field>
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" disabled={!ready}>
             {button}
           </Button>
-        </div>
+        </DialogFooter>
       </form>
     </Dialog>
   );
@@ -269,14 +266,14 @@ export function DeleteFlow({ path, onClose, onDelete }: { path: string; onClose:
       <div className="mb-4 text-sm text-muted-foreground">
         The file is deleted from the disk, and Studio can't bring it back. Its past runs stay.
       </div>
-      <div className="flex justify-end gap-2">
+      <DialogFooter>
         <Button variant="outline" autoFocus onClick={onClose}>
           Keep it
         </Button>
         <Button variant="destructive" onClick={onDelete}>
           Delete
         </Button>
-      </div>
+      </DialogFooter>
     </Dialog>
   );
 }

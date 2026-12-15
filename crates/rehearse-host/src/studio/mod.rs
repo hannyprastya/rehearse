@@ -56,7 +56,12 @@ pub trait Bench: Send + Sync {
     fn plans(&self) -> Vec<PlanChoice>;
     /// What is wrong with a flow.
     fn check(&self, text: &str) -> Vec<Problem>;
-    /// Why `Run all` would not run a flow in the environment chosen, by its tags, when it would not.
+    /// Whether an app started from one flow's text serves the other's as well (see
+    /// `Flow::same_setup`); `None` when either can't be read.
+    fn same_setup(&self, _one: &str, _other: &str) -> Option<bool> {
+        None
+    }
+    /// Why `Run flow` would not run a flow in the environment chosen, by its tags, when it would not.
     fn leaves_out(&self, text: &str) -> Option<String>;
     /// The workspace's environments, as they are written now, and the one chosen.
     fn environments(&self) -> Environments;

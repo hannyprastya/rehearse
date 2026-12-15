@@ -83,6 +83,8 @@ export function useStudio(client: StudioClient) {
   const [problems, setProblems] = useState<Problem[]>([]);
   /** Why the flow would not run here, by its tags. */
   const [leftOut, setLeftOut] = useState<string | null>(null);
+  /** Whether the app running, started from another flow, serves the open one as it is. */
+  const [sameSetup, setSameSetup] = useState<boolean | null>(null);
   const [results, setResults] = useState<Record<number, StepResult>>({});
 
   /** The steps chosen in the list, from one to another: a new one goes after them. */
@@ -350,6 +352,7 @@ export function useStudio(client: StudioClient) {
             // The same problems are left be, so the marks in the editor stay where they moved to.
             setProblems((p) => (JSON.stringify(p) === JSON.stringify(c.problems) ? p : c.problems));
             setLeftOut(c.leftOut);
+            setSameSetup(c.sameSetup ?? null);
           },
           () => {},
         ),
@@ -769,6 +772,7 @@ export function useStudio(client: StudioClient) {
     steps,
     problems,
     leftOut,
+    sameSetup,
     results,
     environments: info?.environments ?? { all: [], chosen: null },
     plans: info?.plans ?? [],

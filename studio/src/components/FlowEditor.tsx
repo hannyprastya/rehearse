@@ -7,7 +7,6 @@ import {
 } from "@codemirror/autocomplete";
 import { FileCode2, ListOrdered, PanelBottomClose, Plus } from "lucide-react";
 import { scalar } from "../flow/yaml";
-import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { AddStep } from "./AddStep";
 import { StepList } from "./StepList";
@@ -15,6 +14,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
 import { YamlEditor, type StepGutterItem } from "./YamlEditor";
+import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
 /** What a verb's value looks like, for those most often typed by hand. */
 const SHAPES: Record<string, string> = {
@@ -140,30 +140,18 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
           {studio.dirty && <Badge variant="warning">Not saved</Badge>}
         </CardTitle>
         <div className="flex items-center gap-1.5">
-          <div className="inline-flex h-7 items-center rounded-md bg-muted p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setMode("yaml")}
-              className={cn(
-                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-sm px-2 font-medium transition-colors",
-                mode === "yaml" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              YAML
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("steps")}
-              className={cn(
-                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-sm px-2 font-medium transition-colors",
-                mode === "steps" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <ListOrdered className="h-3 w-3" />
-              Steps
-              {steps.length > 0 && <span className="text-[11px] opacity-60">{steps.length}</span>}
-            </button>
-          </div>
+          <Tabs value={mode} onValueChange={(m) => setMode(m as typeof mode)}>
+            <TabsList className="h-7">
+              <TabsTrigger value="yaml" className="h-6 px-2">
+                YAML
+              </TabsTrigger>
+              <TabsTrigger value="steps" className="h-6 gap-1 px-2">
+                <ListOrdered className="h-3 w-3" />
+                Steps
+                {steps.length > 0 && <span className="text-[11px] opacity-60">{steps.length}</span>}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
           <Button variant="outline" size="xs" disabled={studio.path === null} onClick={() => setAdding((a) => !a)}>
             <Plus className="h-3 w-3" /> Step
           </Button>

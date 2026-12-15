@@ -359,6 +359,12 @@ impl Bench for Desk {
         }
     }
 
+    fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
+        let ws = self.ws();
+        let read = |t: &str| Flow::from_yaml_in(startable(t).as_deref().unwrap_or(t), &ws).ok();
+        Some(read(one)?.same_setup(&read(other)?))
+    }
+
     fn leaves_out(&self, text: &str) -> Option<String> {
         // Its tags alone, so that a flow with a fault elsewhere is told of that and not of this.
         let flow: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).unwrap_or_default();
