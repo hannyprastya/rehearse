@@ -109,10 +109,13 @@ pub enum ToRun {
 
 /// One of the workspace's plans.
 #[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlanChoice {
     pub name: String,
-    /// Its flows, by their paths, before their tags are read.
+    /// The flows its button would run, by their paths: those its tags, and its environment's, let run.
     pub flows: Vec<String>,
+    /// What those tags leave out, a line each.
+    pub left_out: Vec<String>,
     /// The environment it runs in, when it names one.
     pub environment: Option<String>,
     /// What is wrong with it, when it can't run.

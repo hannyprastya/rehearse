@@ -301,21 +301,19 @@ impl Bench for Desk {
 
     fn plans(&self) -> Vec<PlanChoice> {
         let ws = self.written().unwrap_or_else(|_| lock(&self.read).clone());
-        let shown = |f: &PathBuf| f.strip_prefix(&self.base).unwrap_or(f).to_string_lossy().replace('\\', "/");
         ws.plans
             .iter()
             .map(|(name, plan)| {
-                let found = ws.clone().with_plan(name).and_then(|p| find::flow_files(&[], &p, &self.base));
-                let mut problem = found.as_ref().err().cloned();
-                if let Some(e) = &plan.environment {
-                    problem = problem.or_else(|| ws.pick_environment(Some(e)).err());
-                }
-                PlanChoice {
-                    name: name.clone(),
-                    flows: found.unwrap_or_default().iter().map(shown).collect(),
-                    environment: plan.environment.clone(),
-                    problem,
-                }
+                // What its button would run: its flows, as its tags and its environment's let them.
+                let found = self.planned(name).and_then(|p| prep::flows(&[], &p, &self.base));
+                let (flows, left_out, problem) = match found {
+                    Ok(f) => {
+                        let said = f.said();
+                        (f.flows.into_iter().map(|f| f.file).collect(), said, None)
+                    }
+                    Err(e) => (Vec::new(), Vec::new(), Some(e)),
+                };
+                PlanChoice { name: name.clone(), flows, left_out, environment: plan.environment.clone(), problem }
             })
             .collect()
     }

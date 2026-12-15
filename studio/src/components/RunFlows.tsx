@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Play, Square } from "lucide-react";
+import { notInAPlan } from "../lib/plans";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { Button } from "./ui/button";
@@ -13,6 +14,8 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
   const picked = flows.filter((f) => !left.includes(f));
   const on = studio.environments.chosen;
   const idle = !studio.busy && !batch?.running;
+  /** Flows no plan runs: easy to forget, since no plan's button reaches them. */
+  const others = notInAPlan(flows, plans);
 
   return (
     <Card className="shrink-0 p-3 text-sm">
@@ -25,7 +28,7 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
                 "flex min-w-0 items-center gap-2 rounded-md border border-border px-2 py-1",
                 batch?.running && batch.plan === p.name && "border-indigo-500",
               )}
-              title={p.problem ?? p.flows.join("\n")}
+              title={p.problem ?? [...p.flows, ...(p.leftOut ?? [])].join("\n")}
             >
               <span className="font-medium">{p.name}</span>
               <span className="text-xs text-muted-foreground">
@@ -47,6 +50,29 @@ export function RunFlows({ studio, flows }: { studio: Studio; flows: string[] })
               </Button>
             </div>
           ))}
+          {others.length > 0 && (
+            <div
+              className="flex min-w-0 items-center gap-2 rounded-md border border-dashed border-border px-2 py-1"
+              title={`Flows no plan runs:\n${others.join("\n")}`}
+            >
+              <span className="font-medium text-muted-foreground">Not in a plan</span>
+              <span className="text-xs text-muted-foreground">
+                {others.length} flow{others.length === 1 ? "" : "s"}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!idle}
+                onClick={() => {
+                  setChoosing(false);
+                  studio.runFlows(others);
+                }}
+                title="Runs the flows no plan runs, as saved, each from a fresh start"
+              >
+                <Play className="h-3 w-3" /> Run
+              </Button>
+            </div>
+          )}
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">

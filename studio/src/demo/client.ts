@@ -61,7 +61,7 @@ export function demoClient(): StudioClient {
         shared: [],
         running: false,
         environments: { all: ["dev", "stg"].map((name) => ({ name, agents: true, file: null })), chosen: environment },
-        plans: [{ name: "smoke", flows: i.flows, environment: null, problem: null }],
+        plans: [{ name: "smoke", flows: i.flows.slice(0, 1), environment: null, problem: null }],
         session: on ? { state: "running", flow: i.activeFlow, apps: ["till"], platform: "android", environment, agents: true } : { state: "none" },
         ai: { provider: "demo", model: "made-up answers", problem: null, busy: false },
       };
