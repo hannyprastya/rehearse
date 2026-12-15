@@ -324,16 +324,22 @@ function Desk({ client }: { client: StudioClient }) {
                     title={
                       studio.isShared
                         ? "Shared steps run in a flow that calls them"
-                        : (studio.leftOut ?? "Start afresh, and run every step")
+                        : (studio.leftOut ?? "Start the app afresh, and run every step of this flow")
                     }
                   >
-                    <Play className="h-3 w-3" /> Run all
+                    <Play className="h-3 w-3" /> Run flow
                   </Button>
                 )}
-                <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh, and run no steps">
-                  <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart" : "Start"}
+                <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh with this flow's setup, and run no steps: to try steps by hand">
+                  <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart app" : "Start app"}
                 </Button>
-                <Button variant="outline" size="sm" disabled={!studio.dirty} onClick={studio.save}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!studio.dirty}
+                  onClick={studio.save}
+                  title={studio.dirty ? "Write this flow to its file" : "Nothing changed since it was saved"}
+                >
                   <Save className="h-3 w-3" /> Save
                 </Button>
                 <Separator orientation="vertical" className="mx-1 h-4" />
