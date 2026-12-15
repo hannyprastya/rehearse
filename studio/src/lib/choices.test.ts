@@ -41,6 +41,7 @@ describe("run choices", () => {
       "rehearse guide --format pdf --all-steps",
     );
     expect(commandLine({ guide: { format: "md" } }, {})).toBe("rehearse guide");
+    expect(commandLine({ seed: "7" }, { flows: ["flows/login.yaml"] })).toBe("rehearse test --seed 7 flows/login.yaml");
   });
 
   it("reads tags written either way", () => {

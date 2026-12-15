@@ -31,6 +31,7 @@ import {
 import { connect, type StudioClient } from "./api/client";
 import { DeleteFlow, FilePath, LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhileRunning } from "./components/Dialogs";
 import { FlowEditor } from "./components/FlowEditor";
+import { FlowMenu } from "./components/FlowMenu";
 import { FlowTree } from "./components/FlowTree";
 import { HistoryView } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
@@ -329,6 +330,9 @@ function Desk({ client }: { client: StudioClient }) {
                   >
                     <Play className="h-3 w-3" /> Run flow
                   </Button>
+                )}
+                {path !== null && !studio.runInProgress && (
+                  <FlowMenu studio={studio} path={path} onStarted={() => setView("runs")} />
                 )}
                 <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh with this flow's setup, and run no steps: to try steps by hand">
                   <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart app" : "Start app"}

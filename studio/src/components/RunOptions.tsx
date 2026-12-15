@@ -182,10 +182,13 @@ export interface GuideSource {
 /** `rehearse guide`: the flows run, and those that pass write their guide. */
 export function MakeGuide({
   sources,
+  note,
   onMake,
   onClose,
 }: {
   sources: GuideSource[];
+  /** Said above the choices, such as that the flow runs as saved. */
+  note?: string;
   onMake: (source: GuideSource, guide: GuideChoice) => void;
   onClose: () => void;
 }) {
@@ -213,22 +216,29 @@ export function MakeGuide({
           The flows run, and each that passes writes its guide into the workspace's guides folder, from its steps with
           `say:`. As `rehearse guide`.
         </div>
-        <Field label="From">
-          {(id) => (
-            <Select value={from} onValueChange={setFrom}>
-              <SelectTrigger id={id} className="h-8">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {sources.map((s) => (
-                  <SelectItem key={s.key} value={s.key}>
-                    {s.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </Field>
+        {note && <div className="text-amber-700 dark:text-amber-300">{note}</div>}
+        {sources.length === 1 ? (
+          <div>
+            From <span className="font-mono">{sources[0].label}</span>
+          </div>
+        ) : (
+          <Field label="From">
+            {(id) => (
+              <Select value={from} onValueChange={setFrom}>
+                <SelectTrigger id={id} className="h-8">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {sources.map((s) => (
+                    <SelectItem key={s.key} value={s.key}>
+                      {s.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+        )}
         <Field label="As">
           {(id) => (
             <Select value={format} onValueChange={(v) => setFormat(v as GuideFormat)}>
