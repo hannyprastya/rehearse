@@ -83,8 +83,8 @@ export function useStudio(client: StudioClient) {
   const [problems, setProblems] = useState<Problem[]>([]);
   /** Why the flow would not run here, by its tags. */
   const [leftOut, setLeftOut] = useState<string | null>(null);
-  /** Why the app running must start again for the open flow, when it can't take that flow on. */
-  const [mustRestart, setMustRestart] = useState<string | null>(null);
+  /** Whether the app running, started from another flow, serves the open one as it is. */
+  const [sameSetup, setSameSetup] = useState<boolean | null>(null);
   const [results, setResults] = useState<Record<number, StepResult>>({});
 
   /** The steps chosen in the list, from one to another: a new one goes after them. */
@@ -117,25 +117,6 @@ export function useStudio(client: StudioClient) {
   const session: SessionState = info?.session ?? { state: "none" };
   const running = session.state === "running";
   const dirty = path !== null && (yaml !== saved.yaml || saved.version === null);
-
-  // Another flow opened while the app runs: the app takes on its variables and start page, as it
-  // is, and starts again only where that flow needs other apps or setup, which is said.
-  const sessionFlow = session.state === "running" ? session.flow : null;
-  useEffect(() => {
-    setMustRestart(null);
-    if (sessionFlow === null || path === null || sessionFlow === path) return;
-    let current = true;
-    client.adoptFlow(path, now.current.yaml).then(
-      // Its variables are the open flow's now.
-      () => client.vars().then(setVars, () => {}),
-      (e: unknown) => {
-        if (current) setMustRestart(e instanceof Error ? e.message : String(e));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, path, sessionFlow]);
   const steps = useMemo(() => stepsOf(yaml), [yaml]);
 
   const fail = useCallback((e: unknown) => {
@@ -368,6 +349,7 @@ export function useStudio(client: StudioClient) {
             // The same problems are left be, so the marks in the editor stay where they moved to.
             setProblems((p) => (JSON.stringify(p) === JSON.stringify(c.problems) ? p : c.problems));
             setLeftOut(c.leftOut);
+            setSameSetup(c.sameSetup ?? null);
           },
           () => {},
         ),
@@ -787,7 +769,7 @@ export function useStudio(client: StudioClient) {
     steps,
     problems,
     leftOut,
-    mustRestart,
+    sameSetup,
     results,
     environments: info?.environments ?? { all: [], chosen: null },
     plans: info?.plans ?? [],

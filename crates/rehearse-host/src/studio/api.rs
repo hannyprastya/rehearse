@@ -57,7 +57,6 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "workspace" if is(&Method::PUT) => save_workspace(&studio, req).await,
         "workspace/check" if is(&Method::POST) => check_workspace(&studio, req).await,
         "session" if is(&Method::POST) => start(&studio, req).await,
-        "session/adopt" if is(&Method::POST) => adopt(&studio, req).await,
         "session" if is(&Method::DELETE) => end(&studio).await,
         "step" if is(&Method::POST) => step(&studio, req).await,
         "runs" if is(&Method::GET) => Ok(studio.bench.past_runs()),
@@ -317,7 +316,15 @@ struct Text {
 
 async fn check(studio: &Studio, req: Request<Incoming>) -> Answer {
     let t: Text = body(req).await?;
-    Ok(json!({ "problems": studio.bench.check(&t.yaml), "leftOut": studio.bench.leaves_out(&t.yaml) }))
+    // With the app started from another flow: whether it serves this one as it is.
+    let started = match studio.state() {
+        State::Running { flow, .. } => studio.bench.read(&flow).ok().flatten(),
+        _ => None,
+    };
+    let same = started.and_then(|s| studio.bench.same_setup(&s, &t.yaml));
+    Ok(
+        json!({ "problems": studio.bench.check(&t.yaml), "leftOut": studio.bench.leaves_out(&t.yaml), "sameSetup": same }),
+    )
 }
 
 #[derive(Deserialize)]
@@ -341,26 +348,6 @@ async fn start(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
     let studio = studio.clone();
     match tokio::spawn(async move { studio.start(s.path, s.yaml).await }).await {
         Ok(Ok(())) => Ok(json!({})),
-        Ok(Err(f)) => Err(failed(&f)),
-        Err(e) => Err(problem(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
-    }
-}
-
-#[derive(Deserialize)]
-struct Adopt {
-    path: String,
-    yaml: String,
-}
-
-/// The running app takes on the flow just opened, or says why it must start again for it.
-async fn adopt(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
-    let a: Adopt = body(req).await?;
-    if studio.runs() {
-        return Err(refused("flows are being run: stop them first"));
-    }
-    let studio = studio.clone();
-    match tokio::spawn(async move { studio.adopt(a.path, a.yaml).await }).await {
-        Ok(Ok(adopted)) => Ok(json!(adopted)),
         Ok(Err(f)) => Err(failed(&f)),
         Err(e) => Err(problem(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
     }

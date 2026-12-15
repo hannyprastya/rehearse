@@ -359,11 +359,10 @@ impl Bench for Desk {
         }
     }
 
-    fn source(&self, path: &str, text: &str) -> Result<rehearse_core::FlowSource, Failure> {
-        let fault = |code: ErrorCode, message: String| Failure { code, message, nearest: Vec::new() };
-        let ws = self.now().map_err(|e| fault(ErrorCode::SetupFailed, e))?;
-        prep::read_flow(path, startable(text).as_deref().unwrap_or(text), &ws, &self.base)
-            .map_err(|e| fault(ErrorCode::BadFlow, e.join("\n")))
+    fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
+        let ws = self.ws();
+        let read = |t: &str| Flow::from_yaml_in(startable(t).as_deref().unwrap_or(t), &ws).ok();
+        Some(read(one)?.same_setup(&read(other)?))
     }
 
     fn leaves_out(&self, text: &str) -> Option<String> {

@@ -1,6 +1,6 @@
 //! A flow, from its first line to the end that puts everything back.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -101,51 +101,6 @@ pub(crate) struct FlowRun<'r> {
     pub signed_in: BTreeMap<String, crate::steps::http::Auth>,
     /// What is in front on each device, by the device's name.
     pub front: BTreeMap<String, Front>,
-    /// The variables the flow's own `vars:` set, which a session that takes on another flow puts back.
-    pub own_vars: Vec<String>,
-}
-
-/// What a session changed to take on another flow.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
-pub struct Adopted {
-    /// The variables it set from that flow's `vars:`.
-    pub vars: Vec<String>,
-    /// The apps whose page went to that flow's start address.
-    pub moved: Vec<String>,
-}
-
-/// Why an app started for `running` can't serve `other`, when it can't: it would need other apps,
-/// devices, setup, accounts or ports. A web page driven from outside may start at another address,
-/// since the page can be sent there.
-pub(crate) fn needs_restart(running: &Flow, other: &Flow) -> Option<String> {
-    let apps = |f: &Flow| f.all_apps().into_keys().collect::<Vec<_>>();
-    if apps(running) != apps(other) {
-        return Some(format!("its apps are {}, not {}", apps(other).join(", "), apps(running).join(", ")));
-    }
-    let movable = |a: &AppSpec| {
-        let mut a = a.clone();
-        if a.driver == rehearse_flow::AppDriver::Outside && a.web.is_some() {
-            a.web = None;
-        }
-        a
-    };
-    let theirs = other.all_apps();
-    for (name, spec) in running.all_apps() {
-        if theirs.get(&name).map(|o| movable(o) != movable(spec)).unwrap_or(true) {
-            return Some(format!("its app `{name}` is another build, or started another way"));
-        }
-    }
-    for (what, same) in [
-        ("devices", running.devices == other.devices),
-        ("setup", running.setup == other.setup),
-        ("accounts", running.accounts == other.accounts),
-        ("reverse ports", running.reverse == other.reverse),
-    ] {
-        if !same {
-            return Some(format!("its {what} differ"));
-        }
-    }
-    None
 }
 
 /// What is in front on a device: the person, and for each person the app they see when they are.
@@ -279,7 +234,6 @@ impl<'r> FlowRun<'r> {
             app_error: None,
             refs: crate::view::Refs::default(),
             captured: Vec::new(),
-            own_vars: Vec::new(),
             calling: Vec::new(),
             permissions: BTreeMap::new(),
             http: None,
@@ -457,11 +411,10 @@ impl FlowRun<'_> {
         Ok(())
     }
 
-    /// Refuses, for a flow not from a file where commands may not run, a variable the workspace's
-    /// own text uses: what its apps and setup are made of.
-    fn own_vars_allowed(&self, flow: &Flow) -> Result<(), Failure> {
+    fn set_variables(&mut self, file: &str) -> Result<(), Failure> {
+        let bad = |e: String| fail(ErrorCode::ScriptError, e);
         if !self.opts.allow_commands && !self.opts.flow_is_a_file {
-            if let Some(name) = flow.vars.keys().find(|k| used_by(&self.opts.workspace, k)) {
+            if let Some(name) = self.flow.vars.keys().find(|k| used_by(&self.opts.workspace, k)) {
                 return Err(fail(
                     ErrorCode::Unsupported,
                     format!(
@@ -472,21 +425,6 @@ impl FlowRun<'_> {
                 ));
             }
         }
-        Ok(())
-    }
-
-    /// A value from a `vars:` block, its `${…}` resolved with the variables there are now.
-    fn var_value(&self, v: &serde_yaml_ng::Value) -> Result<serde_json::Value, Failure> {
-        Ok(match v {
-            serde_yaml_ng::Value::String(s) => serde_json::Value::String(
-                self.vars.resolve(&rehearse_flow::Text(s.clone())).map_err(|e| fail(ErrorCode::ScriptError, e))?,
-            ),
-            other => vars::from_yaml(other),
-        })
-    }
-
-    fn set_variables(&mut self, file: &str) -> Result<(), Failure> {
-        self.own_vars_allowed(self.flow)?;
         self.vars.set_given("flow", file);
         self.vars.seed = vars::flow_seed(self.opts.seed, file);
         if let Some(n) = self.opts.shard {
@@ -505,10 +443,14 @@ impl FlowRun<'_> {
             self.vars.set(k, serde_json::Value::String(v.clone()));
         }
         for (k, v) in ws.vars.iter().chain(self.flow.vars.iter()).filter(|(k, _)| !given.contains_key(*k)) {
-            let value = self.var_value(v)?;
+            let value = match v {
+                serde_yaml_ng::Value::String(s) => {
+                    serde_json::Value::String(self.vars.resolve(&rehearse_flow::Text(s.clone())).map_err(bad)?)
+                }
+                other => vars::from_yaml(other),
+            };
             self.vars.set(k, value);
         }
-        self.own_vars = self.flow.vars.keys().filter(|k| !given.contains_key(*k)).cloned().collect();
         for s in &ws.secrets {
             let value = match s.strip_prefix("env.") {
                 Some(name) => self.opts.env.get(name).cloned().flatten(),
@@ -530,75 +472,6 @@ impl FlowRun<'_> {
             self.specs.insert(name, here);
         }
         Ok(())
-    }
-
-    /// In a session, takes on another flow's data: its variables in place of the last flow's own, and
-    /// for a web page driven from outside, its start address. Refused, saying what differs, where
-    /// that flow needs other apps, devices or setup: the app must start again for it. Nothing
-    /// changes then.
-    pub(crate) async fn adopt(&mut self, other: &Flow, file: &str) -> Result<Adopted, Failure> {
-        if let Some(why) = needs_restart(self.flow, other) {
-            return Err(fail(ErrorCode::Unsupported, format!("the app must start again for this flow: {why}")));
-        }
-        self.own_vars_allowed(other)?;
-        let before = self.vars.all().clone();
-        let (own, hosts) = (self.own_vars.clone(), self.vars.hosts.clone());
-        let adopted = self.take_on(other, file).await;
-        if adopted.is_err() {
-            self.vars.restore(before);
-            self.own_vars = own;
-            self.vars.hosts = hosts;
-        }
-        adopted
-    }
-
-    async fn take_on(&mut self, other: &Flow, file: &str) -> Result<Adopted, Failure> {
-        // What a person or a step gave a value stays as it is.
-        let left: BTreeSet<String> = (self.opts.vars.keys().chain(&self.kept).chain(&self.captured)).cloned().collect();
-        // Back to the workspace's own value, or to none, for what the last flow set.
-        for k in self.own_vars.clone().iter().filter(|k| !left.contains(*k)) {
-            match self.opts.workspace.vars.get(k) {
-                Some(v) => {
-                    let value = self.var_value(v)?;
-                    self.vars.set(k, value);
-                }
-                None => {
-                    self.vars.remove(k);
-                }
-            }
-        }
-        let mut set = Vec::new();
-        for (k, v) in other.vars.iter().filter(|(k, _)| !left.contains(*k)) {
-            let value = self.var_value(v)?;
-            self.vars.set(k, value);
-            set.push(k.clone());
-        }
-        self.own_vars = set.clone();
-        self.vars.set_given("flow", file);
-        if let Some(h) = &self.vars.hosts {
-            let mut all = (**h).clone();
-            all.extend(named_hosts(self.opts, other));
-            self.vars.hosts = Some(Arc::new(all));
-        }
-        // Each page that starts elsewhere for this flow, sent there.
-        let mut moved = Vec::new();
-        for (name, spec) in other.all_apps() {
-            let here = spec
-                .resolved(|s| self.vars.resolve(&rehearse_flow::Text(s.to_string())))
-                .map_err(|e| fail(ErrorCode::ScriptError, format!("app `{name}`: {e}")))?;
-            let was = self.specs.get(&name).and_then(|s| s.web.clone());
-            if let (Some(url), Some(app)) = (here.web.clone().filter(|u| Some(u) != was.as_ref()), self.apps.get(&name))
-            {
-                let device = self.device_of(&name)?;
-                device.navigate(&here, app.running.as_ref(), &url).await.map_err(|e| {
-                    fail(ErrorCode::Unsupported, format!("the app must start again for this flow: {e}"))
-                })?;
-                let _ = app.driver.settle(self.opts.workspace.timeouts.launch.0).await;
-                moved.push(name.clone());
-            }
-            self.specs.insert(name, here);
-        }
-        Ok(Adopted { vars: set, moved })
     }
 
     /// Sets a variable a step captured; a secret's value is masked from now on.

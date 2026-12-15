@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::api::{Engine, FlowSource, RunOptions, now};
 use crate::assist::ModelView;
 use crate::pipeline::CALL_LIMIT;
-use crate::run::{Adopted, FlowRun, fail};
+use crate::run::{FlowRun, fail};
 use crate::select::MatchCx;
 use crate::view::ScreenView;
 use crate::{Bus, view};
@@ -80,7 +80,6 @@ enum Command {
     ForModel(Option<String>, Vec<String>, Reply<ModelView>),
     Written(Box<Step>, Reply<Step>),
     Keep(String, String, Reply<()>),
-    Adopt(Box<FlowSource>, Reply<Adopted>),
     Stop(oneshot::Sender<()>),
 }
 
@@ -166,12 +165,6 @@ impl Session {
     /// Sets a variable whose value is a secret: steps use it by name, and it is masked from now on.
     pub async fn keep(&self, name: String, value: String) -> Result<(), Failure> {
         self.ask(|r| Command::Keep(name, value, r)).await
-    }
-
-    /// Takes on another flow's data, the app left as it is: its variables, and a web page's start
-    /// address. Refused, saying why, where that flow needs the app started again.
-    pub async fn adopt(&self, source: FlowSource) -> Result<Adopted, Failure> {
-        self.ask(|r| Command::Adopt(Box::new(source), r)).await
     }
 
     /// The app's screen as a model may see it, and `texts` (the flow, what was
@@ -344,9 +337,6 @@ async fn run_session(
                             run.bus.add_secret(&value);
                             run.vars.set(&name, Value::String(value));
                             let _ = reply.send(Ok(()));
-                        }
-                        Command::Adopt(other, reply) => {
-                            let _ = reply.send(run.adopt(&other.flow, &other.file).await);
                         }
                         Command::Vars(reply) => {
                             let _ = reply.send(Ok(masked_vars(&run)));

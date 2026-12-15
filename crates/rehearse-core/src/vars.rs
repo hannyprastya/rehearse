@@ -48,11 +48,6 @@ impl Vars {
     }
 
     /// Takes a variable away, giving what it held.
-    /// Every value back as `all` gave them: for a change that could not be made whole.
-    pub(crate) fn restore(&mut self, values: BTreeMap<String, Value>) {
-        self.values = values;
-    }
-
     pub fn remove(&mut self, name: &str) -> Option<Value> {
         self.values.remove(name)
     }

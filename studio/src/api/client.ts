@@ -1,5 +1,4 @@
 import type {
-  Adopted,
   Advice,
   Checked,
   FeedEvent,
@@ -37,8 +36,6 @@ export interface StudioClient {
   keepSecret(name: string, value: string): Promise<void>;
   /** Runs flows one after another from a fresh start; `follow` tells how it goes. */
   runFlows(paths: string[]): Promise<void>;
-  /** The running app takes on this flow's variables and start page; refused, saying why, where it must start again. */
-  adoptFlow(path: string, yaml: string): Promise<Adopted>;
   /** Runs one of the workspace's plans, as `rehearse test --plan` does. */
   runPlan(name: string): Promise<void>;
   stopFlows(): Promise<void>;
@@ -143,7 +140,6 @@ export function live(token: string): StudioClient {
     readStep: (yaml) => send("POST", "step/read", { yaml }),
     keepSecret: async (name, value) => void (await send("PUT", "secret", { name, value })),
     runFlows: async (paths) => void (await send("POST", "run", { paths })),
-    adoptFlow: (path, yaml) => send("POST", "session/adopt", { path, yaml }),
     runPlan: async (plan) => void (await send("POST", "run", { plan })),
     stopFlows: async () => void (await send("DELETE", "run")),
     checkFlow: (yaml) => send("POST", "flow/check", { yaml }),

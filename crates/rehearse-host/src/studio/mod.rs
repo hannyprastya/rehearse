@@ -56,9 +56,11 @@ pub trait Bench: Send + Sync {
     fn plans(&self) -> Vec<PlanChoice>;
     /// What is wrong with a flow.
     fn check(&self, text: &str) -> Vec<Problem>;
-    /// A flow from its text as it stands in the editor, read as `open` reads it, for the running
-    /// app to take on (`Session::adopt`).
-    fn source(&self, path: &str, text: &str) -> Result<rehearse_core::FlowSource, Failure>;
+    /// Whether an app started from one flow's text serves the other's as well (see
+    /// `Flow::same_setup`); `None` when either can't be read.
+    fn same_setup(&self, _one: &str, _other: &str) -> Option<bool> {
+        None
+    }
     /// Why `Run flow` would not run a flow in the environment chosen, by its tags, when it would not.
     fn leaves_out(&self, text: &str) -> Option<String>;
     /// The workspace's environments, as they are written now, and the one chosen.
@@ -266,19 +268,6 @@ impl Studio {
             });
         });
         Ok(())
-    }
-
-    /// The running app takes on another flow's data: its variables, and a web page's start address.
-    /// Refused, saying why, where that flow needs the app started again; nothing changes then.
-    async fn adopt(&self, path: String, text: String) -> Result<rehearse_core::Adopted, Failure> {
-        let _one = self.changing.lock().await;
-        let State::Running { session, .. } = self.state() else {
-            return Err(crate::fail(rehearse_protocol::ErrorCode::NotConnected, "no session is running"));
-        };
-        let source = self.bench.source(&path, &text)?;
-        let adopted = session.adopt(source).await?;
-        self.set(State::Running { flow: path, session });
-        Ok(adopted)
     }
 
     /// Ends the session there is, if any, and waits until everything is put back.

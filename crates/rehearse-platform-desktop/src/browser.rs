@@ -351,15 +351,6 @@ impl BrowserDriver {
         self.cdp.call("Emulation.setDeviceMetricsOverride", params).await.map(|_| ())
     }
 
-    /// The page sent to another address, as typed into the address bar.
-    pub(crate) async fn navigate(&self, url: &str) -> Result<(), String> {
-        let answer = self.cdp.call("Page.navigate", json!({ "url": url })).await?;
-        match answer.get("errorText").and_then(|e| e.as_str()) {
-            Some(e) if !e.is_empty() => Err(format!("{url}: {e}")),
-            _ => Ok(()),
-        }
-    }
-
     async fn mouse(&self, kind: &str, p: Point, clicks: u32, modifiers: u32) -> Result<(), DriverError> {
         let button = if kind == "mouseMoved" { "none" } else { "left" };
         self.cdp
