@@ -38,7 +38,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::Network(a) => other::network(run, step, a).await,
         StepKind::Run(a) => other::run_command(run, step, a).await,
         StepKind::Repeat(a) => other::repeat(run, step, a, path).await,
-        StepKind::Retry(a) => other::retry(run, a, path).await,
+        StepKind::Retry(a) => other::retry(run, step, a, path).await,
         StepKind::FlowStep(a) => other::flow(run, step, a, path).await,
         StepKind::Http(a) => http::http(run, a, path).await,
         StepKind::Script(a) => script::script(run, a, path).await,

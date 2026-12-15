@@ -33,8 +33,20 @@ pub(super) async fn run_command(run: &mut FlowRun<'_>, step: &Step, a: &Run) -> 
     Ok(Done::default())
 }
 
+/// The steps a step holds take its `on:`, unless they name an app themselves: one
+/// sign-in, called on either app. Those that hold steps in turn pass it on when they run.
+fn give_on(step: &Step, steps: &mut [Step]) {
+    if let Some(on) = &step.on {
+        for s in steps.iter_mut().filter(|s| s.on.is_none()) {
+            s.on = Some(on.clone());
+        }
+    }
+}
+
 pub(super) async fn repeat(run: &mut FlowRun<'_>, step: &Step, a: &Repeat, path: &[usize]) -> StepResult {
     let cap = a.times.unwrap_or(Repeat::WHILE_CAP);
+    let mut steps = a.steps.clone();
+    give_on(step, &mut steps);
     for round in 1..=cap {
         if let Some(w) = &a.while_ {
             if !run.condition(w, step).await? {
@@ -43,7 +55,7 @@ pub(super) async fn repeat(run: &mut FlowRun<'_>, step: &Step, a: &Repeat, path:
         }
         let mut prefix = path.to_vec();
         prefix.push(round as usize);
-        run.run_steps(&a.steps, prefix).await?;
+        run.run_steps(&steps, prefix).await?;
     }
     if a.times.is_none() {
         return Err(fail(
@@ -54,8 +66,8 @@ pub(super) async fn repeat(run: &mut FlowRun<'_>, step: &Step, a: &Repeat, path:
     Ok(Done::default())
 }
 
-pub(super) async fn retry(run: &mut FlowRun<'_>, a: &Retry, path: &[usize]) -> StepResult {
-    let (steps, file) = match &a.file {
+pub(super) async fn retry(run: &mut FlowRun<'_>, step: &Step, a: &Retry, path: &[usize]) -> StepResult {
+    let (mut steps, file) = match &a.file {
         Some(f) => {
             let loaded = run.load_steps(f)?;
             run.set_defaults(&loaded);
@@ -63,6 +75,7 @@ pub(super) async fn retry(run: &mut FlowRun<'_>, a: &Retry, path: &[usize]) -> S
         }
         None => (a.steps.clone(), None),
     };
+    give_on(step, &mut steps);
     let mut last = None;
     for attempt in 1..=a.times + 1 {
         let mut prefix = path.to_vec();
@@ -94,13 +107,7 @@ pub(super) async fn flow(run: &mut FlowRun<'_>, step: &Step, a: &FlowStep, path:
         };
         run.vars.set(name, value);
     }
-    // The steps take the flow step's `on:`, unless they name an app themselves:
-    // one sign-in, called on either app.
-    if let Some(on) = &step.on {
-        for s in steps.iter_mut().filter(|s| s.on.is_none()) {
-            s.on = Some(on.clone());
-        }
-    }
+    give_on(step, &mut steps);
     run.called(file.as_deref(), &steps, path.to_vec()).await?;
     Ok(Done::default())
 }
