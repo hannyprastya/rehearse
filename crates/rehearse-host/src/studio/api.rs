@@ -316,7 +316,15 @@ struct Text {
 
 async fn check(studio: &Studio, req: Request<Incoming>) -> Answer {
     let t: Text = body(req).await?;
-    Ok(json!({ "problems": studio.bench.check(&t.yaml), "leftOut": studio.bench.leaves_out(&t.yaml) }))
+    // With the app started from another flow: whether it serves this one as it is.
+    let started = match studio.state() {
+        State::Running { flow, .. } => studio.bench.read(&flow).ok().flatten(),
+        _ => None,
+    };
+    let same = started.and_then(|s| studio.bench.same_setup(&s, &t.yaml));
+    Ok(
+        json!({ "problems": studio.bench.check(&t.yaml), "leftOut": studio.bench.leaves_out(&t.yaml), "sameSetup": same }),
+    )
 }
 
 #[derive(Deserialize)]

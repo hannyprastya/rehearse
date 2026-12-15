@@ -359,9 +359,15 @@ function Desk({ client }: { client: StudioClient }) {
         )}
         {studio.notice && <NoticeBar notice={studio.notice} onClose={studio.dismiss} />}
         {view === "settings" && workspace.notice && <NoticeBar notice={workspace.notice} onClose={workspace.dismiss} />}
-        {other && view === "studio" && (
-          <div className="shrink-0 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
-            The app was started from {other}. Restart it to use this flow's own setup.
+        {/* Only where it matters: flows that share their apps and setup share the app that runs. */}
+        {other && view === "studio" && studio.sameSetup === false && (
+          <div className="flex shrink-0 items-center gap-3 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+            <span className="min-w-0">
+              The app runs with the setup of {other}, and this flow's differs (its apps, devices, setup or variables).
+            </span>
+            <Button variant="outline" size="xs" className="ml-auto shrink-0" disabled={studio.busy} onClick={studio.start}>
+              <RotateCcw className="h-3 w-3" /> Restart with this flow's
+            </Button>
           </div>
         )}
 

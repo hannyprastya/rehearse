@@ -146,6 +146,9 @@ export interface Checked {
   problems: Problem[];
   /** Why the flow does not run in the environment chosen, by its tags, when it does not. */
   leftOut: string | null;
+  /** With the app started from another flow: whether it serves this one as it is (the same apps,
+   * devices, setup and variables). `null` when no app runs, or either flow can't be read. */
+  sameSetup?: boolean | null;
 }
 
 export interface Words {
