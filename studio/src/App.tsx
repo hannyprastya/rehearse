@@ -331,9 +331,6 @@ function Desk({ client }: { client: StudioClient }) {
                     <Play className="h-3 w-3" /> Run flow
                   </Button>
                 )}
-                {path !== null && !studio.runInProgress && (
-                  <FlowMenu studio={studio} path={path} onStarted={() => setView("runs")} />
-                )}
                 <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh with this flow's setup, and run no steps: to try steps by hand">
                   <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart app" : "Start app"}
                 </Button>
@@ -346,6 +343,9 @@ function Desk({ client }: { client: StudioClient }) {
                 >
                   <Save className="h-3 w-3" /> Save
                 </Button>
+                {path !== null && !studio.runInProgress && (
+                  <FlowMenu studio={studio} path={path} onStarted={() => setView("runs")} />
+                )}
                 <Separator orientation="vertical" className="mx-1 h-4" />
               </>
             )}

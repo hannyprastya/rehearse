@@ -13,7 +13,7 @@ import {
 import { MakeGuide, RunOptions, useRunChoices } from "./RunOptions";
 
 /**
- * More to do with the open flow, beside Run flow: run it as `rehearse test` runs it, with its report,
+ * More to do with the open flow, after Save: run it as `rehearse test` runs it, with its report,
  * or make its guide. Both run the flow as saved, and are followed on the Runs page.
  */
 export function FlowMenu({ studio, path, onStarted }: { studio: Studio; path: string; onStarted: () => void }) {
