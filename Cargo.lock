@@ -1530,6 +1530,7 @@ dependencies = [
  "rehearse-core",
  "rehearse-flow",
  "rehearse-ports",
+ "rehearse-process",
  "rehearse-protocol",
  "serde",
  "serde_json",

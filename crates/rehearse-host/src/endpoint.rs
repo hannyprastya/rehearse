@@ -78,7 +78,11 @@ impl Listener {
     #[cfg(windows)]
     fn bind(name: &str) -> std::io::Result<Self> {
         use tokio::net::windows::named_pipe::ServerOptions;
-        let next = ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true).create(name)?;
+        // Only this user may open it, on every instance: Windows' default lets Everyone read.
+        let next = rehearse_process::private_pipe(
+            ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true),
+            name,
+        )?;
         Ok(Listener { name: name.to_string(), next })
     }
 
@@ -98,7 +102,7 @@ impl Listener {
         {
             use tokio::net::windows::named_pipe::ServerOptions;
             self.next.connect().await?;
-            let fresh = ServerOptions::new().reject_remote_clients(true).create(&self.name)?;
+            let fresh = rehearse_process::private_pipe(ServerOptions::new().reject_remote_clients(true), &self.name)?;
             let connected = std::mem::replace(&mut self.next, fresh);
             Ok(Box::pin(connected))
         }
@@ -142,4 +146,32 @@ pub async fn call_with(endpoint: &Endpoint, req: &Request, limit: Duration) -> R
     tokio::time::timeout(limit, work)
         .await
         .map_err(|_| format!("no answer from the session's host in {}s", limit.as_secs()))?
+}
+
+#[cfg(all(test, windows))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn whom(l: &Listener) -> Vec<String> {
+        let mut w = rehearse_process::pipe_trustees(&l.next).unwrap();
+        w.sort();
+        w
+    }
+
+    #[tokio::test]
+    async fn the_hosts_pipe_grants_nothing_to_others_on_any_instance() {
+        let mut want = vec![rehearse_process::current_user_sid().unwrap(), "SY".to_string()];
+        want.sort();
+        let endpoint = Endpoint::for_session(&format!("acl-{}", std::process::id()));
+        let mut l = endpoint.listen().unwrap();
+        assert_eq!(whom(&l), want, "the first instance");
+        let client = tokio::spawn({
+            let endpoint = endpoint.clone();
+            async move { endpoint.connect().await.map(|_| ()) }
+        });
+        let _served = l.accept().await.unwrap();
+        client.await.unwrap().unwrap();
+        assert_eq!(whom(&l), want, "the instance made for the next client");
+    }
 }

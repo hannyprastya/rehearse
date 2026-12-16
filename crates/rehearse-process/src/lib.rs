@@ -8,6 +8,7 @@
 //!   `taskkill /T`, elsewhere by signalling the process group it leads.
 
 mod detached;
+mod pipe;
 mod theme;
 mod window;
 
@@ -19,6 +20,8 @@ use std::time::Duration;
 use tokio::process::{Child, Command};
 
 pub use detached::spawn_detached;
+#[cfg(windows)]
+pub use pipe::{current_user_sid, pipe_trustees, private_pipe};
 pub use theme::{apps_theme, set_apps_theme};
 pub use window::{Shot, Window, capture_screen, capture_window, resize_window, see_real_pixels, windows_of};
 

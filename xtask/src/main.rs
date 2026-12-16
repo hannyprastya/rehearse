@@ -29,7 +29,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("rehearse-video", &[]),
     // An example app with no Rehearse inside: it may depend on none of it.
     ("plain-windows", &[]),
-    ("rehearse-host", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-protocol"]),
+    ("rehearse-host", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-process", "rehearse-protocol"]),
     ("rehearse-mcp", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-protocol"]),
     (
         "rehearse-cli",
