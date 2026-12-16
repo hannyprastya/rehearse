@@ -1995,7 +1995,7 @@ async fn an_ai_step_the_model_says_no_to_fails_and_no_ai_skips_it() {
     let steps = "  - ai: { see: the sign-in button is red }\n";
     let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(steps), &opts).await;
     assert_eq!(c.flow_status(), [FlowStatus::Failed]);
-    assert!(c.failure_message().contains("not true that the sign-in button is red"), "{}", c.failure_message());
+    assert!(c.failure_message().contains("does not see \"the sign-in button is red\""), "{}", c.failure_message());
 
     opts.no_ai = true;
     let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(steps), &opts).await;
