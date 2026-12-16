@@ -22,6 +22,10 @@
       <label for="due">Due date</label>
       <input id="due" data-testid="due" readonly placeholder="Pick a date">
       <button data-testid="pick" onclick="document.getElementById('due').value = '2026-12-31'">31 December</button>
+      <label for="amount">Amount</label>
+      <input id="amount" data-testid="amount" inputmode="numeric" value="175000">
+      <span id="sourceLabel">Source</span>
+      <button role="combobox" aria-labelledby="sourceLabel" aria-expanded="false" data-testid="source"><span>Student bills</span></button>
       <button data-testid="close">Close the month</button>
       <button data-testid="note">Add a note</button>
       <p data-testid="state">The month is open</p>
@@ -36,6 +40,9 @@
       b.textContent = 'Bill ' + i;
       document.getElementById('bills').appendChild(b);
     }
+    // What is paid can't be more than what is owed: the field takes more, and caps it.
+    const amount = document.getElementById('amount');
+    amount.addEventListener('input', () => { if (Number(amount.value) > 175000) amount.value = '175000'; });
     const state = document.querySelector('[data-testid=state]');
     document.querySelector('[data-testid=close]').addEventListener('click', () => {
       state.textContent = confirm('Close December?') ? 'The month is closed' : 'The month is still open';
