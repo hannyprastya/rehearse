@@ -461,6 +461,28 @@ mod tests {
         }
     }
 
+    /// This machine's own `data:` folders, whatever it is (Windows, macOS, Linux): cleared, and
+    /// one that isn't there is no fault.
+    #[tokio::test]
+    async fn an_apps_data_folders_on_this_machine_are_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, gone) = (dir.path().join("work"), dir.path().join("data"));
+        std::fs::create_dir_all(gone.join("deep")).unwrap();
+        std::fs::write(gone.join("deep/store.db"), b"sales").unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        let desktop = Desktop::this_machine();
+        let mut app = AppSpec::default();
+        let folders =
+            vec![gone.to_string_lossy().into_owned(), dir.path().join("never").to_string_lossy().into_owned()];
+        app.data.insert(desktop.platform().to_string(), folders);
+        desktop.clear_state(&app, &kept).await.unwrap();
+        assert!(!gone.exists(), "the app's data is gone");
+        assert!(kept.exists(), "and the workspace is not");
+        // The workspace itself is never a data folder.
+        app.data.insert(desktop.platform().to_string(), vec![kept.to_string_lossy().into_owned()]);
+        assert!(desktop.clear_state(&app, &kept).await.unwrap_err().0.contains("won't delete"));
+    }
+
     #[test]
     fn variables_in_paths() {
         assert_eq!(expand("%APPDATA%/till", &env).unwrap(), "C:\\Users\\me\\AppData\\Roaming/till");
