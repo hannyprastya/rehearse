@@ -103,7 +103,10 @@ impl Selector {
     pub fn validate(&self) -> Result<(), String> {
         for m in [&self.text, &self.value].into_iter().flatten() {
             if let Some(p) = m.pattern() {
-                regex::Regex::new(p).map_err(|e| format!("`/{p}/` is not a regular expression: {e}"))?;
+                // What `${…}` gives is put in when the step runs, as plain text: checked here as a letter.
+                let shape = crate::values::replace_expressions(p, |_| "x".into())
+                    .ok_or_else(|| format!("`/{p}/`: a `${{` with no `}}`"))?;
+                regex::Regex::new(&shape).map_err(|e| format!("`/{p}/` is not a regular expression: {e}"))?;
             }
         }
         if self.reference.is_some() {

@@ -176,6 +176,11 @@ impl Vars {
 
     /// Text with every `${…}` replaced.
     pub fn resolve(&self, text: &Text) -> Result<String, String> {
+        self.resolve_as(text, |t| t)
+    }
+
+    /// The same, each value's text put in through `put` (escaped, for a regular expression).
+    pub fn resolve_as(&self, text: &Text, put: impl Fn(String) -> String) -> Result<String, String> {
         let s = text.as_str();
         let mut out = String::with_capacity(s.len());
         let mut rest = s;
@@ -183,7 +188,7 @@ impl Vars {
             out.push_str(&rest[..start]);
             let after = &rest[start + 2..];
             let end = closing(after).ok_or_else(|| format!("`{s}`: a `${{` with no `}}`"))?;
-            out.push_str(&to_text(&self.lookup(&after[..end])?));
+            out.push_str(&put(to_text(&self.lookup(&after[..end])?)));
             rest = &after[end + 1..];
         }
         out.push_str(rest);
@@ -225,8 +230,18 @@ impl Vars {
         let t = |x: &Option<Text>| -> Result<Option<Text>, String> {
             x.as_ref().map(|v| self.resolve(v).map(Text)).transpose()
         };
+        // In a `/regex/`, what `${…}` gives is matched as it is: its `.` or `(` are not the regex's.
         let m = |x: &Option<TextMatch>| -> Result<Option<TextMatch>, String> {
-            x.as_ref().map(|v| self.resolve(&v.0).map(|r| TextMatch(Text(r)))).transpose()
+            x.as_ref()
+                .map(|v| {
+                    let r = if v.pattern().is_some() {
+                        self.resolve_as(&v.0, |t| regex::escape(&t))
+                    } else {
+                        self.resolve(&v.0)
+                    };
+                    r.map(|r| TextMatch(Text(r)))
+                })
+                .transpose()
         };
         let b = |x: &Option<Box<Selector>>| -> Result<Option<Box<Selector>>, String> {
             x.as_ref().map(|v| self.resolve_selector(v).map(Box::new)).transpose()
@@ -248,32 +263,9 @@ impl Vars {
     }
 }
 
-/// Where the `}` that closes a `${` is, in the text after it: braces counted,
-/// and those inside quotes, template strings and comments left alone.
+/// Where the `}` that closes a `${` is, in the text after it.
 fn closing(after: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for (i, c) in after.char_indices() {
-        if let Some(q) = quote {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == q {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '"' | '\'' | '`' => quote = Some(c),
-            '{' => depth += 1,
-            '}' if depth == 0 => return Some(i),
-            '}' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
+    rehearse_flow::expression_end(after)
 }
 
 /// A value as the text that stands for it.
@@ -366,6 +358,16 @@ mod expressions {
         v.set("name", Value::String("Ann".into()));
         v.set_given("platform", "android");
         v
+    }
+
+    #[test]
+    fn a_value_in_a_regex_is_matched_as_it_is() {
+        let mut v = v();
+        v.set("bill", Value::String("INV-1.2 (a)".into()));
+        let sel: Selector = serde_yaml_ng::from_str(r#"{ text: "/Cancelled.*${bill}.*/", value: "${bill}" }"#).unwrap();
+        let r = v.resolve_selector(&sel).unwrap();
+        assert_eq!(r.text.unwrap().0.as_str(), r"/Cancelled.*INV\-1\.2 \(a\).*/");
+        assert_eq!(r.value.unwrap().0.as_str(), "INV-1.2 (a)", "plain words take it as it is");
     }
 
     #[test]

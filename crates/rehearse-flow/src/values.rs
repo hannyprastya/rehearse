@@ -106,6 +106,49 @@ pub(crate) fn kind(v: &serde_yaml_ng::Value) -> &'static str {
     }
 }
 
+/// Where the `}` that closes a `${` is, in the text after it: braces counted,
+/// and those inside quotes, template strings and comments left alone.
+pub fn expression_end(after: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in after.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The text with each `${…}` in it given to `put`, and what it gives in its place.
+pub fn replace_expressions(text: &str, mut put: impl FnMut(&str) -> String) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = expression_end(after)?;
+        out.push_str(&put(&after[..end]));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

@@ -258,6 +258,27 @@ pub fn describe(e: &Element) -> String {
     if parts.is_empty() { format!("node {}", e.node.0) } else { parts.join(" ") }
 }
 
+/// For a `/regex/` that matched nothing: an element whose words it finds inside, though not the
+/// whole of them, which a regular expression in a selector must match; with how to look inside.
+pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
+    for m in [&sel.text, &sel.value].into_iter().flatten() {
+        let Some(p) = m.pattern() else { continue };
+        let Ok(re) = Regex::new(p) else { continue };
+        for e in &tree.elements {
+            for shown in [&e.label, &e.value].into_iter().flatten() {
+                if re.is_match(shown) {
+                    return Some(format!(
+                        "`/{p}/` must match the whole of an element's words, or one of its lines, and is only found \
+                         inside \"{}\": `/.*{p}.*/` looks inside",
+                        shown.trim()
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// For a selector that matched nothing: the elements it might have meant,
 /// most likely first, at most three.
 pub fn nearest(tree: &Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<String> {
@@ -402,6 +423,15 @@ mod tests {
     fn ref_is_refused_in_a_flow() {
         let s = Selector { reference: Some("e1".into()), ..Default::default() };
         assert!(find(&sign_in(), &s, MatchCx::default(), false).is_err());
+    }
+
+    #[test]
+    fn a_regex_found_only_inside_words_says_how_to_look_inside() {
+        let t = sign_in();
+        let hint = found_inside(&t, &sel("{ text: /ign/ }")).unwrap();
+        assert!(hint.contains("\"Sign in\"") && hint.contains("`/.*ign.*/`"), "{hint}");
+        assert!(found_inside(&t, &sel("{ text: /nowhere/ }")).is_none());
+        assert!(found_inside(&t, &sel("{ text: ign }")).is_none(), "plain words are not a regex");
     }
 
     #[test]
