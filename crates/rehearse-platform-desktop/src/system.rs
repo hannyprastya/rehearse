@@ -308,21 +308,22 @@ mod uia {
             .await
         }
 
-        /// Keystrokes to whatever has the keyboard: the front one of the app's windows, brought forward.
-        async fn keys(&self, keys: String, text: bool) -> Result<(), DriverError> {
+        /// Keystrokes to the app: its window brought in front, and each key sent
+        /// only while one of its windows is still there.
+        async fn keys(&self, keys: Keys) -> Result<(), DriverError> {
             let pids = self.pids();
             on_uia(move |a| {
-                if let Some(w) = rehearse_process::windows_of(&pids).first() {
-                    if let Ok(el) = a.element_from_handle(Handle::from(w.handle)) {
-                        // Only when nothing of the app's has the keyboard: else that keeps it.
-                        let focused = a.get_focused_element().and_then(|f| f.get_process_id()).ok();
-                        if !focused.is_some_and(|p| pids.contains(&p)) {
+                app_in_front(a, &pids)?;
+                // Only when nothing of the app's has the keyboard: else that keeps it.
+                let focused = a.get_focused_element().and_then(|f| f.get_process_id()).ok();
+                if !focused.is_some_and(|p| pids.contains(&p)) {
+                    if let Some(w) = rehearse_process::windows_of(&pids).first() {
+                        if let Ok(el) = a.element_from_handle(Handle::from(w.handle)) {
                             let _ = el.set_focus();
                         }
                     }
                 }
-                let k = Keyboard::new().interval(10);
-                if text { k.send_text(&keys) } else { k.send_keys(&keys) }.map_err(failed)
+                send(&keys, &pids)
             })
             .await
         }
@@ -330,6 +331,78 @@ mod uia {
         fn at(&self, p: rehearse_protocol::Point) -> Point {
             Point::new(p.x.round() as i32 + self.origin.0, p.y.round() as i32 + self.origin.1)
         }
+    }
+
+    /// What goes to the keyboard.
+    enum Keys {
+        /// Words, each character as typed.
+        Text(String),
+        /// Backspaces.
+        Back(u32),
+        /// One key or chord, in the keyboard's own spelling (`{CTRL}(a)`).
+        Chord(String),
+    }
+
+    /// Whether the window in front is one of the app's: the only window keys may go to.
+    fn app_has_front(pids: &[u32]) -> bool {
+        let Some(front) = rehearse_process::foreground_window() else { return false };
+        rehearse_process::windows_of(pids).iter().any(|w| w.handle == front)
+    }
+
+    const NOT_IN_FRONT: &str = "an outside driver on a desktop types into the window in front, so it needs \
+        the desktop to itself while it types; the in-app driver (`rehearse_driver`) types into the app alone";
+
+    /// Puts one of the app's windows in front, or fails: keys sent with another
+    /// program's window in front would go to that program (a terminal, say), and
+    /// the step would pass with nothing typed into the app.
+    fn app_in_front(a: &UIAutomation, pids: &[u32]) -> Result<(), DriverError> {
+        if app_has_front(pids) {
+            return Ok(());
+        }
+        let Some(w) = rehearse_process::windows_of(pids).first().copied() else {
+            return Err(DriverError::new(ErrorCode::Unsupported, "the app shows no window to type into"));
+        };
+        rehearse_process::bring_to_front(w.handle);
+        if !app_has_front(pids) {
+            // UI Automation's focus may move the front where the call above may not.
+            if let Ok(el) = a.element_from_handle(Handle::from(w.handle)) {
+                let _ = el.set_focus();
+            }
+        }
+        if !app_has_front(pids) {
+            return Err(DriverError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "another program's window is in front, and Windows would not bring the app's forward: \
+                     nothing was typed. {NOT_IN_FRONT}"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Sends `keys` one at a time, each only while the app's window is in front.
+    fn send(keys: &Keys, pids: &[u32]) -> Result<(), DriverError> {
+        let k = Keyboard::new().interval(10);
+        let units: Vec<(String, bool)> = match keys {
+            Keys::Text(t) => t.chars().map(|c| (c.to_string(), true)).collect(),
+            Keys::Back(n) => (0..*n).map(|_| ("{BACK}".to_string(), false)).collect(),
+            Keys::Chord(c) => vec![(c.clone(), false)],
+        };
+        for (i, (unit, text)) in units.iter().enumerate() {
+            if !app_has_front(pids) {
+                return Err(DriverError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "another program's window came in front after {i} of {} keys: the rest were not sent. \
+                         {NOT_IN_FRONT}",
+                        units.len()
+                    ),
+                ));
+            }
+            if *text { k.send_text(unit) } else { k.send_keys(unit) }.map_err(failed)?;
+        }
+        Ok(())
     }
 
     /// A tap as a person means it, through the element's own pattern when it
@@ -383,22 +456,29 @@ mod uia {
                     on_uia(move |_| Mouse::new().move_time(0).double_click(&at).map_err(failed)).await
                 }
                 Action::SetText { node, text } => {
-                    self.act_on(node, move |_, el, _| {
+                    let pids = self.pids();
+                    self.act_on(node, move |a, el, _| {
                         if let Ok(p) = el.get_pattern::<UIValuePattern>() {
-                            if !p.is_readonly().unwrap_or(true) {
-                                return p.set_value(&text).map_err(failed);
+                            if !p.is_readonly().unwrap_or(true) && p.set_value(&text).is_ok() {
+                                // A field that took the value says so; one that only claims it is typed into below.
+                                let hidden = el.is_password().unwrap_or(false);
+                                if hidden || p.get_value().is_ok_and(|v| v == text) {
+                                    return Ok(());
+                                }
                             }
                         }
+                        // No value to set, or one the field won't take (Flutter's offer the pattern
+                        // and refuse it): focused, its words selected, and typed over.
+                        app_in_front(a, &pids)?;
                         el.set_focus().map_err(failed)?;
-                        let k = Keyboard::new().interval(10);
-                        k.send_keys("{CTRL}(a){DEL}").map_err(failed)?;
-                        k.send_text(&text).map_err(failed)
+                        send(&Keys::Chord("{CTRL}(a){DEL}".into()), &pids)?;
+                        send(&Keys::Text(text), &pids)
                     })
                     .await
                 }
-                Action::Type { text } => self.keys(text, true).await,
-                Action::Erase { count } => self.keys(format!("{{BACK {}}}", count.clamp(1, 500)), false).await,
-                Action::Key { key } => self.keys(keys_for(&key)?, false).await,
+                Action::Type { text } => self.keys(Keys::Text(text)).await,
+                Action::Erase { count } => self.keys(Keys::Back(count.clamp(1, 500))).await,
+                Action::Key { key } => self.keys(Keys::Chord(keys_for(&key)?)).await,
                 Action::Scroll { node, direction } => {
                     let amounts = match direction {
                         Direction::Down => (ScrollAmount::NoAmount, ScrollAmount::LargeIncrement),
@@ -483,6 +563,130 @@ mod uia {
 
         fn is_connected(&self) -> bool {
             true
+        }
+    }
+
+    /// Real windows on this desktop, which the tests bring in front and type into: run alone, with `--ignored`.
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    mod desktop {
+        use std::path::PathBuf;
+
+        use super::*;
+
+        /// A program started for a test, ended when the test is.
+        struct Started(std::process::Child);
+
+        impl Drop for Started {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        fn start(exe: &PathBuf) -> (Started, rehearse_process::Window) {
+            assert!(exe.is_file(), "{} is not built", exe.display());
+            let child = Started(std::process::Command::new(exe).spawn().unwrap());
+            for _ in 0..100 {
+                if let Some(w) = rehearse_process::windows_of(&[child.0.id()]).first().copied() {
+                    return (child, w);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            panic!("{} showed no window", exe.display());
+        }
+
+        fn root() -> PathBuf {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+        }
+
+        /// The value of a window's first text field, read by UI Automation.
+        fn field_value(window: isize) -> String {
+            let a = UIAutomation::new().unwrap();
+            let root = a.element_from_handle(Handle::from(window)).unwrap();
+            let field = a
+                .create_matcher()
+                .from(root)
+                .control_type(uiautomation::types::ControlType::Edit)
+                .timeout(2000)
+                .find_first()
+                .unwrap();
+            field.get_pattern::<UIValuePattern>().unwrap().get_value().unwrap()
+        }
+
+        fn focus_field(window: isize) {
+            let a = UIAutomation::new().unwrap();
+            let root = a.element_from_handle(Handle::from(window)).unwrap();
+            let field = a
+                .create_matcher()
+                .from(root)
+                .control_type(uiautomation::types::ControlType::Edit)
+                .timeout(2000)
+                .find_first()
+                .unwrap();
+            field.set_focus().unwrap();
+        }
+
+        #[tokio::test]
+        #[ignore = "brings windows in front and types: needs `cargo build -p plain-windows`, and the desktop to itself"]
+        async fn keys_reach_the_app_and_never_another_window_in_front() {
+            let exe = root().join("target/debug/plain-windows.exe");
+            let (app, app_window) = start(&exe);
+            let (_other, other_window) = start(&exe);
+            focus_field(app_window.handle);
+            // The other program in front, its own field with the keyboard: where keys would have gone.
+            focus_field(other_window.handle);
+            assert!(rehearse_process::bring_to_front(other_window.handle), "the other window would not come in front");
+            let sys = WindowsSystem::new(Arc::new(Mutex::new(vec![app.0.id()]))).unwrap();
+            let typed = sys.act(Action::Type { text: "12".into() }).await;
+            assert_eq!(field_value(other_window.handle), "", "keys went to the window in front: {typed:?}");
+            match typed {
+                Ok(()) => {
+                    assert_eq!(rehearse_process::foreground_window(), Some(app_window.handle), "the app came in front")
+                }
+                Err(e) => {
+                    assert!(e.message.contains("another program's window is in front"), "{}", e.message);
+                    return;
+                }
+            }
+            // A plain Win32 window doesn't give its field the keyboard back when it comes in front,
+            // so a flow taps the field first; with the field focused, the keys are the field's.
+            focus_field(app_window.handle);
+            sys.act(Action::Type { text: "34".into() }).await.unwrap();
+            assert_eq!(field_value(app_window.handle), "34", "the app's field took the keys");
+            assert_eq!(field_value(other_window.handle), "", "and the other window none");
+        }
+
+        #[tokio::test]
+        #[ignore = "starts the example app's Windows build and types: needs `cargo xtask driver`, and the desktop to itself"]
+        async fn set_text_types_where_a_flutter_field_refuses_its_value() {
+            let exe =
+                root().join("packages/rehearse_driver/example/build/windows/x64/runner/Release/rehearse_example.exe");
+            let (app, _) = start(&exe);
+            let sys = WindowsSystem::new(Arc::new(Mutex::new(vec![app.0.id()]))).unwrap();
+            // Flutter draws its first frame a moment after the window shows.
+            let mut field = None;
+            for _ in 0..50 {
+                let tree = sys.tree().await.unwrap();
+                field = tree.elements.into_iter().find(|e| e.role.as_deref() == Some("textField"));
+                if field.is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let field = field.expect("the example shows a text field");
+            // The example's PIN: four digits, which the field takes and shows.
+            sys.act(Action::SetText { node: field.node, text: "1234".into() }).await.unwrap();
+            let mut now = None;
+            for _ in 0..20 {
+                let tree = sys.tree().await.unwrap();
+                now = tree.elements.iter().find(|e| e.rect == field.rect).and_then(|e| e.value.clone());
+                if now.as_deref() == Some("1234") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert_eq!(now.as_deref(), Some("1234"), "the field shows what was set");
         }
     }
 }
