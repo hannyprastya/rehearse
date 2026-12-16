@@ -361,7 +361,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
     let output = prep::output(a.output.as_deref(), &ws, &base);
     let device_args = prep::device_args(&ws, &a.devices);
     // A flow starts fresh: a session holding the same apps would be in its way.
-    for s in rehearse_host::find(&output).await {
+    for s in rehearse_host::find_for(&output, &base).await {
         sessions::stop_one(&s).await;
         eprintln!("stopped session {} first, so the flows start fresh", s.id);
     }

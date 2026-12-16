@@ -30,7 +30,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 pub use endpoint::{Endpoint, call_with};
-pub use registry::{SessionFile, alive, find, latest_runs};
+pub use registry::{SessionFile, alive, find, find_for, index_dir, latest_runs};
 pub use wire::{Answer, Reply, Request};
 
 fn fail(code: ErrorCode, message: impl Into<String>) -> Failure {
@@ -88,11 +88,13 @@ pub async fn serve(session: Session, endpoint: Endpoint, file: &Path, idle: Dura
 
 /// Puts a session where this workspace's commands find it: listening first,
 /// then `session.json`, so whoever reads the file can connect. The task ends when the session does.
+/// With its workspace's folder, it is found from the index too, whatever folder its results are in.
 pub async fn host(
     session: Session,
     id: &str,
     flow: String,
     results: &Path,
+    workspace: Option<&Path>,
     idle: Duration,
 ) -> std::io::Result<tokio::task::JoinHandle<std::io::Result<()>>> {
     let endpoint = Endpoint::for_session(id);
@@ -105,6 +107,7 @@ pub async fn host(
         flow,
         results: results.to_path_buf(),
         ended: false,
+        workspace: workspace.map(|w| std::fs::canonicalize(w).unwrap_or_else(|_| w.to_path_buf())),
     };
     let path = results.join(SessionFile::NAME);
     let serving = tokio::spawn({
@@ -118,6 +121,8 @@ pub async fn host(
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     file.write(results)?;
+    // Found from the index too; one that can't be indexed is still found under its results folder.
+    let _ = registry::index(&file);
     Ok(serving)
 }
 

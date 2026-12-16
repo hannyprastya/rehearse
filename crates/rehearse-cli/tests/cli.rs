@@ -616,3 +616,25 @@ fn a_reader_that_stops_early_ends_the_output_quietly() {
     assert!(err.trim().is_empty(), "nothing said: {err}");
     assert_eq!(o.status.code(), Some(141), "as a program a closed pipe ends");
 }
+
+#[test]
+fn a_session_writing_elsewhere_is_found_without_its_output() {
+    let ws = Ws::new("name: t\n");
+    ws.flow("s", "", SIGN_IN);
+    // This user's state (the index of sessions) in a folder of the test's own.
+    let state = tempfile::tempdir().unwrap();
+    let home = state.path().to_str().unwrap();
+    let env = [("HOME", home), ("LOCALAPPDATA", home), ("XDG_STATE_HOME", home)];
+    let elsewhere = tempfile::tempdir().unwrap();
+    let o =
+        ws.rehearse_env(&["session", "start", "flows/s.yaml", "--output", elsewhere.path().to_str().unwrap()], &env);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let tree = ws.rehearse_env(&["tree"], &env);
+    let list = ws.rehearse_env(&["session", "list"], &env);
+    let stop = ws.rehearse_env(&["session", "stop"], &env);
+    assert!(text(&tree).contains("id=pin"), "{}", text(&tree));
+    assert!(text(&list).contains("flows/s.yaml"), "{}", text(&list));
+    assert_eq!(stop.status.code(), Some(0), "{}", text(&stop));
+    let after = ws.rehearse_env(&["session", "list"], &env);
+    assert!(text(&after).contains("No session is running"), "{}", text(&after));
+}
