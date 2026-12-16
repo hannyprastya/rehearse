@@ -22,6 +22,11 @@ tokio.workspace = true
 png.workspace = true
 uiautomation.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation.workspace = true
+core-foundation-sys.workspace = true
+png.workspace = true
+
 [dev-dependencies]
 rehearse-remote.workspace = true
 tempfile.workspace = true

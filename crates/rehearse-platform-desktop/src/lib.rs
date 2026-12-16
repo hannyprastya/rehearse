@@ -250,7 +250,11 @@ impl Device for Desktop {
     }
 
     fn device_steps(&self) -> &[DeviceStep] {
-        if self.platform == "windows" { &[DeviceStep::Window, DeviceStep::DarkMode] } else { &[] }
+        match self.platform {
+            "windows" => &[DeviceStep::Window, DeviceStep::DarkMode],
+            "macos" => &[DeviceStep::Window],
+            _ => &[],
+        }
     }
 
     /// The apps' theme, as Settings sets it; the setting as it was is kept on
@@ -287,16 +291,25 @@ impl Device for Desktop {
         }
     }
 
-    /// On Windows: what the system shows over the apps it started, through UI Automation.
+    /// What the system shows over the apps it started: through UI Automation on Windows, the
+    /// accessibility API on macOS.
     async fn system_driver(&self) -> Result<Arc<dyn rehearse_ports::Driver>, DeviceError> {
         #[cfg(windows)]
         {
             let d = system::WindowsSystem::new(self.started.clone()).map_err(|e| DeviceError(e.message))?;
             Ok(Arc::new(d))
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            Err(DeviceError(format!("`system:` steps on {} come later; today on Android and Windows", self.platform)))
+            let d = ax::MacSystem::new(self.started.clone()).map_err(|e| DeviceError(e.message))?;
+            Ok(Arc::new(d))
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            Err(DeviceError(format!(
+                "`system:` steps on {} come later; today on Android, iOS simulators, Windows and macOS",
+                self.platform
+            )))
         }
     }
 
@@ -310,7 +323,14 @@ impl Device for Desktop {
 
     async fn resize(&self, _app: &AppSpec, running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
         let pid = running.pid().ok_or_else(|| DeviceError("the app's process is not known".into()))?;
-        rehearse_process::resize_window(pid, width, height).map_err(DeviceError)
+        #[cfg(target_os = "macos")]
+        {
+            ax::resize(pid, width, height).map_err(DeviceError)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            rehearse_process::resize_window(pid, width, height).map_err(DeviceError)
+        }
     }
 
     /// Hands the link to the system, as a click on it would: the app that
@@ -395,17 +415,29 @@ impl Device for Desktop {
                 }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let pids = Arc::new(Mutex::new(pid.into_iter().collect::<Vec<u32>>()));
+            match ax::MacSystem::new(pids) {
+                Ok(d) => Ok(Box::new(rehearse_ports::WithDriver { running, driver: Arc::new(d) })),
+                Err(e) => {
+                    let _ = running.stop().await;
+                    Err(DeviceError(format!("the outside driver: {}", e.message)))
+                }
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = running.stop().await;
             Err(DeviceError(format!(
-                "`driver: outside` on {} comes later; today on Windows, Android and the web",
+                "`driver: outside` on {} comes later; today on Windows, macOS, Android, iOS simulators and the web",
                 self.platform
             )))
         }
     }
 }
 
+mod ax;
 mod browser;
 mod cdp;
 mod dialog;

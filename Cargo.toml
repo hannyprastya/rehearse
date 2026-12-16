@@ -29,6 +29,8 @@ rehearse-video = { path = "crates/rehearse-video" }
 anyhow = "1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
