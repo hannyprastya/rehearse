@@ -13,6 +13,7 @@ rehearse-flow.workspace = true
 rehearse-ports.workspace = true
 rehearse-process.workspace = true
 rehearse-protocol.workspace = true
+getrandom.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 base64.workspace = true

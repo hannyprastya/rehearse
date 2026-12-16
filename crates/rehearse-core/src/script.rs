@@ -47,6 +47,25 @@ Intl.NumberFormat.prototype.format = function (n) {
 };
 Intl.NumberFormat.prototype.resolvedOptions = function () { return { locale: this.__locale, numberingSystem: 'latn' }; };
 Number.prototype.toLocaleString = function (locales, options) { return new Intl.NumberFormat(locales, options).format(this); };
+// A function left in `output` is kept as its source, and made again for the next step's scripts:
+// only one this engine kept, marked with its own secret, never one in data from elsewhere (an
+// answer's body) that only looks like one.
+function __keep(v) {
+  return JSON.stringify(v, function (k, x) { return typeof x === 'function' ? { __function: String(x), __kept: __mark } : x; });
+}
+function __revive(v) {
+  if (!v || typeof v !== 'object') return v;
+  var keys = Object.keys(v);
+  if (keys.length === 2 && v.__kept === __mark && typeof v.__function === 'string') {
+    var src = v.__function;
+    try { return (0, eval)('(' + src + '\n)'); } catch (e) {}
+    // A method's own shape: `rp(n) { … }`.
+    try { var o = (0, eval)('({' + src + '\n})'); var f = o[Object.keys(o)[0]]; if (typeof f === 'function') return f; } catch (e) {}
+    return undefined;
+  }
+  for (var i = 0; i < keys.length; i++) v[keys[i]] = __revive(v[keys[i]]);
+  return v;
+}
 var http = {
   request: function (url, o) {
     o = o || {};
@@ -129,6 +148,8 @@ fn inside(root: &std::path::Path, relative: &str) -> Option<std::path::PathBuf> 
 #[derive(Clone)]
 pub struct Js {
     rt: Runtime,
+    /// The mark on the functions this engine keeps in `output`, which no data from elsewhere has.
+    mark: Arc<String>,
 }
 
 /// `random`: made-up data from the flow's seed (`__seed`, set for each
@@ -205,7 +226,10 @@ impl Js {
         let rt = Runtime::new().map_err(|e| format!("no script engine: {e}"))?;
         rt.set_memory_limit(MEMORY);
         rt.set_max_stack_size(1024 * 1024);
-        Ok(Js { rt })
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|e| format!("no randomness for the script engine: {e}"))?;
+        let mark = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Js { rt, mark: Arc::new(mark) })
     }
 
     /// Runs `code` (an expression, or with `program` a whole script) with
@@ -263,10 +287,15 @@ impl Js {
             })
             .map_err(|e| e.to_string())?;
             g.set("__number", number).map_err(|e| e.to_string())?;
+            g.set("__mark", self.mark.as_str()).map_err(|e| e.to_string())?;
             ctx.eval::<(), _>(PRELUDE).map_err(|e| caught(&ctx, e))?;
             ctx.eval::<(), _>(RANDOM).map_err(|e| caught(&ctx, e))?;
             for (name, value) in globals {
-                let v = ctx.json_parse(value.to_string()).map_err(|e| caught(&ctx, e))?;
+                let mut v = ctx.json_parse(value.to_string()).map_err(|e| caught(&ctx, e))?;
+                if name == "output" {
+                    let revive: Function = g.get("__revive").map_err(|e| e.to_string())?;
+                    v = revive.call((v,)).map_err(|e| caught(&ctx, e))?;
+                }
                 g.set(name.as_str(), v).map_err(|e| e.to_string())?;
             }
             if !globals.contains_key("output") {
@@ -276,7 +305,10 @@ impl Js {
             let source = if program { code.to_string() } else { format!("({code}\n)") };
             let value: rquickjs::Value = ctx.eval(source).map_err(|e| caught(&ctx, e))?;
             let output: rquickjs::Value = g.get("output").map_err(|e| e.to_string())?;
-            Ok(Outcome { value: to_json(&ctx, value), output: to_json(&ctx, output), logs: Vec::new() })
+            let keep: Function = g.get("__keep").map_err(|e| e.to_string())?;
+            let kept: Option<String> = keep.call((output,)).map_err(|e| caught(&ctx, e))?;
+            let output = kept.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+            Ok(Outcome { value: to_json(&ctx, value), output, logs: Vec::new() })
         });
         self.rt.set_interrupt_handler(None);
         let mut out = result.map_err(|e| {
