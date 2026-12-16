@@ -17,6 +17,8 @@ dependencies:
   file_selector_windows: ^0.9.3+6
   file_selector_platform_interface: ^2.7.0
   webview_flutter: ^4.14.1
+  # The web view's page on the web: an element of the page itself (lib/page_view_web.dart).
+  web: ^1.1.0
 dev_dependencies:
   flutter_lints: ^6.0.0
 

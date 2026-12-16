@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'backend.dart';
+import 'page_view.dart';
 
 /// The PIN that signs in.
 const pin = '1234';
@@ -279,6 +280,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                 ),
+              if (kIsWeb)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Semantics(
+                    identifier: 'openWeb',
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WebScreen())),
+                      child: const Text('Web view'),
+                    ),
+                  ),
+                ),
               Expanded(
                 child: Semantics(
                   identifier: 'items',
@@ -316,8 +329,9 @@ class ThemeShown extends StatelessWidget {
   }
 }
 
-/// A web view (Android): a page whose button the app's driver can't see, and
-/// the device's outside driver can. Its click comes back to the app.
+/// A web view (Android), or on the web the page as an element of the page (a
+/// platform view): a page whose button the app's driver can't see, and the
+/// device's outside driver can. Its click comes back to the app.
 class WebScreen extends StatefulWidget {
   const WebScreen({super.key});
 
@@ -349,7 +363,11 @@ class _WebScreenState extends State<WebScreen> {
             padding: const EdgeInsets.all(16),
             child: Semantics(identifier: 'webSaid', child: Text(said)),
           ),
-          Expanded(child: WebViewWidget(controller: web)),
+          Expanded(
+            child: kIsWeb
+                ? pageView(page, (m) => setState(() => said = 'Web view said: $m'))
+                : WebViewWidget(controller: web),
+          ),
         ],
       ),
     );

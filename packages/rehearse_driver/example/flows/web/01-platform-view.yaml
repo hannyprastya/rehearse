@@ -1,0 +1,13 @@
+# Inside a platform view on the web: an element of the page that Flutter
+# draws around and can't see into. The browser's outside driver reads it,
+# joined to the app's tree under the view, so the same selectors find it;
+# the press reaches the page, which tells the app. As flows/android/09-web-view.yaml.
+name: a button inside a platform view, pressed
+app:
+  web: build/web
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: openWeb }
+  - see: { text: Inside the web view }
+  - tap: { text: Press inside, role: button }
+  - see: { id: webSaid, text: "Web view said: clicked" }

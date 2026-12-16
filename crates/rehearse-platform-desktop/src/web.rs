@@ -52,11 +52,22 @@ pub struct Web {
     browser: PathBuf,
     /// The outside drivers of the browsers started, each by its process: what resizes a page.
     open: Mutex<Vec<(Option<u32>, std::sync::Weak<crate::browser::BrowserDriver>)>>,
+    /// The browsers of pages with a driver inside, newest last: what reads their platform views.
+    inside: Mutex<Vec<std::sync::Weak<Inside>>>,
+}
+
+/// A browser whose page has its own driver. Its DevTools connection is kept,
+/// unused, until the page shows a platform view (an element of the page that
+/// Flutter can't see into): then the browser's outside driver reads it.
+#[derive(Debug)]
+struct Inside {
+    devtools: Mutex<Option<rehearse_process::Devtools>>,
+    driver: tokio::sync::Mutex<Option<Arc<crate::browser::BrowserDriver>>>,
 }
 
 impl Web {
     pub fn new(browser: PathBuf) -> Self {
-        Self { browser, open: Mutex::default() }
+        Self { browser, open: Mutex::default(), inside: Mutex::default() }
     }
 
     /// The profile an app's browser keeps: a new one each launch, so a flow
@@ -251,6 +262,8 @@ struct WebRunning {
     driver: Option<Arc<dyn rehearse_ports::Driver>>,
     /// The page that opened the app, with the run's token in it: removed when it stops, kept profile or not.
     opening: Option<PathBuf>,
+    /// For a page with its own driver: the browser's connection, kept while the page runs.
+    _inside: Option<Arc<Inside>>,
 }
 
 #[async_trait]
@@ -310,6 +323,29 @@ impl Device for Web {
     /// (`keepState` keeps one profile instead).
     async fn clear_state(&self, _app: &AppSpec, _base: &Path) -> Result<(), DeviceError> {
         Ok(())
+    }
+
+    /// The browser's outside driver for the newest page with its own driver,
+    /// attached the first time it is asked for: what the page's platform views
+    /// show, in the screen's pixels, as the page's own driver gives its tree.
+    async fn system_driver(&self) -> Result<Arc<dyn rehearse_ports::Driver>, DeviceError> {
+        let inside = {
+            let mut all = crate::lock(&self.inside);
+            all.retain(|i| i.strong_count() > 0);
+            all.last().and_then(std::sync::Weak::upgrade)
+        }
+        .ok_or_else(|| DeviceError("no page with its own driver is open in a browser".into()))?;
+        let mut driver = inside.driver.lock().await;
+        if let Some(d) = driver.as_ref() {
+            return Ok(d.clone());
+        }
+        let devtools = crate::lock(&inside.devtools)
+            .take()
+            .ok_or_else(|| DeviceError("the browser's connection was lost".into()))?;
+        let cdp = crate::cdp::Cdp::attach(devtools, std::time::Duration::from_secs(30)).await.map_err(DeviceError)?;
+        let d = Arc::new(crate::browser::BrowserDriver::new(cdp).await.map_err(DeviceError)?.in_screen_pixels());
+        *driver = Some(d.clone());
+        Ok(d)
     }
 
     fn device_steps(&self) -> &[DeviceStep] {
@@ -373,13 +409,18 @@ impl Device for Web {
         args.push(format!("--app={target}"));
         let mut command = rehearse_process::command(&self.browser, &args, &std::env::temp_dir());
         let started = |e: std::io::Error| DeviceError(format!("{} could not start: {e}", self.browser.display()));
-        // The outside driver speaks the browser's DevTools protocol over two pipes the browser
-        // inherits: on a port of the loopback, any process on the machine could attach.
-        let (mut child, devtools) = if outside {
-            let (child, devtools) = rehearse_process::spawn_browser(&mut command).map_err(started)?;
-            (child, Some(devtools))
+        // The browser's DevTools protocol, over two pipes the browser inherits (on a port of the
+        // loopback, any process on the machine could attach): the outside driver's, or, for a
+        // page with its own driver, kept for its platform views.
+        let (mut child, devtools) = rehearse_process::spawn_browser(&mut command).map_err(started)?;
+        let (devtools, inside) = if outside {
+            (Some(devtools), None)
         } else {
-            (command.spawn().map_err(started)?, None)
+            let inside = Arc::new(Inside { devtools: Mutex::new(Some(devtools)), driver: Default::default() });
+            let mut all = crate::lock(&self.inside);
+            all.retain(|i| i.strong_count() > 0);
+            all.push(Arc::downgrade(&inside));
+            (None, Some(inside))
         };
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();
         crate::read_output(&mut child, &output);
@@ -390,6 +431,7 @@ impl Device for Web {
             profile: (!app.keep_state).then_some(profile.clone()),
             driver: None,
             opening: (!outside).then(|| profile.join(OPENING)),
+            _inside: inside,
         };
         if let Some(devtools) = devtools {
             let connected = async {

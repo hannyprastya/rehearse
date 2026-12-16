@@ -11,6 +11,8 @@
 #
 # `flows/ios/` holds what only a simulator does:
 # `rehearse test --platform ios flows/ios`.
+#
+# `flows/web/` holds what only the web does: `rehearse test --platform web flows/web`.
 flows: [flows/*.yaml]
 screenshots: all
 timeouts: { step: 10s }

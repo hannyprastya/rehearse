@@ -18,6 +18,8 @@ use rehearse_ports::{Device, Driver, DriverError};
 use rehearse_protocol::{Ability, Action, DriverEvent, Hello, NodeId, Rect, Tree};
 use tokio::sync::broadcast;
 
+use crate::picture::Picture;
+
 /// Where the outside driver's nodes start, so they never meet the app's.
 pub(crate) const OUTSIDE: u64 = 1 << 40;
 
@@ -30,6 +32,8 @@ pub(crate) struct Joined {
     outside: tokio::sync::Mutex<Option<Arc<dyn Driver>>>,
     /// The last element acted on was inside a platform view: typing and keys go there too.
     inside: AtomicBool,
+    /// Where the app's platform views showed in its last tree: what a picture of the app lacks.
+    views: std::sync::Mutex<Vec<Rect>>,
 }
 
 impl std::fmt::Debug for Joined {
@@ -44,7 +48,13 @@ fn contains(r: &Rect, x: f64, y: f64) -> bool {
 
 impl Joined {
     pub(crate) fn new(app: Arc<dyn Driver>, device: Arc<dyn Device>) -> Self {
-        Self { app, device, outside: tokio::sync::Mutex::new(None), inside: AtomicBool::new(false) }
+        Self {
+            app,
+            device,
+            outside: tokio::sync::Mutex::new(None),
+            inside: AtomicBool::new(false),
+            views: std::sync::Mutex::default(),
+        }
     }
 
     async fn outside(&self) -> Option<Arc<dyn Driver>> {
@@ -116,7 +126,15 @@ impl Driver for Joined {
 
     async fn tree(&self) -> Result<Tree, DriverError> {
         let tree = self.app.tree().await?;
-        if !tree.elements.iter().any(|e| e.role.as_deref() == Some(PLATFORM_VIEW) && !e.hidden) {
+        let views: Vec<Rect> = tree
+            .elements
+            .iter()
+            .filter(|e| e.role.as_deref() == Some(PLATFORM_VIEW) && !e.hidden)
+            .map(|e| e.rect)
+            .collect();
+        let none = views.is_empty();
+        *self.views.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = views;
+        if none {
             return Ok(tree);
         }
         let Some(o) = self.outside().await else { return Ok(tree) };
@@ -157,8 +175,24 @@ impl Driver for Joined {
         self.app.settle(budget).await
     }
 
+    /// The app's picture, and where its platform views are, the device's own
+    /// picture of them: the app's driver draws only what the app draws, and a
+    /// view's page or map is the platform's.
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
-        self.app.screenshot().await
+        let shot = self.app.screenshot().await?;
+        let views = self.views.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if views.is_empty() {
+            return Ok(shot);
+        }
+        let Some(o) = self.outside().await else { return Ok(shot) };
+        let Ok(theirs) = o.screenshot().await else { return Ok(shot) };
+        let (Ok(mut picture), Ok(theirs)) = (Picture::from_png(&shot), Picture::from_png(&theirs)) else {
+            return Ok(shot);
+        };
+        for r in &views {
+            picture.paste_from(&theirs, *r);
+        }
+        Ok(picture.to_png().unwrap_or(shot))
     }
 
     async fn set_network(&self, online: bool) -> Result<(), DriverError> {

@@ -260,6 +260,10 @@ pub(crate) struct BrowserDriver {
     /// when the network last did anything.
     network: Arc<Mutex<(HashMap<String, Instant>, Instant)>>,
     task: tokio::task::JoinHandle<()>,
+    /// The screen's pixels to a page pixel: 1 as the page measures (CSS pixels);
+    /// the device pixel ratio when its tree joins one an app's own driver gives in
+    /// the screen's pixels (a Flutter page's platform views).
+    scale: f64,
 }
 
 impl Drop for BrowserDriver {
@@ -391,7 +395,20 @@ impl BrowserDriver {
             .map(String::from)
             .to_vec(),
         };
-        Ok(Self { cdp, hello, events, network, task })
+        Ok(Self { cdp, hello, events, network, task, scale: 1.0 })
+    }
+
+    /// The same driver, its places in the screen's pixels (the page's times its
+    /// device pixel ratio), as a Flutter app's own driver gives them: for its tree
+    /// to join the app's, under the app's platform views.
+    pub(crate) fn in_screen_pixels(mut self) -> Self {
+        self.scale = self.hello.screen.scale.max(1.0);
+        self
+    }
+
+    /// A point in the units this driver reports, as the page measures it.
+    fn page_point(&self, p: Point) -> Point {
+        Point { x: p.x / self.scale, y: p.y / self.scale }
     }
 
     /// The page shown as in a window this size, whatever the window's own: a phone's, a tablet's.
@@ -432,7 +449,7 @@ impl BrowserDriver {
 
     async fn place(&self, node: Option<NodeId>, point: Option<Point>) -> Result<Point, DriverError> {
         match (node, point) {
-            (_, Some(p)) => Ok(p),
+            (_, Some(p)) => Ok(self.page_point(p)),
             (Some(n), None) => self.centre(n).await,
             (None, None) => Err(DriverError::new(ErrorCode::BadFlow, "a tap needs an element or a point")),
         }
@@ -486,8 +503,15 @@ impl Driver for BrowserDriver {
     async fn tree(&self) -> Result<Tree, DriverError> {
         // The helpers first: a page loaded before they were set up has none.
         let v = self.cdp.eval(&format!("{WATCH_JS}; {TREE_JS}")).await.map_err(failed)?;
-        let elements: Vec<Element> = serde_json::from_value(v)
+        let mut elements: Vec<Element> = serde_json::from_value(v)
             .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's elements: {e}")))?;
+        if self.scale != 1.0 {
+            for e in &mut elements {
+                let r = &mut e.rect;
+                (r.x, r.y, r.width, r.height) =
+                    (r.x * self.scale, r.y * self.scale, r.width * self.scale, r.height * self.scale);
+            }
+        }
         Ok(Tree { elements, settled: false })
     }
 
@@ -514,6 +538,7 @@ impl Driver for BrowserDriver {
                 self.mouse("mouseReleased", p, 1, 0).await
             }
             Action::Swipe { from, to, duration_ms } => {
+                let (from, to) = (self.page_point(from), self.page_point(to));
                 self.mouse("mouseMoved", from, 0, 0).await?;
                 self.mouse("mousePressed", from, 1, 0).await?;
                 let steps: u32 = 10;

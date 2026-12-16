@@ -87,6 +87,20 @@ impl Picture {
         }
     }
 
+    /// The rectangle's pixels taken from `other`, a picture of the same screen
+    /// in the same pixels: what another source shows there, put in. Clipped to both.
+    pub fn paste_from(&mut self, other: &Picture, rect: Rect) {
+        let (x0, y0, x1, y1) = self.bounds(rect);
+        for y in y0..y1.min(other.height) {
+            for x in x0..x1.min(other.width) {
+                let i = ((y * other.width + x) * 4) as usize;
+                if let Some(px) = other.rgba.get(i..i + 4) {
+                    self.set(x, y, [px[0], px[1], px[2], px[3]]);
+                }
+            }
+        }
+    }
+
     /// The rectangle filled: a secret on screen covered.
     pub fn fill(&mut self, rect: Rect, rgba: [u8; 4]) {
         let (x0, y0, x1, y1) = self.bounds(rect);
@@ -175,6 +189,18 @@ mod tests {
         let f = &f;
         let rgba = (0..h).flat_map(|y| (0..w).flat_map(move |x| f(x, y))).collect();
         Picture { width: w, height: h, rgba }
+    }
+
+    #[test]
+    fn a_platform_views_place_is_taken_from_the_other_picture() {
+        let black = [0, 0, 0, 255];
+        let white = [255, 255, 255, 255];
+        let mut app = picture(6, 4, |_, _| black);
+        // The other picture is smaller: what falls outside it is left as it was.
+        let device = picture(5, 4, |_, _| white);
+        app.paste_from(&device, Rect { x: 2.0, y: 1.0, width: 10.0, height: 2.0 });
+        let at = |x: u32, y: u32| app.rgba[((y * 6 + x) * 4) as usize];
+        assert_eq!([at(1, 1), at(2, 1), at(4, 2), at(5, 2), at(2, 3)], [0, 255, 255, 0, 0]);
     }
 
     #[test]
