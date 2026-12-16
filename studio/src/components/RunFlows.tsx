@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { BookOpen, ChevronDown, ListFilter, Play, SlidersHorizontal, Square, X } from "lucide-react";
+import { BookOpen, ChevronDown, ListChecks, ListFilter, Play, SlidersHorizontal, Square, X } from "lucide-react";
 import { commandLine, summary } from "../lib/choices";
+import { notifyError, notifySuccess } from "../lib/notify";
 import { notInAPlan } from "../lib/plans";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
@@ -24,6 +25,23 @@ import { Label } from "./ui/label";
 export function RunControls({ studio, flows }: { studio: Studio; flows: string[] }) {
   const { batch, plans } = studio;
   const [left, setLeft] = useState<string[]>([]);
+  const [checking, setChecking] = useState(false);
+  /** Every flow, steps file and plan, as `rehearse check` checks them; what is wrong is marked in the flow list. */
+  async function checkAll() {
+    setChecking(true);
+    try {
+      const found = await studio.checkAll();
+      if (found.length === 0) return notifySuccess("Every flow, steps file and plan checked: no problems.");
+      const files = new Set(found.flatMap((f) => (f.path ? [f.path] : f.plan ? [`plan ${f.plan}`] : [])));
+      const own = found.find((f) => f.path === null && f.plan === null);
+      const where = files.size > 0 ? ` in ${files.size} ${files.size === 1 ? "place" : "places"}, marked in the flow list` : "";
+      notifyError(`${found.length} ${found.length === 1 ? "problem" : "problems"}${where}.${own ? ` ${own.message}` : ""}`);
+    } catch (e) {
+      notifyError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setChecking(false);
+    }
+  }
   const picked = flows.filter((f) => !left.includes(f));
   const idle = !studio.busy && !batch?.running;
   /** Flows no plan runs: easy to forget, since no plan's button reaches them. */
@@ -140,6 +158,15 @@ export function RunControls({ studio, flows }: { studio: Studio; flows: string[]
       )}
       {!batch?.running && (
         <>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={checking}
+            onClick={() => void checkAll()}
+            title="Every flow, steps file and plan, as rehearse check checks them: what is wrong is marked in the flow list"
+          >
+            {checking ? <Spinner className="h-3 w-3" /> : <ListChecks className="h-3 w-3" />} Check all
+          </Button>
           <Button
             size="sm"
             variant={chosen ? "secondary" : "outline"}

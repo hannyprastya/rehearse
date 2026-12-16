@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{AiSpec, Flow, Workspace};
 use rehearse_host::studio::{
-    Bench, Choice, Choices, Environments, GuideChoice, Opened, PlanChoice, Problem, Ran, Server, ToRun,
+    Bench, Choice, Choices, Environments, Found, GuideChoice, Opened, PlanChoice, Problem, Ran, Server, ToRun,
 };
 use rehearse_ports::events::Failure;
 use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
@@ -134,6 +134,17 @@ impl Bench for Desk {
     fn check_workspace(&self, _: &str, text: &str) -> Vec<Problem> {
         let e = Workspace::from_yaml(text).err();
         e.map(|e| Problem { line: e.line, step: None, message: e.message }).into_iter().collect()
+    }
+    fn check_all(&self) -> Vec<Found> {
+        let message = "line 3, column 5: `tapp` is not a step".to_string();
+        let at = Found { path: Some("flows/a.yaml".into()), plan: None, line: Some(3), message };
+        let plan = Found {
+            path: None,
+            plan: Some("smoke".into()),
+            line: None,
+            message: "plan `smoke`: no flows match".into(),
+        };
+        vec![at, plan]
     }
     fn write_workspace(&self, file: &str, text: &str) -> Result<(), String> {
         Workspace::from_yaml(text).map_err(|e| e.to_string())?;
@@ -702,4 +713,17 @@ async fn results_are_opened_on_the_machine_and_never_served_as_a_page() {
     assert_eq!(p.ask("POST", "/api/runs/pdf", json!({ "run": "r1" })).await.status, 400);
     assert_eq!(p.ask("GET", "/api/devices", Value::Null).await.json()["attached"], json!([]));
     p.close().await;
+}
+
+#[tokio::test]
+async fn check_all_gives_each_problem_its_file_plan_and_line() {
+    let p = Page::open(None).await;
+    let got = p.ask("POST", "/api/check", Value::Null).await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    let all = got.json();
+    assert_eq!(
+        all[0],
+        json!({ "path": "flows/a.yaml", "plan": null, "line": 3, "message": "line 3, column 5: `tapp` is not a step" })
+    );
+    assert_eq!((&all[1]["path"], &all[1]["plan"]), (&Value::Null, &json!("smoke")));
 }

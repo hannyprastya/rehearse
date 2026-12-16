@@ -115,29 +115,104 @@ pub fn device_args(ws: &Workspace, given: &[String]) -> Vec<String> {
     planned.chain(given.iter().cloned()).collect()
 }
 
+/// A problem `rehearse check` finds, and where: the file it is in, relative
+/// to the workspace (none for the workspace's own file), the plan it is of,
+/// the line when known. Written out, it reads as `rehearse check` prints it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub file: Option<String>,
+    /// The flow or steps file that called the file at fault, when the fault is the called file's.
+    pub via: Option<String>,
+    pub plan: Option<String>,
+    pub line: Option<usize>,
+    /// What is wrong, its line and column first when known.
+    pub message: String,
+}
+
+impl Found {
+    fn in_file(file: &str, message: String) -> Self {
+        Found { file: Some(file.to_string()), via: None, plan: None, line: None, message }
+    }
+
+    fn flow_error(file: &str, e: &rehearse_flow::FlowError) -> Self {
+        Found { line: e.line, ..Found::in_file(file, e.to_string()) }
+    }
+
+    fn of(message: String) -> Self {
+        Found { file: None, via: None, plan: None, line: None, message }
+    }
+
+    fn of_plan(plan: &str, message: String) -> Self {
+        Found { plan: Some(plan.to_string()), ..Found::of(message) }
+    }
+}
+
+impl std::fmt::Display for Found {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (&self.file, &self.via) {
+            (Some(file), Some(via)) => write!(f, "{file} (called from {via}): {}", self.message),
+            (Some(file), None) => write!(f, "{file}: {}", self.message),
+            (None, _) => f.write_str(&self.message),
+        }
+    }
+}
+
+fn texts(found: Vec<Found>) -> Vec<String> {
+    found.iter().map(Found::to_string).collect()
+}
+
+/// The flow files `rehearse check` reads with nothing named: the workspace's,
+/// and every plan's, which need not be among them.
+pub fn every_file(ws: &Workspace, base: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = crate::find::flow_files(&[], ws, base)?;
+    for p in ws.plans.keys() {
+        let more = ws.clone().with_plan(p).and_then(|planned| crate::find::flow_files(&[], &planned, base));
+        files.extend(more.unwrap_or_default().into_iter().filter(|f| !files.contains(f)).collect::<Vec<_>>());
+    }
+    Ok(files)
+}
+
+/// What `rehearse check` checks: these files, these plans, and the workspace's
+/// own variables and default environment. The flows that read well, and every problem.
+pub fn check_files(ws: &Workspace, base: &Path, files: &[PathBuf], plans: &[String]) -> (Vec<FlowSource>, Vec<Found>) {
+    let (flows, mut found) = read_flows_found(files, ws, base);
+    found.extend(ws.uneven_variables().into_iter().map(Found::of));
+    for p in plans {
+        found.extend(plan_problems_found(ws, p, base));
+    }
+    // The default there is, though none may be asked for here.
+    if let Some(name) = ws.environment.as_deref() {
+        found.extend(ws.pick_environment(Some(name)).err().map(Found::of));
+    }
+    (flows, found)
+}
+
 /// What is wrong with a plan: its flows match nothing, it names an environment there isn't, or a
 /// device none of its flows has.
-pub fn plan_problems(ws: &Workspace, name: &str, base: &Path) -> Vec<String> {
+fn plan_problems_found(ws: &Workspace, name: &str, base: &Path) -> Vec<Found> {
     let planned = match ws.clone().with_plan(name) {
         Ok(p) => p,
-        Err(e) => return vec![e],
+        Err(e) => return vec![Found::of_plan(name, e)],
     };
     let mut out = Vec::new();
     let plan = &ws.plans[name];
     if let Some(e) = &plan.environment {
-        out.extend(ws.pick_environment(Some(e)).err().map(|e| format!("plan `{name}`: {e}")));
+        out.extend(ws.pick_environment(Some(e)).err().map(|e| Found::of_plan(name, format!("plan `{name}`: {e}"))));
     }
     let files = match crate::find::flow_files(&[], &planned, base) {
         Ok(f) => f,
         Err(e) => {
-            out.push(format!("plan `{name}`: {e}"));
+            out.push(Found::of_plan(name, format!("plan `{name}`: {e}")));
             return out;
         }
     };
     let (flows, _) = read_flows(&files, &planned, base);
     for device in plan.devices.keys() {
         if !flows.iter().any(|f| f.flow.devices.contains_key(device)) {
-            out.push(format!("plan `{name}`: none of its flows names a device `{device}` under `devices:`"));
+            out.push(Found::of_plan(
+                name,
+                format!("plan `{name}`: none of its flows names a device `{device}` under `devices:`"),
+            ));
         }
     }
     out
@@ -145,18 +220,23 @@ pub fn plan_problems(ws: &Workspace, name: &str, base: &Path) -> Vec<String> {
 
 /// Reads every flow; returns the flows, and every error with its file.
 pub fn read_flows(files: &[PathBuf], ws: &Workspace, base: &Path) -> (Vec<FlowSource>, Vec<String>) {
+    let (flows, found) = read_flows_found(files, ws, base);
+    (flows, texts(found))
+}
+
+fn read_flows_found(files: &[PathBuf], ws: &Workspace, base: &Path) -> (Vec<FlowSource>, Vec<Found>) {
     let mut flows = Vec::new();
     let mut errors = Vec::new();
     for f in files {
         let shown = f.strip_prefix(base).unwrap_or(f).to_string_lossy().replace('\\', "/");
         match std::fs::read_to_string(f) {
-            Err(e) => errors.push(format!("{shown}: {e}")),
+            Err(e) => errors.push(Found::in_file(&shown, e.to_string())),
             // A steps file is called by flows, not run on its own: checked, and left out.
             Ok(text) if StepsFile::is_steps_file(&text) => match StepsFile::from_yaml(&text) {
                 Ok(s) => errors.extend(check_called(&files_called(&s.steps), base, &mut vec![shown.clone()])),
-                Err(e) => errors.push(format!("{shown}: {e}")),
+                Err(e) => errors.push(Found::flow_error(&shown, &e)),
             },
-            Ok(text) => match read_flow(&shown, &text, ws, base) {
+            Ok(text) => match read_flow_found(&shown, &text, ws, base) {
                 Ok(f) => flows.push(f),
                 Err(e) => errors.extend(e),
             },
@@ -167,8 +247,14 @@ pub fn read_flows(files: &[PathBuf], ws: &Workspace, base: &Path) -> (Vec<FlowSo
 
 /// A flow from its text, with the steps files it calls checked; or what is wrong with it.
 pub fn read_flow(shown: &str, text: &str, ws: &Workspace, base: &Path) -> Result<FlowSource, Vec<String>> {
-    let flow = rehearse_flow::Flow::from_yaml_in(text, ws).map_err(|e| vec![format!("{shown}: {e}")])?;
-    let problems = calls(shown, &flow, base);
+    read_flow_found(shown, text, ws, base).map_err(texts)
+}
+
+fn read_flow_found(shown: &str, text: &str, ws: &Workspace, base: &Path) -> Result<FlowSource, Vec<Found>> {
+    let flow = rehearse_flow::Flow::from_yaml_in(text, ws).map_err(|e| vec![Found::flow_error(shown, &e)])?;
+    let mut called = files_called(&flow.steps);
+    called.extend(files_called(&flow.teardown));
+    let problems = check_called(&called, base, &mut vec![shown.to_string()]);
     if problems.is_empty() { Ok(FlowSource { file: shown.to_string(), flow }) } else { Err(problems) }
 }
 
@@ -176,33 +262,35 @@ pub fn read_flow(shown: &str, text: &str, ws: &Workspace, base: &Path) -> Result
 pub fn calls(shown: &str, flow: &rehearse_flow::Flow, base: &Path) -> Vec<String> {
     let mut called = files_called(&flow.steps);
     called.extend(files_called(&flow.teardown));
-    check_called(&called, base, &mut vec![shown.to_string()])
+    texts(check_called(&called, base, &mut vec![shown.to_string()]))
 }
 
 /// The problems with the steps files a steps file calls.
 pub fn calls_of(steps: &[rehearse_flow::Step], base: &Path) -> Vec<String> {
-    check_called(&files_called(steps), base, &mut vec!["these steps".to_string()])
+    texts(check_called(&files_called(steps), base, &mut vec!["these steps".to_string()]))
 }
 
 /// The problems with the steps files these steps call, at any depth: each must
 /// exist and read as a steps file, and none may call itself through others.
-fn check_called(files: &[String], base: &Path, chain: &mut Vec<String>) -> Vec<String> {
+/// A steps file that can't be read is the fault of the file that calls it, which is told.
+fn check_called(files: &[String], base: &Path, chain: &mut Vec<String>) -> Vec<Found> {
     let mut errors = Vec::new();
     for f in files {
         let from = chain.last().cloned().unwrap_or_default();
         if chain.contains(f) {
-            errors.push(format!("{from}: steps files call each other in a loop: {} → {f}", chain.join(" → ")));
+            let looped = format!("steps files call each other in a loop: {} → {f}", chain.join(" → "));
+            errors.push(Found::in_file(&from, looped));
             continue;
         }
         let text = match std::fs::read_to_string(base.join(f)) {
             Ok(t) => t,
             Err(e) => {
-                errors.push(format!("{from}: calls the steps file `{f}`: {e}"));
+                errors.push(Found::in_file(&from, format!("calls the steps file `{f}`: {e}")));
                 continue;
             }
         };
         match StepsFile::from_yaml(&text) {
-            Err(e) => errors.push(format!("{f} (called from {from}): {e}")),
+            Err(e) => errors.push(Found { via: Some(from), ..Found::flow_error(f, &e) }),
             Ok(s) => {
                 chain.push(f.clone());
                 errors.extend(check_called(&files_called(&s.steps), base, chain));

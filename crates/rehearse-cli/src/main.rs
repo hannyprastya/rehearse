@@ -246,28 +246,17 @@ fn check(a: CheckArgs) -> ExitCode {
     };
     let found = match &a.plan {
         Some(p) => ws.clone().with_plan(p).and_then(|planned| find::flow_files(&[], &planned, &base)),
+        // With nothing named, every plan's flows too: they need not be among the workspace's.
+        None if a.paths.is_empty() => prep::every_file(&ws, &base),
         None => find::flow_files(&a.paths, &ws, &base),
     };
-    let mut files = match found {
+    let files = match found {
         Ok(f) => f,
         Err(e) => return bad(e),
     };
-    // With nothing named, every plan's flows too: they need not be among the workspace's.
-    if a.plan.is_none() && a.paths.is_empty() {
-        for p in &plans {
-            let more = ws.clone().with_plan(p).and_then(|planned| find::flow_files(&[], &planned, &base));
-            files.extend(more.unwrap_or_default().into_iter().filter(|f| !files.contains(f)).collect::<Vec<_>>());
-        }
-    }
-    let (flows, mut errors) = prep::read_flows(&files, &ws, &base);
-    errors.extend(ws.uneven_variables());
-    for p in &plans {
-        errors.extend(prep::plan_problems(&ws, p, &base));
-    }
-    // The default there is, though none may be asked for here.
-    if let Some(name) = ws.environment.as_deref() {
-        errors.extend(ws.pick_environment(Some(name)).err());
-    }
+    // The same check as Studio's Check all.
+    let (flows, found) = prep::check_files(&ws, &base, &files, &plans);
+    let errors: Vec<String> = found.iter().map(ToString::to_string).collect();
     if a.common.json {
         let out = serde_json::json!({ "ok": errors.is_empty(), "flows": flows.iter().map(|f| &f.file).collect::<Vec<_>>(), "errors": errors });
         println!("{out}");

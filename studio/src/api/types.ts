@@ -142,6 +142,15 @@ export interface Problem {
   message: string;
 }
 
+/** A problem Check all finds, as `rehearse check` says it: the file it is in (none for the
+ * workspace's own), the plan it is of, its line when known. */
+export interface Found {
+  path: string | null;
+  plan: string | null;
+  line: number | null;
+  message: string;
+}
+
 export interface Checked {
   problems: Problem[];
   /** Why the flow does not run in the environment chosen, by its tags, when it does not. */

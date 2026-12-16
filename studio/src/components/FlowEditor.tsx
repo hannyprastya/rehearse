@@ -218,6 +218,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
           text={yaml}
           dark={dark}
           problems={placed}
+          goTo={studio.goTo}
           steps={gutterSteps}
           onRunOne={studio.runOne}
           onRunTo={studio.runTo}
