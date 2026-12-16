@@ -718,7 +718,7 @@ impl Driver for BrowserDriver {
                     (r.x * self.scale, r.y * self.scale, r.width * self.scale, r.height * self.scale);
             }
         }
-        Ok(Tree { elements, settled: false })
+        Ok(Tree { elements, settled: false, origin: None })
     }
 
     async fn act(&self, action: Action) -> Result<(), DriverError> {

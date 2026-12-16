@@ -120,6 +120,11 @@ pub struct Tree {
     /// Whether the screen was settled when the tree was taken.
     #[serde(default)]
     pub settled: bool,
+    /// Where the app's view starts on the screen, in the screen's pixels,
+    /// when that isn't the screen's corner: an Android app in split screen or
+    /// in a window of its own. The elements' rectangles are the view's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Point>,
 }
 
 impl Tree {

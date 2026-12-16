@@ -7,8 +7,10 @@
 //! step waiting on the screen doesn't count the time (iOS's runner takes
 //! seconds to start).
 //!
-//! Both trees are in the screen's pixels: on Android, a Flutter view fills
-//! the screen from its corner, as the outside driver measures it.
+//! The outside driver measures the screen and the app's driver its own view,
+//! both in the screen's pixels: where the view starts away from the screen's
+//! corner (an Android app in split screen), the app's tree says where, and
+//! what is inside is moved into the view's place, as is the picture of it.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
@@ -17,7 +19,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rehearse_ports::{Device, Driver, DriverError};
-use rehearse_protocol::{Ability, Action, DriverEvent, Hello, NodeId, Rect, Tree};
+use rehearse_protocol::{Ability, Action, DriverEvent, Hello, NodeId, Point, Rect, Tree};
 use tokio::sync::broadcast;
 
 use crate::picture::Picture;
@@ -36,8 +38,9 @@ pub(crate) struct Joined {
     starting: Arc<AtomicBool>,
     /// The last element acted on was inside a platform view: typing and keys go there too.
     inside: AtomicBool,
-    /// Where the app's platform views showed in its last tree: what a picture of the app lacks.
-    views: std::sync::Mutex<Vec<Rect>>,
+    /// Where the app's platform views showed in its last tree, what a picture
+    /// of the app lacks, and where its view starts on the screen.
+    views: std::sync::Mutex<(Vec<Rect>, Option<Point>)>,
 }
 
 impl std::fmt::Debug for Joined {
@@ -101,8 +104,10 @@ impl Joined {
     }
 }
 
-/// The app's tree with the elements inside its platform views joined under them.
+/// The app's tree with the elements inside its platform views joined under
+/// them, moved from the screen's place into the app's view's.
 pub(crate) fn join(mut app: Tree, outside: Tree) -> Tree {
+    let (dx, dy) = app.origin.map_or((0.0, 0.0), |o| (o.x, o.y));
     let views: Vec<(NodeId, Rect)> = app
         .elements
         .iter()
@@ -110,7 +115,9 @@ pub(crate) fn join(mut app: Tree, outside: Tree) -> Tree {
         .map(|e| (e.node, e.rect))
         .collect();
     let mut joined: HashSet<u64> = HashSet::new();
-    for e in outside.elements {
+    for mut e in outside.elements {
+        e.rect.x -= dx;
+        e.rect.y -= dy;
         let (cx, cy) = (e.rect.x + e.rect.width / 2.0, e.rect.y + e.rect.height / 2.0);
         let Some((view, r)) = views.iter().find(|(_, r)| contains(r, cx, cy)) else { continue };
         // The view itself, and what holds it, are already the app's element.
@@ -122,7 +129,6 @@ pub(crate) fn join(mut app: Tree, outside: Tree) -> Tree {
             _ => *view,
         };
         joined.insert(e.node.0);
-        let mut e = e;
         e.node = NodeId(e.node.0 + OUTSIDE);
         e.parent = Some(parent);
         app.elements.push(e);
@@ -145,7 +151,7 @@ impl Driver for Joined {
             .map(|e| e.rect)
             .collect();
         let none = views.is_empty();
-        *self.views.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = views;
+        *self.views.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (views, tree.origin);
         if none {
             return Ok(tree);
         }
@@ -192,7 +198,7 @@ impl Driver for Joined {
     /// view's page or map is the platform's.
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
         let shot = self.app.screenshot().await?;
-        let views = self.views.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let (views, origin) = self.views.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if views.is_empty() {
             return Ok(shot);
         }
@@ -201,8 +207,9 @@ impl Driver for Joined {
         let (Ok(mut picture), Ok(theirs)) = (Picture::from_png(&shot), Picture::from_png(&theirs)) else {
             return Ok(shot);
         };
+        let at = origin.map_or((0, 0), |o| (o.x.round() as i64, o.y.round() as i64));
         for r in &views {
-            picture.paste_from(&theirs, *r);
+            picture.paste_from(&theirs, *r, at);
         }
         Ok(picture.to_png().unwrap_or(shot))
     }
@@ -260,6 +267,7 @@ mod tests {
                 el(5, Some(1), PLATFORM_VIEW, (0.0, 500.0, 1000.0, 1000.0)),
             ],
             settled: true,
+            origin: None,
         };
         let outside = Tree {
             elements: vec![
@@ -270,10 +278,35 @@ mod tests {
                 el(5, Some(1), "button", (100.0, 1800.0, 200.0, 80.0)), // below the view: the app's own
             ],
             settled: false,
+            origin: None,
         };
         let t = join(app, outside);
         let added: Vec<(u64, Option<u64>)> =
             t.elements[2..].iter().map(|e| (e.node.0 - OUTSIDE, e.parent.map(|p| p.0))).collect();
         assert_eq!(added, [(3, Some(5)), (4, Some(3 + OUTSIDE))], "under the view, and under each other");
+    }
+
+    #[test]
+    fn a_view_away_from_the_screens_corner_takes_what_is_in_its_place() {
+        // The app is the lower half of a 1000 by 2000 screen, as in split screen.
+        let app = Tree {
+            elements: vec![
+                el(1, None, "group", (0.0, 0.0, 1000.0, 1000.0)),
+                el(5, Some(1), PLATFORM_VIEW, (0.0, 200.0, 1000.0, 600.0)),
+            ],
+            settled: true,
+            origin: Some(Point { x: 0.0, y: 1000.0 }),
+        };
+        let outside = Tree {
+            elements: vec![
+                el(2, None, "button", (100.0, 300.0, 200.0, 80.0)), // in the other app, above
+                el(3, None, "button", (100.0, 1300.0, 200.0, 80.0)), // inside the view
+            ],
+            settled: false,
+            origin: None,
+        };
+        let t = join(app, outside);
+        let added: Vec<(u64, f64)> = t.elements[2..].iter().map(|e| (e.node.0 - OUTSIDE, e.rect.y)).collect();
+        assert_eq!(added, [(3, 300.0)], "in the view's pixels, and only what is in it");
     }
 }

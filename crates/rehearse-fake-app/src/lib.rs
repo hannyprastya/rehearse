@@ -116,7 +116,7 @@ pub async fn serve(
             method::PING => RpcMessage::response(id, json!({})),
             method::TREE => RpcMessage::response(
                 id,
-                serde_json::to_value(Tree { elements: app.tree(), settled: true }).unwrap_or_default(),
+                serde_json::to_value(Tree { elements: app.tree(), settled: true, origin: None }).unwrap_or_default(),
             ),
             method::SETTLE => RpcMessage::response(id, json!({ "settled": true })),
             method::NETWORK => {

@@ -175,7 +175,7 @@ fn android_the_systems_own_screens_are_answered() {
         &["test", "--platform", "android", "flows/android", "--output", out.path().to_str().unwrap()],
     );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("9 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("10 passed, 0 failed"), "{}", text(&o));
 
     let run_dir = only_run(out.path());
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
@@ -216,6 +216,65 @@ fn android_the_systems_own_screens_are_answered() {
     // The location: the test providers gone, and the shell not left able to make more.
     assert!(!on_device("dumpsys location").contains("[mock]"), "the test providers removed");
     assert_eq!(mock_locations(), mocking, "mock locations as they were");
+}
+
+#[test]
+#[ignore = "needs the example's APK and an Android device or emulator: cargo xtask driver"]
+fn android_a_web_view_in_split_screen_is_joined_where_it_is() {
+    let _device = device();
+    let apk = example().join("build/app/outputs/flutter-apk/app-release.apk");
+    assert!(apk.is_file(), "{} is not built: run `cargo xtask driver` with a device attached", apk.display());
+    if !on_device("dumpsys activity service SystemUIService WMShell help").contains("moveToSideStage") {
+        eprintln!("note: this device's shell can't put an app in split screen, so that flow was not run");
+        return;
+    }
+    let adb = rehearse_platform_android::Adb::find().expect("adb");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let serial = std::env::var("ANDROID_SERIAL")
+        .ok()
+        .or_else(|| rt.block_on(adb.devices()).ok().and_then(|d| d.into_iter().next()))
+        .expect("a device");
+    // The app goes to split screen's lower half, beside Settings, once it has started.
+    on_device("am start -W -n com.android.settings/.Settings");
+    let split = "T=$(am stack list | grep 'rehearse_example/' | grep 'visible=true' | head -n 1 \
+                 | sed 's/.*taskId=\\([0-9]*\\).*/\\1/'); \
+                 dumpsys activity service SystemUIService WMShell splitscreen moveToSideStage $T 1 > /dev/null";
+    let json = |s: &str| serde_json::to_string(s).unwrap();
+    let flow = format!(
+        "name: a web view in split screen\n\
+         app:\n  android: {{ apk: {}, package: dev.rehearse.rehearse_example }}\n\
+         steps:\n\
+         \x20 - run: [{}, -s, {}, shell, {}]\n\
+         \x20 - wait: 1s\n\
+         \x20 - setText: {{ id: pin, to: \"1234\" }}\n\
+         \x20 - tap: {{ id: signIn }}\n\
+         \x20 - see: {{ text: Welcome back }}\n\
+         \x20 - tap: {{ id: openWeb }}\n\
+         \x20 - see: {{ text: Inside the web view }}\n\
+         \x20 - tap: {{ text: Press inside, role: button }}\n\
+         \x20 - see: {{ id: webSaid, text: \"Web view said: clicked\" }}\n",
+        json(&apk.to_string_lossy()),
+        json(&adb.program().to_string_lossy()),
+        json(&serial),
+        json(split),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("rehearse.yaml"), "flows: [flows/*.yaml]\nscreenshots: all\n").unwrap();
+    std::fs::create_dir(dir.path().join("flows")).unwrap();
+    std::fs::write(dir.path().join("flows/split.yaml"), flow).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let o = rehearse(dir.path(), &["test", "--platform", "android", "--output", out.path().to_str().unwrap()]);
+    on_device("input keyevent KEYCODE_HOME");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+
+    // It was in split screen: the app's last picture, with the page in it, is shorter than the screen.
+    let screen: f64 =
+        on_device("wm size").rsplit('x').next().and_then(|h| h.trim().parse().ok()).expect("the screen's height");
+    let steps = only_run(out.path()).join("01-a-web-view-in-split-screen/steps");
+    let last = std::fs::read_dir(&steps).unwrap().map(|e| e.unwrap().path()).max().unwrap();
+    let png = std::fs::read(&last).unwrap();
+    let height = f64::from(u32::from_be_bytes(png[20..24].try_into().unwrap()));
+    assert!(height < screen * 0.75, "{} is {height} pixels high, the screen {screen}", last.display());
 }
 
 /// Both iOS runs in one test: they share the simulator, and a run clears the app the other drives.

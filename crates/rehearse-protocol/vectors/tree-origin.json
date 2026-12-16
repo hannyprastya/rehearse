@@ -1,0 +1,12 @@
+{
+  "about": "An app in the lower half of the screen (split screen): its view starts 1213 pixels down",
+  "type": "tree",
+  "json": {
+    "settled": true,
+    "origin": { "x": 0, "y": 1213 },
+    "elements": [
+      { "node": 1, "role": "group", "rect": { "x": 0, "y": 0, "width": 1080, "height": 1187 } },
+      { "node": 2, "parent": 1, "role": "platformView", "rect": { "x": 0, "y": 300, "width": 1080, "height": 600 } }
+    ]
+  }
+}

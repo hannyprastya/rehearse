@@ -87,13 +87,18 @@ impl Picture {
         }
     }
 
-    /// The rectangle's pixels taken from `other`, a picture of the same screen
-    /// in the same pixels: what another source shows there, put in. Clipped to both.
-    pub fn paste_from(&mut self, other: &Picture, rect: Rect) {
+    /// The rectangle's pixels taken from `other`, a picture of the screen this
+    /// one is part of, in the same pixels, with this one's corner at `at` in
+    /// it: what another source shows there, put in. Clipped to both.
+    pub fn paste_from(&mut self, other: &Picture, rect: Rect, at: (i64, i64)) {
         let (x0, y0, x1, y1) = self.bounds(rect);
-        for y in y0..y1.min(other.height) {
-            for x in x0..x1.min(other.width) {
-                let i = ((y * other.width + x) * 4) as usize;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (ox, oy) = (i64::from(x) + at.0, i64::from(y) + at.1);
+                if ox < 0 || oy < 0 || ox >= i64::from(other.width) || oy >= i64::from(other.height) {
+                    continue;
+                }
+                let i = ((oy * i64::from(other.width) + ox) * 4) as usize;
                 if let Some(px) = other.rgba.get(i..i + 4) {
                     self.set(x, y, [px[0], px[1], px[2], px[3]]);
                 }
@@ -198,9 +203,19 @@ mod tests {
         let mut app = picture(6, 4, |_, _| black);
         // The other picture is smaller: what falls outside it is left as it was.
         let device = picture(5, 4, |_, _| white);
-        app.paste_from(&device, Rect { x: 2.0, y: 1.0, width: 10.0, height: 2.0 });
+        app.paste_from(&device, Rect { x: 2.0, y: 1.0, width: 10.0, height: 2.0 }, (0, 0));
         let at = |x: u32, y: u32| app.rgba[((y * 6 + x) * 4) as usize];
         assert_eq!([at(1, 1), at(2, 1), at(4, 2), at(5, 2), at(2, 3)], [0, 255, 255, 0, 0]);
+    }
+
+    #[test]
+    fn a_view_away_from_the_screens_corner_takes_its_place_from_where_it_is() {
+        let mut app = picture(4, 2, |_, _| [0, 0, 0, 255]);
+        // The app's view is the lower half of a 4 by 4 screen whose rows are numbered.
+        let screen = picture(4, 4, |_, y| [y as u8, 0, 0, 255]);
+        app.paste_from(&screen, Rect { x: 1.0, y: 0.0, width: 2.0, height: 2.0 }, (0, 2));
+        let at = |x: u32, y: u32| app.rgba[((y * 4 + x) * 4) as usize];
+        assert_eq!([at(0, 0), at(1, 0), at(2, 1), at(3, 1)], [0, 2, 3, 0], "the screen's rows 2 and 3");
     }
 
     #[test]

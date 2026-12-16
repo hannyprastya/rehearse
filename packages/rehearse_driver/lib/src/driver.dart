@@ -232,7 +232,11 @@ final class _Driver with WidgetsBindingObserver {
       case p.Methods.ping:
         return const <String, Object?>{};
       case p.Methods.tree:
-        return _surface.tree().toJson();
+        final tree = _surface.tree();
+        // A platform view's insides are read from the screen, so where the
+        // app's view is on it matters: the Android part says.
+        if (!runsOnAndroid || !tree.elements.any((e) => e.role == 'platformView')) return tree.toJson();
+        return p.Tree(tree.elements, settled: tree.settled, origin: await askViewOrigin()).toJson();
       case p.Methods.act:
         await _surface.act(p.Action.fromJson(params));
         return const <String, Object?>{};
