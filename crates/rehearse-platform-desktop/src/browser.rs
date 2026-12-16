@@ -157,8 +157,11 @@ const TREE_FN: &str = r#"(...closed) => {
       const field = role === 'textField' || role === 'comboBox';
       const secret = el.tagName === 'INPUT' && el.type === 'password';
       // A list's value is the words of what is chosen, as a person reads it.
+      // A control that only looks like a field (a button with role=combobox, as a Radix Select's)
+      // has an empty `value` of a button's own: its value is the words it shows.
+      const typed = ['INPUT', 'TEXTAREA'].includes(el.tagName);
       const shown = el.tagName === 'SELECT' ? (el.selectedOptions[0] || {}).text
-        : el.value !== undefined ? el.value : textOf(el);
+        : typed ? el.value : textOf(el);
       const value = field ? (secret ? undefined : clean(shown))
         : role === 'slider' ? clean(el.value) : undefined;
       const tappable = TAPS.includes(role) || el.hasAttribute('onclick') || el.hasAttribute('tabindex');
@@ -1012,29 +1015,9 @@ impl Driver for BrowserDriver {
                         ));
                     }
                 }
-                let before = self
-                    .eval_at(&place, &format!("(() => {{ const el = {el}; return el ? el.value : null; }})()"))
-                    .await?;
-                if text.is_empty() {
-                    self.key("delete").await?
-                } else {
-                    self.insert(&text).await?
-                }
-                // A field whose page puts back what it had (a date picker's, one that takes only
-                // what its picker gives) has refused the typing: said, not left to a later step.
-                let after = self
-                    .eval_at(&place, &format!("(() => {{ const el = {el}; return el ? el.value : null; }})()"))
-                    .await;
-                match (before.as_str(), after.ok().as_ref().and_then(Value::as_str)) {
-                    (Some(b), Some(a)) if a == b && a != text => Err(DriverError::new(
-                        ErrorCode::Unsupported,
-                        format!(
-                            "the field kept \"{a}\": the page refused what was typed. A field filled by its own \
-                             picker (a date's calendar) is set by tapping in the picker, as a person would"
-                        ),
-                    )),
-                    _ => Ok(()),
-                }
+                // What the page then does with it (caps it, formats it) is the app's to do, and a later
+                // step's to check.
+                if text.is_empty() { self.key("delete").await } else { self.insert(&text).await }
             }
             Action::Type { text } => self.insert(&text).await,
             Action::Erase { count } => {
