@@ -110,7 +110,7 @@ packages:
   rehearse_driver:
     dependency: "direct main"
     description:
-      path: "../../../packages/rehearse_driver"
+      path: "../../../packages/flutter_driver"
       relative: true
     source: path
     version: "0.0.1"
@@ -127,6 +127,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.4"
+  web:
+    dependency: transitive
+    description:
+      name: web
+      sha256: e119e82ac4795c7925103b7cf3768191f33941b99e7ccffbd6c645201d9f606b
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.2"
 sdks:
   dart: ">=3.14.0 <4.0.0"
   flutter: ">=3.50.0"

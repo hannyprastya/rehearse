@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/runner-AGPL--3.0-blue" alt="Runner: AGPL-3.0"></a>
-  <a href="packages/rehearse_driver/LICENSE"><img src="https://img.shields.io/badge/driver-MPL--2.0-blue" alt="Driver: MPL-2.0"></a>
+  <a href="packages/flutter_driver/LICENSE"><img src="https://img.shields.io/badge/driver-MPL--2.0-blue" alt="Driver: MPL-2.0"></a>
   <img src="https://img.shields.io/badge/flutter-3.50%2B-02569B" alt="Flutter 3.50+">
   <img src="https://img.shields.io/badge/status-pre--1.0-orange" alt="Pre-1.0">
 </p>
@@ -70,7 +70,7 @@ cargo install --path crates/rehearse-cli
 # pubspec.yaml
 dependencies:
   rehearse_driver:
-    path: ../rehearse/packages/rehearse_driver   # until it is on pub.dev
+    path: ../rehearse/packages/flutter_driver   # until it is on pub.dev
 ```
 
 ```dart
@@ -86,7 +86,7 @@ flutter build windows -t lib/main_rehearse.dart       # or linux, macos
 flutter build apk --release -t lib/main_rehearse.dart
 ```
 
-Release builds come from `lib/main.dart` as before and never carry the driver; `rehearse check --release <build>` fails a build that does, as a line for the pipeline that ships. Give the elements flows need an identifier: `Semantics(identifier: 'signIn', child: …)`. Editors check flows as you write them with the JSON Schemas in [schema/](schema): in VS Code's YAML extension, put `# yaml-language-server: $schema=<path>/flow.schema.json` at a flow's top, or print one with `rehearse schema`. [The driver's README](packages/rehearse_driver/README.md) has the details, Android's included.
+Release builds come from `lib/main.dart` as before and never carry the driver; `rehearse check --release <build>` fails a build that does, as a line for the pipeline that ships. Give the elements flows need an identifier: `Semantics(identifier: 'signIn', child: …)`. Editors check flows as you write them with the JSON Schemas in [schema/](schema): in VS Code's YAML extension, put `# yaml-language-server: $schema=<path>/flow.schema.json` at a flow's top, or print one with `rehearse schema`. [The driver's README](packages/flutter_driver/README.md) has the details, Android's included.
 
 ## Try it
 
@@ -98,7 +98,7 @@ cd rehearse
 cargo xtask driver
 ```
 
-It checks and tests the driver, builds the example for this desktop with the driver in it, and runs its flows end to end; with an Android emulator or device attached, the Android flows too. To run them yourself, `cd packages/rehearse_driver/example` and `rehearse test`.
+It checks and tests the driver, builds the example for this desktop with the driver in it, and runs its flows end to end; with an Android emulator or device attached, the Android flows too. To run them yourself, `cd packages/flutter_driver/example` and `rehearse test`.
 
 For a product with a server, see [examples/](examples): a shop's till that sells offline and syncs, checked through its server's API, and a team's two apps on one phone, a code passed between them and a leave approved with the device's PIN. `cargo xtask examples` builds and runs both.
 
@@ -221,8 +221,8 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 
 - [DESIGN.md](docs/DESIGN.md): what Rehearse does, and why, as built.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): how its code is shaped, and how to add a step, a platform or a driver.
-- [The driver's README](packages/rehearse_driver/README.md): putting it in an app.
-- [The example app](packages/rehearse_driver/example) and its flows: one for each part of the driver, Android's own screens included.
+- [The driver's README](packages/flutter_driver/README.md): putting it in an app.
+- [The example app](packages/flutter_driver/example) and its flows: one for each part of the driver, Android's own screens included.
 
 ## Contributing
 
@@ -233,7 +233,7 @@ Issues and pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) fi
 Changes to Rehearse stay open:
 
 - **The runner and the CLI** (everything outside `packages/`) are under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). A changed version, whether distributed or offered to others over a network, such as a hosted test service, must make its source available under the same licence.
-- **The Dart driver** (`packages/rehearse_driver`), which is compiled into the apps it tests, is under the [Mozilla Public License 2.0](packages/rehearse_driver/LICENSE) (`MPL-2.0`). Changes to its own files must be published; the app it is compiled into stays its owner's, under any licence.
+- **The Dart driver** (`packages/flutter_driver`), which is compiled into the apps it tests, is under the [Mozilla Public License 2.0](packages/flutter_driver/LICENSE) (`MPL-2.0`). Changes to its own files must be published; the app it is compiled into stays its owner's, under any licence.
 - **Your flows** (the YAML files you write) and your apps are yours: running Rehearse on them places no licence on them.
 
 Contributions come in under the same licences: see [CONTRIBUTING.md](CONTRIBUTING.md).

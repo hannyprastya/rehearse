@@ -8,7 +8,7 @@ use rehearse_flow::{StepKind, schema};
 use serde_json::Value;
 
 fn example() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/rehearse_driver/example")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/flutter_driver/example")
 }
 
 fn yaml(text: &str) -> Value {

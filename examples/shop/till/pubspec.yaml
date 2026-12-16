@@ -13,7 +13,7 @@ dependencies:
   # Only lib/main_rehearse.dart, the test build's entry, uses it; a release
   # build from lib/main.dart leaves it out.
   rehearse_driver:
-    path: ../../../packages/rehearse_driver
+    path: ../../../packages/flutter_driver
 
 dev_dependencies:
   flutter_lints: ^6.0.0

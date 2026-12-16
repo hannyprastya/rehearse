@@ -133,8 +133,8 @@ fn desktop() -> &'static str {
 /// The Dart driver: its analysis and unit tests, then the example app built
 /// for this desktop with the driver in it, and Rehearse's flows run on it.
 fn driver() -> Result<()> {
-    const PACKAGE: &str = "packages/rehearse_driver";
-    const EXAMPLE: &str = "packages/rehearse_driver/example";
+    const PACKAGE: &str = "packages/flutter_driver";
+    const EXAMPLE: &str = "packages/flutter_driver/example";
     // On a fresh clone (CI, a new machine) nothing is fetched yet.
     flutter("the driver's packages", "flutter", PACKAGE, &["pub", "get"])?;
     flutter("the example's packages", "flutter", EXAMPLE, &["pub", "get"])?;

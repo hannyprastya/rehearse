@@ -661,7 +661,7 @@ mod uia {
         #[ignore = "starts the example app's Windows build and types: needs `cargo xtask driver`, and the desktop to itself"]
         async fn set_text_types_where_a_flutter_field_refuses_its_value() {
             let exe =
-                root().join("packages/rehearse_driver/example/build/windows/x64/runner/Release/rehearse_example.exe");
+                root().join("packages/flutter_driver/example/build/windows/x64/runner/Release/rehearse_example.exe");
             let (app, _) = start(&exe);
             let sys = WindowsSystem::new(Arc::new(Mutex::new(vec![app.0.id()]))).unwrap();
             // Flutter draws its first frame a moment after the window shows.

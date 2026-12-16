@@ -120,7 +120,7 @@ jobs:
           channel: stable
           cache: true
       - name: The example's APKs, with the driver
-        working-directory: packages/rehearse_driver/example
+        working-directory: packages/flutter_driver/example
         run: |
           flutter pub get
           # The same app under another package, for the flow with two apps on one phone.
