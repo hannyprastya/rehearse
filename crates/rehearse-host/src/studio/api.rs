@@ -57,6 +57,7 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "workspace" if is(&Method::PUT) => save_workspace(&studio, req).await,
         "workspace/check" if is(&Method::POST) => check_workspace(&studio, req).await,
         "check" if is(&Method::POST) => Ok(json!(studio.bench.check_all())),
+        "run/again" if is(&Method::PUT) => run_again(&studio, req).await,
         "session" if is(&Method::POST) => start(&studio, req).await,
         "session" if is(&Method::DELETE) => end(&studio).await,
         "step" if is(&Method::POST) => step(&studio, req).await,
@@ -113,6 +114,7 @@ fn info(studio: &Studio) -> Value {
         "flows": studio.bench.flows(),
         "shared": studio.bench.shared(),
         "running": studio.runs(),
+        "runAgain": studio.runs_again(),
         "environments": studio.bench.environments(),
         "plans": studio.bench.plans(),
         "ai": {
@@ -531,4 +533,16 @@ async fn set_goal(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
     session.agents().map_err(|f| failed(&f))?;
     agent::start(studio, session, assistant, g.app, g.goal).map_err(|e| problem(StatusCode::CONFLICT, e))?;
     Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+struct RunAgain {
+    on: bool,
+}
+
+/// Run again on save, switched on or off.
+async fn run_again(studio: &Studio, req: Request<Incoming>) -> Answer {
+    let r: RunAgain = body(req).await?;
+    studio.run_again(r.on);
+    Ok(json!({ "on": r.on }))
 }

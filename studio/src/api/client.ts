@@ -50,6 +50,8 @@ export interface StudioClient {
   checkWorkspace(file: string, yaml: string): Promise<Problem[]>;
   /** Every flow, steps file and plan, as `rehearse check` checks them. */
   checkAll(): Promise<Found[]>;
+  /** Switches running the last run again, when a file it uses is saved, on or off. */
+  runAgain(on: boolean): Promise<void>;
   /** The app starts in this one from now on. */
   chooseEnvironment(name: string): Promise<void>;
   /** `run` when its steps are to be run, which its tags may forbid, and not only its app started. */
@@ -163,6 +165,9 @@ export function live(token: string): StudioClient {
       (await send<{ version: string }>("PUT", "workspace", { file, yaml, version })).version,
     checkWorkspace: (file, yaml) => send("POST", "workspace/check", { file, yaml }),
     checkAll: () => send("POST", "check"),
+    runAgain: async (on) => {
+      await send("PUT", "run/again", { on });
+    },
     chooseEnvironment: async (name) => void (await send("PUT", "environment", { name })),
     startSession: async (path, yaml, run) => void (await send("POST", "session", { path, yaml, run })),
     stopSession: async () => void (await send("DELETE", "session")),

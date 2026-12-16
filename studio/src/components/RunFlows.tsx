@@ -156,6 +156,13 @@ export function RunControls({ studio, flows }: { studio: Studio; flows: string[]
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      <Label
+        className="flex cursor-pointer items-center gap-1.5 px-1 text-xs font-normal text-muted-foreground"
+        title="Once on, the last run (a plan, the flows picked, or one flow) starts again when a flow, steps file or the workspace file it uses is saved, here or in another editor: rehearse test --watch. Off when Studio starts: a run may take an app, a device or a model's tokens."
+      >
+        <Checkbox checked={studio.runAgain} onCheckedChange={(c) => studio.setRunAgain(c === true)} />
+        Run again on save
+      </Label>
       {!batch?.running && (
         <>
           <Button

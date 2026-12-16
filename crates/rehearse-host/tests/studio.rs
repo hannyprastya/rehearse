@@ -32,6 +32,8 @@ struct Desk {
     chose: Mutex<Option<Choices>>,
     /// What the page asked to have opened.
     shown: Mutex<Vec<(Option<String>, String)>>,
+    /// How many runs were started.
+    runs: std::sync::atomic::AtomicUsize,
 }
 
 impl Desk {
@@ -75,6 +77,7 @@ impl Bench for Desk {
         mut cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<Ran, String> {
         *self.chose.lock().unwrap() = Some(choices.clone());
+        self.runs.fetch_add(1, Ordering::SeqCst);
         let file = match what {
             ToRun::Flows(paths) => paths[0].clone(),
             ToRun::Plan(name) => format!("plan {name}"),
@@ -95,6 +98,12 @@ impl Bench for Desk {
     }
     fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
         Some(Flow::from_yaml(one).ok()?.same_setup(&Flow::from_yaml(other).ok()?))
+    }
+    fn used_files(&self, what: &ToRun) -> Vec<PathBuf> {
+        match what {
+            ToRun::Flows(paths) => paths.iter().map(|p| self.dir.path().join(p)).collect(),
+            ToRun::Plan(_) => Vec::new(),
+        }
     }
     fn plans(&self) -> Vec<PlanChoice> {
         vec![PlanChoice { name: "login".into(), flows: vec!["a.yaml".into()], ..PlanChoice::default() }]
@@ -243,6 +252,7 @@ impl Page {
             kept: Mutex::default(),
             chose: Mutex::default(),
             shown: Mutex::default(),
+            runs: Default::default(),
         });
         let server = Server::bind(desk.clone()).await.unwrap();
         let url = server.url();
@@ -726,4 +736,44 @@ async fn check_all_gives_each_problem_its_file_plan_and_line() {
         json!({ "path": "flows/a.yaml", "plan": null, "line": 3, "message": "line 3, column 5: `tapp` is not a step" })
     );
     assert_eq!((&all[1]["path"], &all[1]["plan"]), (&Value::Null, &json!("smoke")));
+}
+
+/// Whether `desk` has started `n` runs within five seconds.
+async fn runs_reach(desk: &Desk, n: usize) -> bool {
+    for _ in 0..100 {
+        if desk.runs.load(Ordering::SeqCst) >= n {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn a_run_starts_again_when_a_file_it_uses_is_saved_and_not_for_another() {
+    let p = Page::open(None).await;
+    let desk = p.desk.clone();
+    let dir = desk.dir.path().to_path_buf();
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["runAgain"], false, "off as Studio starts");
+    assert_eq!(p.ask("PUT", "/api/run/again", json!({ "on": true })).await.status, 200);
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["runAgain"], true);
+    assert_eq!(p.ask("POST", "/api/run", json!({ "paths": ["a.yaml"] })).await.status, 200);
+    assert!(runs_reach(&desk, 1).await);
+    // Seen as they are, then a file no run uses saved: nothing starts.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    std::fs::write(dir.join("other.yaml"), "name: other\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(desk.runs.load(Ordering::SeqCst), 1, "a save no run uses starts nothing");
+    // The run's own flow saved, while it still runs: it stops after its step and starts again.
+    std::fs::write(dir.join("a.yaml"), format!("{FLOW}\n")).unwrap();
+    assert!(runs_reach(&desk, 2).await, "the run started again");
+    assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["running"], true);
+
+    // Off: a save starts nothing more.
+    p.ask("PUT", "/api/run/again", json!({ "on": false })).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    std::fs::write(dir.join("a.yaml"), format!("{FLOW}\n\n")).unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(desk.runs.load(Ordering::SeqCst), 2);
+    p.ask("DELETE", "/api/run", Value::Null).await;
 }
