@@ -81,6 +81,11 @@ pub trait Bench: Send + Sync {
     fn workspace(&self, file: &str) -> Result<Option<String>, String>;
     /// What is wrong with such a file's text.
     fn check_workspace(&self, file: &str, text: &str) -> Vec<Problem>;
+    /// What `rehearse check` finds in every flow, steps file and plan of the workspace, each
+    /// problem with its file and line where it has them.
+    fn check_all(&self) -> Vec<Found> {
+        Vec::new()
+    }
     /// Writes one, and goes by it from then on. Refuses a text that can't be read.
     fn write_workspace(&self, file: &str, text: &str) -> Result<(), String>;
     /// Starts a session from a flow's text as it stands in the editor, saved or not,
@@ -249,6 +254,17 @@ impl Problem {
     pub fn of(message: String) -> Problem {
         Problem { line: None, step: None, message }
     }
+}
+
+/// A problem Check all finds: the file it is in (none for the workspace's own), the plan it
+/// is of, its line when known, and what `rehearse check` says of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Found {
+    pub path: Option<String>,
+    pub plan: Option<String>,
+    /// Counted from 1, when known.
+    pub line: Option<usize>,
+    pub message: String,
 }
 
 /// What the session is doing.

@@ -33,10 +33,12 @@ interface Props {
   find: string;
   /** A flow's line, given the words to show for it. */
   entry: (path: string, label: string, depth: number) => ReactNode;
+  /** What Check all found wrong with a plan, when anything. */
+  planProblem?: (name: string) => string | undefined;
 }
 
 /** The flows, by folder or by plan. */
-export function FlowTree({ paths, plans, find, entry }: Props) {
+export function FlowTree({ paths, plans, find, entry, planProblem }: Props) {
   const [by, setBy] = useTreeBy(plans.length > 0);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const looking = find.trim().toLowerCase();
@@ -79,6 +81,7 @@ export function FlowTree({ paths, plans, find, entry }: Props) {
                 count={files.length}
                 depth={0}
                 muted={g.rest}
+                problem={g.rest ? undefined : planProblem?.(g.name)}
                 title={g.rest ? "Flows no plan runs" : `Plan ${g.name}: the flows its Run button runs`}
               >
                 {g.name}
@@ -137,6 +140,7 @@ function Heading({
   count,
   depth,
   muted,
+  problem,
   title,
   children,
 }: {
@@ -145,6 +149,8 @@ function Heading({
   count?: number;
   depth: number;
   muted?: boolean;
+  /** What is wrong with it, shown as a mark. */
+  problem?: string;
   title: string;
   children: ReactNode;
 }) {
@@ -163,7 +169,13 @@ function Heading({
     >
       <ChevronRight className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-90")} />
       <span className="truncate">{children}</span>
+      {problem !== undefined && <ProblemMark why={problem} />}
       {count !== undefined && <span className="ml-auto shrink-0 text-[0.6875rem] text-muted-foreground">{count}</span>}
     </Button>
   );
+}
+
+/** A mark beside a flow or a plan that Check all found something wrong with; the problem in its tooltip. */
+export function ProblemMark({ why }: { why: string }) {
+  return <span title={why} aria-label={why} className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" />;
 }

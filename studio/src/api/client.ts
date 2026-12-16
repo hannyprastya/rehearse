@@ -5,6 +5,7 @@ import type {
   FeedEvent,
   FlakyStep,
   FlowText,
+  Found,
   Json,
   PastRun,
   PastRunFull,
@@ -47,6 +48,8 @@ export interface StudioClient {
   /** As `saveFlow`, and the workspace is gone by from then on. */
   saveWorkspace(file: string, yaml: string, version: string | null): Promise<string>;
   checkWorkspace(file: string, yaml: string): Promise<Problem[]>;
+  /** Every flow, steps file and plan, as `rehearse check` checks them. */
+  checkAll(): Promise<Found[]>;
   /** The app starts in this one from now on. */
   chooseEnvironment(name: string): Promise<void>;
   /** `run` when its steps are to be run, which its tags may forbid, and not only its app started. */
@@ -159,6 +162,7 @@ export function live(token: string): StudioClient {
     saveWorkspace: async (file, yaml, version) =>
       (await send<{ version: string }>("PUT", "workspace", { file, yaml, version })).version,
     checkWorkspace: (file, yaml) => send("POST", "workspace/check", { file, yaml }),
+    checkAll: () => send("POST", "check"),
     chooseEnvironment: async (name) => void (await send("PUT", "environment", { name })),
     startSession: async (path, yaml, run) => void (await send("POST", "session", { path, yaml, run })),
     stopSession: async () => void (await send("DELETE", "session")),

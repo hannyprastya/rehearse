@@ -4,6 +4,7 @@ import { ApiError, type StudioClient } from "./api/client";
 import type {
   Failure,
   FittingStep,
+  Found,
   Json,
   LogLine,
   Problem,
@@ -158,12 +159,28 @@ export function useStudio(client: StudioClient) {
     setYaml(text);
   }, []);
 
+  /** What Check all found, once asked: kept true after each change the page makes (a save, a
+   * rename, a delete), so its marks never go stale. `null` until Check all is first used. */
+  const [found, setFound] = useState<Found[] | null>(null);
+  const checking = useRef(false);
+  const checkAll = useCallback(async () => {
+    checking.current = true;
+    const f = await client.checkAll();
+    setFound(f);
+    return f;
+  }, [client]);
+
   const refreshInfo = useCallback(async () => {
     const i = await client.info();
     setInfo(i);
     setAgentBusy(i.ai.busy);
+    if (checking.current) void client.checkAll().then(setFound, () => undefined);
     return i;
   }, [client]);
+
+  /** Where the editor goes once a flow opens: a problem's line. A new object each time, so the same line twice is gone to twice. */
+  const [goTo, setGoTo] = useState<{ line: number } | null>(null);
+  const goToLine = useCallback((line: number) => setGoTo({ line }), []);
 
   const look = useCallback(
     async (which?: string, always = false) => {
@@ -183,7 +200,7 @@ export function useStudio(client: StudioClient) {
   );
 
   const open = useCallback(
-    async (p: string) => {
+    async (p: string, line?: number) => {
       try {
         const f = await client.readFlow(p);
         setPath(f.path);
@@ -193,6 +210,7 @@ export function useStudio(client: StudioClient) {
         setLastRun(null);
         setChosen(null);
         setPointing(null);
+        setGoTo(line === undefined ? null : { line });
       } catch (e) {
         fail(e);
       }
@@ -879,6 +897,11 @@ export function useStudio(client: StudioClient) {
   return {
     client,
     info,
+    /** What Check all found; null until it is first used. */
+    found,
+    checkAll,
+    goTo,
+    goToLine,
     session,
     running,
     words,

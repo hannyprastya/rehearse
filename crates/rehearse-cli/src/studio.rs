@@ -14,7 +14,7 @@ use rehearse_core::Bus;
 use rehearse_flow::steps::StepsFile;
 use rehearse_flow::{AiSpec, Environment, Flow, Step, Workspace};
 use rehearse_host::studio::{
-    Bench, Choice, Choices, Devices, Environments, Opened, PlanChoice, Problem, Ran, Server, ToRun,
+    Bench, Choice, Choices, Devices, Environments, Found, Opened, PlanChoice, Problem, Ran, Server, ToRun,
 };
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
@@ -507,6 +507,23 @@ impl Bench for Desk {
         self.faults(file, text)
     }
 
+    /// As `rehearse check` with nothing named: the workspace as its files say, every flow and plan.
+    fn check_all(&self) -> Vec<Found> {
+        let alone = |message: String| vec![Found { path: None, plan: None, line: None, message }];
+        // The workspace's own file can't be read: that is the one problem, and Settings shows where.
+        let ws = match self.written() {
+            Ok(ws) => ws,
+            Err(e) => return alone(e),
+        };
+        let files = match prep::every_file(&ws, &self.base) {
+            Ok(f) => f,
+            Err(e) => return alone(e),
+        };
+        let plans: Vec<String> = ws.plans.keys().cloned().collect();
+        let (_, found) = prep::check_files(&ws, &self.base, &files, &plans);
+        found.into_iter().map(|p| Found { path: p.file, plan: p.plan, line: p.line, message: p.message }).collect()
+    }
+
     fn write_workspace(&self, file: &str, text: &str) -> Result<(), String> {
         let (path, _) = self.workspace_path(file)?;
         if let Some(p) = self.faults(file, text).first() {
@@ -875,6 +892,33 @@ mod tests {
         desk.delete("flows/shared/in.yaml").unwrap();
         assert_eq!(desk.read("flows/shared/in.yaml").unwrap(), None);
         assert!(desk.delete("rehearse.yaml").is_err());
+    }
+
+    #[test]
+    fn check_all_marks_each_flow_a_rename_broke_and_a_plan_whose_flows_are_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "flows: [flows/*.yaml]\nplans:\n  smoke: { flows: [flows/gone*.yaml] }\n");
+        let calls = |name: &str| format!("name: {name}\napp: {{ web: http://x }}\nsteps:\n  - flow: flows/in.yaml\n");
+        desk.write("flows/a.yaml", &calls("a")).unwrap();
+        desk.write("flows/b.yaml", &calls("b")).unwrap();
+        desk.write("flows/in.yaml", "name: sign in\nsteps:\n  - tap: { id: a }\n").unwrap();
+        desk.write("flows/c.yaml", "name: c\napp: { web: http://x }\nsteps:\n  - tap: { id: a }\n  - tapp: {}\n")
+            .unwrap();
+        // The steps file renamed by hand, in another editor: nothing told the flows that call it.
+        std::fs::rename(dir.path().join("flows/in.yaml"), dir.path().join("flows/sign-in.yaml")).unwrap();
+
+        let found = desk.check_all();
+        let of = |p: &str| found.iter().filter(|f| f.path.as_deref() == Some(p)).collect::<Vec<_>>();
+        for caller in ["flows/a.yaml", "flows/b.yaml"] {
+            assert!(of(caller).iter().any(|f| f.message.contains("calls the steps file `flows/in.yaml`")), "{found:?}");
+        }
+        let c = of("flows/c.yaml");
+        assert_eq!(c.len(), 1, "{found:?}");
+        let typed = desk.check(&desk.read("flows/c.yaml").unwrap().unwrap());
+        assert!(c[0].line.is_some());
+        assert_eq!(c[0].line, typed[0].line, "the line the editor marks for the same flow");
+        assert!(found.iter().any(|f| f.plan.as_deref() == Some("smoke") && f.path.is_none()), "{found:?}");
+        assert!(of("flows/sign-in.yaml").is_empty(), "the steps file itself is fine");
     }
 
     #[test]

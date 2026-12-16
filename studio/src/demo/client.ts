@@ -102,6 +102,7 @@ export function demoClient(): StudioClient {
     }),
     saveWorkspace: async () => "0",
     checkWorkspace: async () => [],
+    checkAll: async () => [],
     chooseEnvironment: async (name) => {
       environment = name;
     },

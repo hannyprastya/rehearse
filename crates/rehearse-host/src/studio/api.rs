@@ -56,6 +56,7 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "workspace" if is(&Method::GET) => workspace(&studio, &req),
         "workspace" if is(&Method::PUT) => save_workspace(&studio, req).await,
         "workspace/check" if is(&Method::POST) => check_workspace(&studio, req).await,
+        "check" if is(&Method::POST) => Ok(json!(studio.bench.check_all())),
         "session" if is(&Method::POST) => start(&studio, req).await,
         "session" if is(&Method::DELETE) => end(&studio).await,
         "step" if is(&Method::POST) => step(&studio, req).await,

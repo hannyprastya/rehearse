@@ -32,7 +32,7 @@ import { connect, type StudioClient } from "./api/client";
 import { DeleteFlow, FilePath, LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhileRunning } from "./components/Dialogs";
 import { FlowEditor } from "./components/FlowEditor";
 import { FlowMenu } from "./components/FlowMenu";
-import { FlowTree } from "./components/FlowTree";
+import { FlowTree, ProblemMark } from "./components/FlowTree";
 import { HistoryView, RunsSidebar, useRuns } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
 import { RunControls } from "./components/RunFlows";
@@ -149,11 +149,14 @@ function Desk({ client }: { client: StudioClient }) {
     if (studio.dirty) setLeaving(() => then);
     else then();
   }
-  const openFlow = (p: string) =>
+  const openFlow = (p: string, line?: number) =>
     leave(() => {
-      void studio.open(p);
+      void studio.open(p, line);
       setView("studio");
     });
+  /** The first thing Check all found wrong with a file, when it found anything. */
+  const problemOf = (f: string) => studio.found?.find((x) => x.path === f);
+  const planProblem = (name: string) => studio.found?.find((x) => x.plan === name)?.message;
 
   const { all: environments, chosen } = studio.environments;
   function pickEnvironment(name: string) {
@@ -174,13 +177,19 @@ function Desk({ client }: { client: StudioClient }) {
       on={f === path && view === "studio"}
       disabled={studio.busy}
       depth={depth}
-      onClick={() => (f !== path ? openFlow(f) : setView("studio"))}
+      onClick={() => {
+        const line = problemOf(f)?.line ?? undefined;
+        if (f !== path) return openFlow(f, line);
+        setView("studio");
+        if (line !== undefined) studio.goToLine(line);
+      }}
     >
       <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
       <span className="truncate font-mono text-[0.8125rem]" title={f}>
         {label}
       </span>
       {f === path && studio.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
+      {problemOf(f) && <ProblemMark why={problemOf(f)?.message ?? ""} />}
     </Entry>
   );
   const other = session.state === "running" && path !== null && session.flow !== path ? session.flow : null;
@@ -276,7 +285,7 @@ function Desk({ client }: { client: StudioClient }) {
                   {taken.length > 6 && (
                     <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a flow" className="mb-1 h-7 text-xs" />
                   )}
-                  <FlowTree paths={listed} plans={studio.plans} find={find} entry={entry} />
+                  <FlowTree paths={listed} plans={studio.plans} find={find} entry={entry} planProblem={planProblem} />
                 </div>
                 {sharedListed.length > 0 && (
                   <div className="space-y-0.5">
