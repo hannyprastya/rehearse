@@ -1915,10 +1915,15 @@ async fn fake_model() -> (String, Arc<Mutex<Vec<(String, serde_json::Value)>>>) 
                 }
             };
             let req: serde_json::Value = serde_json::from_str(&body).unwrap();
-            // Anthropic's Messages API, or an OpenAI-compatible Chat Completions server.
+            // Anthropic's Messages API, an OpenAI-compatible Chat Completions server, or Gemini's API.
             let openai = head.contains("/chat/completions");
-            let user = if openai { &req["messages"][1] } else { &req["messages"][0] };
-            let question = user["content"][1]["text"].as_str().unwrap_or("").to_string();
+            let google = head.contains(":generateContent");
+            let question = if google {
+                req["contents"][0]["parts"][1]["text"].as_str().unwrap_or("").to_string()
+            } else {
+                let user = if openai { &req["messages"][1] } else { &req["messages"][0] };
+                user["content"][1]["text"].as_str().unwrap_or("").to_string()
+            };
             let answer = if question.contains("Is this true") {
                 serde_json::json!({ "holds": !question.contains("red"), "reason": "the greeting is there" })
             } else if question.contains("defect") {
@@ -1929,6 +1934,12 @@ async fn fake_model() -> (String, Arc<Mutex<Vec<(String, serde_json::Value)>>>) 
             kept.lock().unwrap().push((head, req));
             let reply = if openai {
                 serde_json::json!({ "choices": [{ "message": { "content": answer.to_string() } }] }).to_string()
+            } else if google {
+                serde_json::json!({ "candidates": [{ "finishReason": "STOP", "content": { "role": "model", "parts": [
+                    { "text": "Reading the corner", "thought": true },
+                    { "text": answer.to_string() },
+                ] } }] })
+                .to_string()
             } else {
                 serde_json::json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": answer.to_string() }] })
                     .to_string()
@@ -2020,6 +2031,29 @@ async fn ai_steps_ask_an_openai_compatible_server_on_this_machine_with_no_key() 
     assert!(
         req["messages"][1]["content"][0]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,")
     );
+}
+
+#[tokio::test]
+async fn ai_steps_ask_geminis_api_with_its_key_in_its_header() {
+    let (url, seen) = fake_model().await;
+    let mut opts = options();
+    opts.workspace.ai = Some(rehearse_flow::AiSpec {
+        provider: Some("google".into()),
+        model: Some("gemini-test".into()),
+        url: Some(format!("{url}/v1beta")),
+        key: Some("g-key".to_string().into()),
+        key_env: Some("REHEARSE_NO_SUCH_KEY_G".into()),
+    });
+    let steps =
+        format!("{SIGN_IN}  - ai: {{ read: the order number, as: order }}\n  - check: ${{order == \"A-42\"}}\n");
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &flow(&steps), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let seen = seen.lock().unwrap();
+    let (head, req) = &seen[0];
+    assert!(head.starts_with("POST /v1beta/models/gemini-test:generateContent"), "{head}");
+    assert!(head.to_lowercase().contains("x-goog-api-key: g-key"), "{head}");
+    assert_eq!(req["contents"][0]["parts"][0]["inlineData"]["mimeType"], "image/png");
+    assert_eq!(req["generationConfig"]["responseMimeType"], "application/json");
 }
 
 // Environments.

@@ -466,9 +466,9 @@ pub fn workspace() -> Value {
                 "description": "The model `ai:` steps ask; the screen's picture and tree go to it",
                 "properties": {
                     "provider": { "enum": crate::AiSpec::PROVIDERS },
-                    "model": text("The model: claude-opus-5-5 when none, for anthropic; an openai server's must be named"),
-                    "keyEnv": text("The environment variable the key is read from: ANTHROPIC_API_KEY or OPENAI_API_KEY when none; a server on this machine needs none"),
-                    "url": text("The API's address: for openai, the base its paths start from, /v1 included (http://localhost:11434/v1)")
+                    "model": text("The model: claude-opus-5-5 when none, for anthropic; openai's and google's must be named"),
+                    "keyEnv": text("The environment variable the key is read from: ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY when none; an openai server on this machine needs none"),
+                    "url": text("The API's address: for openai, the base its paths start from, /v1 included (http://localhost:11434/v1); for google, the version's (https://generativelanguage.googleapis.com/v1beta)")
                 },
                 "additionalProperties": false
             },
