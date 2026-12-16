@@ -25,7 +25,10 @@ pub use devtools::{Devtools, DevtoolsEvent, spawn_browser};
 #[cfg(windows)]
 pub use pipe::{current_user_sid, pipe_trustees, private_pipe};
 pub use theme::{apps_theme, set_apps_theme};
-pub use window::{Shot, Window, capture_screen, capture_window, resize_window, see_real_pixels, windows_of};
+pub use window::{
+    Shot, Window, bring_to_front, capture_screen, capture_window, foreground_window, resize_window, see_real_pixels,
+    windows_of,
+};
 
 /// Why a program could not be found or started.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -16,6 +16,35 @@ pub fn resize_window(pid: u32, width: u32, height: u32) -> Result<(), String> {
     }
 }
 
+/// The window in front, the one the keyboard types into, as a handle; none
+/// when no window has it (the desktop locked, a window switch under way).
+/// Windows only for now.
+pub fn foreground_window() -> Option<isize> {
+    #[cfg(windows)]
+    {
+        windows::foreground()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Brings `handle`'s window in front, restored if it was minimized, and says
+/// whether it is in front now: Windows lets a program take the front only
+/// at times, and may refuse. Windows only for now.
+pub fn bring_to_front(handle: isize) -> bool {
+    #[cfg(windows)]
+    {
+        windows::bring_to_front(handle)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handle;
+        false
+    }
+}
+
 /// A window's picture: its inside (what the app draws), in the screen's
 /// pixels, as RGB rows from the top.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +298,51 @@ mod windows {
 
     /// The window as drawn, without the invisible borders it is resized by.
     const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+
+    const SW_RESTORE: i32 = 9;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> Hwnd;
+        fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+        fn BringWindowToTop(hwnd: Hwnd) -> i32;
+        fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+        fn AttachThreadInput(attach: u32, to: u32, on: i32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+
+    pub(super) fn foreground() -> Option<isize> {
+        // SAFETY: no arguments; it returns a handle, or null when no window is in front.
+        let h = unsafe { GetForegroundWindow() };
+        (!h.is_null()).then_some(h as isize)
+    }
+
+    pub(super) fn bring_to_front(handle: isize) -> bool {
+        let hwnd = handle as Hwnd;
+        // SAFETY: each call takes a window handle and fails harmlessly if the
+        // window has gone. Joining the input of the thread in front lets this
+        // thread take the front, as Windows allows the thread that has it; the
+        // two are parted again before returning.
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let front = GetForegroundWindow();
+            let theirs = if front.is_null() { 0 } else { GetWindowThreadProcessId(front, core::ptr::null_mut()) };
+            let mine = GetCurrentThreadId();
+            let joined = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, 1) != 0;
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            if joined {
+                AttachThreadInput(mine, theirs, 0);
+            }
+            GetForegroundWindow() == hwnd
+        }
+    }
 
     const SM_XVIRTUALSCREEN: i32 = 76;
     const SM_YVIRTUALSCREEN: i32 = 77;
