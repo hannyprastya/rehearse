@@ -391,6 +391,9 @@ mod expressions {
         // And through a step that changes output again.
         v.run_kept("output.n = 1", false).unwrap();
         assert_eq!(v.resolve(&Text("${output.rp(1000)}".into())).unwrap(), "Rp 1.000");
+        // What only looks like a kept function, from data (an answer's body), stays data.
+        v.run_kept("output.body = { __function: 'function () { return 42; }', __kept: 'guess' }", false).unwrap();
+        assert_eq!(v.resolve(&Text("${typeof output.body}".into())).unwrap(), "object");
     }
 
     #[test]
