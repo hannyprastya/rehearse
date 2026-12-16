@@ -205,10 +205,15 @@ impl FlowRun<'_> {
     }
 }
 
-/// The selector a step looks for its element with, if any.
+/// The selector a step looks for its element with, if any. A scroll's is the area it scrolls,
+/// when it names one; never what it scrolls until, which is not there before it has scrolled
+/// (a list that builds only the rows it shows, as Flutter's do, has no such element yet).
 fn first_selector(step: &Step) -> Option<Selector> {
+    if let StepKind::Scroll(s) = &step.kind {
+        return (!s.area.is_empty()).then(|| s.area.clone());
+    }
     let mut kind = step.kind.clone();
-    kind.selectors_mut().into_iter().next().map(|s| s.clone())
+    kind.selectors_mut().into_iter().find(|s| !s.is_empty()).map(|s| s.clone())
 }
 
 /// An element's words, as the app showed them: its label, else its value, else what it is.

@@ -1777,6 +1777,25 @@ async fn with_all_steps_a_step_without_words_gets_some_made() {
 }
 
 #[tokio::test]
+async fn a_guide_shows_a_scroll_before_what_it_scrolls_to_is_there() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    let mut opts = options();
+    opts.guide = Some(rehearse_core::GuideOptions { all_steps: true, crop: false, video: false });
+    let steps = format!("{SIGN_IN}  - scroll: {{ until: {{ text: Item 25 }} }}\n  - tap: {{ text: Item 25 }}\n");
+    let c = run(&r, &flow(&steps), &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    // The scroll's page rings nothing: what it scrolls to is not there until it has scrolled, and a
+    // list that builds only the rows it shows (Flutter's) has no such element to wait for.
+    let scroll = c.events().into_iter().find_map(|e| match e {
+        Event::GuideStep { words, rect, .. } if words == "Scroll down." => Some(rect),
+        _ => None,
+    });
+    assert_eq!(scroll, Some(None), "a page for the scroll, with nothing ringed");
+    let words: Vec<String> = guide_events(&c).into_iter().map(|(w, _)| w).collect();
+    assert!(words.contains(&"Tap **Item 25**.".to_string()), "{words:?}");
+}
+
+#[tokio::test]
 async fn a_paste_types_what_the_clipboard_holds() {
     let r = rig();
     let c = run(
