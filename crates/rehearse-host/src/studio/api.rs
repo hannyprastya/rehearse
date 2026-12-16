@@ -115,6 +115,7 @@ fn info(studio: &Studio) -> Value {
         "shared": studio.bench.shared(),
         "running": studio.runs(),
         "runAgain": studio.runs_again(),
+        "deviceNames": studio.bench.device_names(),
         "environments": studio.bench.environments(),
         "plans": studio.bench.plans(),
         "ai": {

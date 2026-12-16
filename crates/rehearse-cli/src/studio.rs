@@ -109,6 +109,11 @@ fn startable(text: &str) -> Option<String> {
 }
 
 /// Which of a flow's steps can't be read, when that is what is wrong with it.
+/// Lines typed in the page, as the command line would take them: trimmed, the blank ones left out.
+fn lines(given: &[String]) -> Vec<String> {
+    given.iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+}
+
 fn bad_step(text: &str) -> Option<usize> {
     let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).ok()?;
     v.get("steps")?.as_sequence()?.iter().position(|s| serde_yaml_ng::from_value::<Step>(s.clone()).is_err())
@@ -201,16 +206,24 @@ impl Desk {
     }
 
     /// What a session or a run goes by: `--var`, and the secrets typed here, which are masked.
-    fn options(&self, mut ws: Workspace, platform: Option<String>, run: String) -> rehearse_core::RunOptions {
+    /// The run's options; `asked`, the variables given for this run alone, win over the rest.
+    fn options(
+        &self,
+        mut ws: Workspace,
+        platform: Option<String>,
+        run: String,
+        asked: BTreeMap<String, String>,
+    ) -> rehearse_core::RunOptions {
         let kept = lock(&self.kept).clone();
-        for name in kept.keys().filter(|n| !self.vars.contains_key(*n)) {
+        for name in kept.keys().filter(|n| !self.vars.contains_key(*n) && !asked.contains_key(*n)) {
             if !ws.secrets.contains(name) {
                 ws.secrets.push(name.clone());
             }
         }
-        // `--var` was asked for by name, so it wins.
+        // `--var` was asked for by name, so it wins; and one given for this run over that.
         let mut vars = kept;
         vars.extend(self.vars.clone());
+        vars.extend(asked);
         prep::options(ws, self.base.clone(), platform, vars, run)
     }
 
@@ -329,7 +342,10 @@ impl Bench for Desk {
             }
         };
         picked.settle(&mut ws)?;
-        let platform = prep::platform(self.platform.as_deref(), &ws)?;
+        // What was chosen for this run wins over the plan and Studio's own, as on the command line.
+        let asked_vars = prep::parse_vars(&lines(&choices.vars))?;
+        let asked_platform = choices.platform.as_deref().map(str::trim).filter(|p| !p.is_empty());
+        let platform = prep::platform(asked_platform.or(self.platform.as_deref()), &ws)?;
         let found = prep::flows(&files, &ws, &self.base)?;
         let left_out = found.said();
         if found.flows.is_empty() {
@@ -337,9 +353,9 @@ impl Bench for Desk {
         }
         let mut devices = prep::devices_for(&found.flows).await;
         let mut named = BTreeMap::new();
-        let planned = ws.plan_devices();
-        if !planned.is_empty() {
-            (devices, named) = prep::pick_devices(devices, &planned, &found.flows)?;
+        let asked_devices = prep::device_args(&ws, &lines(&choices.devices));
+        if !asked_devices.is_empty() {
+            (devices, named) = prep::pick_devices(devices, &asked_devices, &found.flows)?;
         }
         let unclear = prep::unclear(&devices, &found.flows, platform.as_deref(), &named);
         if !unclear.is_empty() {
@@ -353,7 +369,7 @@ impl Bench for Desk {
             sinks.push(Box::new(rehearse_results::GuideSink::new(&guides_root, kind.pages())));
         }
         sinks.push(feed);
-        let mut options = self.options(ws, platform, run.clone());
+        let mut options = self.options(ws, platform, run.clone(), asked_vars);
         picked.apply(&mut options);
         if let Some((kind, g)) = guide {
             options.guide = Some(rehearse_core::GuideOptions {
@@ -524,6 +540,18 @@ impl Bench for Desk {
         found.into_iter().map(|p| Found { path: p.file, plan: p.plan, line: p.line, message: p.message }).collect()
     }
 
+    /// The names the workspace's flows (and every plan's) and its plans give devices.
+    fn device_names(&self) -> Vec<String> {
+        let ws = self.ws();
+        let files = prep::every_file(&ws, &self.base).unwrap_or_default();
+        let (flows, _) = prep::read_flows(&files, &ws, &self.base);
+        let mut names: Vec<String> = flows.iter().flat_map(|f| f.flow.devices.keys().cloned()).collect();
+        names.extend(ws.plans.values().flat_map(|p| p.devices.keys().cloned()));
+        names.sort();
+        names.dedup();
+        names
+    }
+
     /// What `rehearse test --watch` would watch for this run: its flows, the steps files they
     /// call, and the workspace's file.
     fn used_files(&self, what: &ToRun) -> Vec<PathBuf> {
@@ -571,7 +599,7 @@ impl Bench for Desk {
         let (run, results) = prep::run_folder(&self.output()).map_err(setup)?;
         let mut sinks = prep::result_sinks(&results).map_err(setup)?;
         sinks.push(feed);
-        let options = self.options(ws, platform, run);
+        let options = self.options(ws, platform, run, BTreeMap::new());
         let session = engine.start_session(source, options, Bus::new(sinks)).await?;
         Ok(Opened { session, results })
     }
@@ -974,9 +1002,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let desk = desk_in(dir.path(), "env: [PW]\nvars: { password: \"${env.PW}\" }\n");
         desk.keep("password", "typed");
-        let o = desk.options(desk.now().unwrap(), None, "r".into());
+        let o = desk.options(desk.now().unwrap(), None, "r".into(), BTreeMap::new());
         assert_eq!(o.vars["password"], "typed");
         assert!(o.workspace.secrets.contains(&"password".to_string()), "masked, though nobody listed it");
+
+        // One given for a run alone wins over the one typed, and over the workspace's.
+        let asked = BTreeMap::from([("password".to_string(), "for this run".to_string())]);
+        let o = desk.options(desk.now().unwrap(), None, "r".into(), asked);
+        assert_eq!(o.vars["password"], "for this run");
+    }
+
+    #[test]
+    fn device_names_are_those_flows_and_plans_give() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(
+            dir.path(),
+            "flows: [flows/*.yaml]\nplans:\n  phones: { flows: [flows/*.yaml], devices: { tablet: emulator-5556 } }\n",
+        );
+        let flow = "name: a\napp: { android: { apk: a.apk, package: a.b } }\ndevices: { phone: { platform: android } }\nsteps:\n  - tap: { id: a }\n";
+        desk.write("flows/a.yaml", flow).unwrap();
+        assert_eq!(desk.device_names(), ["phone", "tablet"]);
     }
 
     #[test]

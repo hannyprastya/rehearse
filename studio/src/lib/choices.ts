@@ -24,7 +24,25 @@ export function readChoices(text: string | null): RunChoices {
   if (tags(o.includeTags).length) c.includeTags = tags(o.includeTags);
   if (tags(o.excludeTags).length) c.excludeTags = tags(o.excludeTags);
   if (typeof o.seed === "string" && /^\d+$/.test(o.seed)) c.seed = o.seed;
+  const pairs = (t: unknown) =>
+    Array.isArray(t) ? t.filter((x): x is string => typeof x === "string" && /^[^=\s]+=/.test(x)) : [];
+  if (pairs(o.vars).length) c.vars = pairs(o.vars);
+  if (typeof o.platform === "string" && PLATFORMS.includes(o.platform)) c.platform = o.platform;
+  if (pairs(o.devices).length) c.devices = pairs(o.devices);
   return c;
+}
+
+/** Where `--platform` can send a run. */
+export const PLATFORMS = ["windows", "macos", "linux", "android", "ios", "web"];
+
+/** `name=value` lines as typed, each with a name and an `=`; the first that has not, said wrong. */
+export function pairsOf(text: string): { pairs: string[]; wrong: string | null } {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  const bad = lines.find((l) => !/^[^=\s]+=/.test(l));
+  return { pairs: lines, wrong: bad === undefined ? null : `\`${bad}\` is not name=value` };
 }
 
 /** `smoke, login` → `["smoke", "login"]`. */
@@ -45,6 +63,9 @@ export function summary(c: RunChoices): string {
   if (c.excludeTags?.length) parts.push(`not ${c.excludeTags.join(", ")}`);
   if (c.seed) parts.push(`seed ${c.seed}`);
   if (c.noAi) parts.push("no AI");
+  if (c.vars?.length) parts.push(c.vars.length === 1 ? `variable ${c.vars[0].split("=")[0]}` : `${c.vars.length} variables`);
+  if (c.platform) parts.push(`on ${c.platform}`);
+  if (c.devices?.length) parts.push(c.devices.join(", "));
   return parts.join(", ");
 }
 
@@ -66,6 +87,9 @@ export function commandLine(c: RunChoices, what: { plan?: string; flows?: string
   if (c.excludeTags?.length) words.push(`--exclude-tags ${c.excludeTags.join(",")}`);
   if (c.seed) words.push(`--seed ${c.seed}`);
   if (c.noAi) words.push("--no-ai");
+  for (const v of c.vars ?? []) words.push(`--var ${v}`);
+  if (c.platform) words.push(`--platform ${c.platform}`);
+  for (const d of c.devices ?? []) words.push(`--device ${d}`);
   if (what.flows) words.push(...what.flows);
   return words.join(" ");
 }

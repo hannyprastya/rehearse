@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandLine, readChoices, summary, tagsOf } from "./choices";
+import { commandLine, pairsOf, readChoices, summary, tagsOf } from "./choices";
 
 describe("run choices", () => {
   it("keeps only what is still an option, and drops what is not", () => {
@@ -46,5 +46,30 @@ describe("run choices", () => {
 
   it("reads tags written either way", () => {
     expect(tagsOf(" smoke, login  slow,,")).toEqual(["smoke", "login", "slow"]);
+  });
+});
+
+describe("a variable, the platform and devices for one run", () => {
+  it("are kept as lines, and a platform only where runs can go", () => {
+    const kept = JSON.stringify({
+      vars: ["server=http://staging", "no equals", 3],
+      platform: "web",
+      devices: ["phone=emulator-5554", "=x"],
+    });
+    expect(readChoices(kept)).toEqual({ vars: ["server=http://staging"], platform: "web", devices: ["phone=emulator-5554"] });
+    expect(readChoices(JSON.stringify({ platform: "mars" }))).toEqual({});
+  });
+
+  it("are read from what is typed, a wrong line said", () => {
+    expect(pairsOf(" server=http://x \n\nuser=ann\n")).toEqual({ pairs: ["server=http://x", "user=ann"], wrong: null });
+    expect(pairsOf("server").wrong).toBe("`server` is not name=value");
+  });
+
+  it("show in the summary and in the command line", () => {
+    const c = { vars: ["server=http://x"], platform: "android", devices: ["phone=emulator-5554"] };
+    expect(summary(c)).toBe("variable server, on android, phone=emulator-5554");
+    expect(commandLine(c, { plan: "smoke" })).toBe(
+      "rehearse test --plan smoke --var server=http://x --platform android --device phone=emulator-5554",
+    );
   });
 });

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { GuideChoice, GuideFormat, RunChoices } from "../api/types";
-import { KEPT, readChoices, tagsOf } from "../lib/choices";
+import { KEPT, PLATFORMS, pairsOf, readChoices, tagsOf } from "../lib/choices";
 import { Dialog, Field } from "./Dialogs";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -23,15 +23,23 @@ export function useRunChoices(): [RunChoices, (c: RunChoices) => void] {
 
 const AS_WORKSPACE = "workspace";
 
+/** The devices a run can be told of: the names flows and plans give them, and those attached. */
+export interface DeviceChoice {
+  names: string[];
+  attached: () => Promise<string[]>;
+}
+
 /** `rehearse test`'s options, for the runs started here. */
 export function RunOptions({
   choices,
   onSave,
   onClose,
+  devices,
 }: {
   choices: RunChoices;
   onSave: (c: RunChoices) => void;
   onClose: () => void;
+  devices?: DeviceChoice;
 }) {
   const [video, setVideo] = useState(choices.video ?? false);
   const [noAi, setNoAi] = useState(choices.noAi ?? false);
@@ -43,6 +51,20 @@ export function RunOptions({
   const [exclude, setExclude] = useState((choices.excludeTags ?? []).join(", "));
   const [seed, setSeed] = useState(choices.seed ?? "");
   const seedWrong = seed.trim() !== "" && !/^\d+$/.test(seed.trim()) && "A seed is a whole number.";
+  const [vars, setVars] = useState((choices.vars ?? []).join("\n"));
+  const varsRead = pairsOf(vars);
+  const [platform, setPlatform] = useState<string>(choices.platform ?? AS_WORKSPACE);
+  const [picked, setPicked] = useState<Record<string, string>>(() =>
+    Object.fromEntries((choices.devices ?? []).map((d) => d.split("=", 2) as [string, string])),
+  );
+  const [attached, setAttached] = useState<string[]>([]);
+  // Asked once as the dialog opens, when there is a device to pick: the object itself is new each render.
+  const names = devices?.names.join("\n") ?? "";
+  const ask = devices?.attached;
+  useEffect(() => {
+    if (names !== "" && ask) void ask().then(setAttached, () => setAttached([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [names]);
 
   const made = (): RunChoices => {
     const c: RunChoices = {};
@@ -53,6 +75,10 @@ export function RunOptions({
     if (tagsOf(include).length) c.includeTags = tagsOf(include);
     if (tagsOf(exclude).length) c.excludeTags = tagsOf(exclude);
     if (seed.trim()) c.seed = seed.trim();
+    if (varsRead.pairs.length) c.vars = varsRead.pairs;
+    if (platform !== AS_WORKSPACE) c.platform = platform;
+    const chosen = Object.entries(picked).filter(([, s]) => s && s !== AS_WORKSPACE);
+    if (chosen.length) c.devices = chosen.map(([n, s]) => `${n}=${s}`);
     return c;
   };
 
@@ -62,7 +88,7 @@ export function RunOptions({
         className="space-y-3 text-xs"
         onSubmit={(e) => {
           e.preventDefault();
-          if (seedWrong) return;
+          if (seedWrong || varsRead.wrong) return;
           onSave(made());
         }}
       >
@@ -136,6 +162,68 @@ export function RunOptions({
             />
           )}
         </Field>
+        <Field
+          label="Variables for these runs, name=value, a line each"
+          wrong={varsRead.wrong ?? undefined}
+        >
+          {(id) => (
+            <textarea
+              id={id}
+              rows={2}
+              value={vars}
+              onChange={(e) => setVars(e.target.value)}
+              placeholder="server=http://staging.example"
+              className="w-full rounded-md border border-input bg-transparent px-2 py-1 font-mono text-xs shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            />
+          )}
+        </Field>
+        <div className="-mt-2 text-muted-foreground">
+          Kept in this browser with the other options: no passwords here. A secret goes under `secrets:` in the
+          workspace, its value in the environment or a `.env` file.
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Platform">
+            {(id) => (
+              <Select value={platform} onValueChange={setPlatform}>
+                <SelectTrigger id={id} className="h-8">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={AS_WORKSPACE}>As the workspace says</SelectItem>
+                  {PLATFORMS.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+          {(devices?.names ?? []).map((name) => (
+            <Field key={name} label={`Device ${name}`}>
+              {(id) => (
+                <Select
+                  value={picked[name] ?? AS_WORKSPACE}
+                  onValueChange={(s) => setPicked((all) => ({ ...all, [name]: s }))}
+                >
+                  <SelectTrigger id={id} className="h-8">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={AS_WORKSPACE}>As the plan says, else any</SelectItem>
+                    {[...new Set([...attached, ...(picked[name] && picked[name] !== AS_WORKSPACE ? [picked[name]] : [])])].map(
+                      (s) => (
+                        <SelectItem key={s} value={s}>
+                          {s}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              )}
+            </Field>
+          ))}
+        </div>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => onSave({})}>
             Clear all
@@ -143,7 +231,7 @@ export function RunOptions({
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!!seedWrong}>
+          <Button type="submit" disabled={!!seedWrong || !!varsRead.wrong}>
             Save
           </Button>
         </DialogFooter>

@@ -777,3 +777,25 @@ async fn a_run_starts_again_when_a_file_it_uses_is_saved_and_not_for_another() {
     assert_eq!(desk.runs.load(Ordering::SeqCst), 2);
     p.ask("DELETE", "/api/run", Value::Null).await;
 }
+
+#[tokio::test]
+async fn a_run_takes_a_variable_a_platform_and_a_device_for_itself() {
+    let p = Page::open(None).await;
+    let choices =
+        json!({ "vars": ["server=http://staging", ""], "platform": "web", "devices": ["phone=emulator-5554"] });
+    let run = p.ask("POST", "/api/run", json!({ "paths": ["a.yaml"], "choices": choices })).await;
+    assert_eq!(run.status, 200, "{}", run.body);
+    for _ in 0..100 {
+        if p.desk.chose.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let chose = p.desk.chose.lock().unwrap().clone().unwrap();
+    assert_eq!(chose.vars, ["server=http://staging", ""]);
+    assert_eq!(
+        (chose.platform.as_deref(), chose.devices.as_slice()),
+        (Some("web"), &["phone=emulator-5554".to_string()][..])
+    );
+    p.ask("DELETE", "/api/run", Value::Null).await;
+}

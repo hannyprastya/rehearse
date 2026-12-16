@@ -92,6 +92,11 @@ pub trait Bench: Send + Sync {
     fn used_files(&self, _what: &ToRun) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
+    /// The names the workspace's flows and plans give devices (`devices: { phone: … }`): what
+    /// a run can be told the real device of.
+    fn device_names(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Writes one, and goes by it from then on. Refuses a text that can't be read.
     fn write_workspace(&self, file: &str, text: &str) -> Result<(), String>;
     /// Starts a session from a flow's text as it stands in the editor, saved or not,
@@ -134,6 +139,12 @@ pub trait Bench: Send + Sync {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Choices {
+    /// `--var name=value`, a line each: variables for this run, over the workspace's.
+    pub vars: Vec<String>,
+    /// `--platform`: where the flows run, when more than one place could.
+    pub platform: Option<String>,
+    /// `--device name=serial`, a line each: which real device a flow's named one is.
+    pub devices: Vec<String>,
     /// `--video`.
     pub video: bool,
     /// `--no-ai`.
