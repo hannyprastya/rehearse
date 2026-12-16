@@ -1,12 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { Play, RefreshCw, Undo2 } from "lucide-react";
-import type { Devices } from "../api/types";
+import type { Devices, StartOptions } from "../api/types";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { Spinner } from "./ui/activity";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
+import { Checkbox } from "./ui/checkbox";
+import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+
+/** Where the start choices are kept: read-only, the default, keeps the emulator's image as it was. */
+const KEPT_START = "rehearse.studio.emulatorStart";
+
+function readStart(text: string | null): StartOptions {
+  try {
+    const o = JSON.parse(text ?? "") as Record<string, unknown>;
+    return { readOnly: o.readOnly !== false, headless: o.headless === true, create: o.create === true };
+  } catch {
+    return { readOnly: true, headless: false, create: false };
+  }
+}
 
 /** The devices flows can run on, an Android emulator started, and what killed runs left put back: `rehearse devices`. */
 export function DevicesCard({ studio }: { studio: Studio }) {
@@ -16,6 +30,14 @@ export function DevicesCard({ studio }: { studio: Studio }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
+  const [how, setHow] = useState<StartOptions>(() => readStart(localStorage.getItem(KEPT_START)));
+  const choose = (change: StartOptions) => {
+    const next = { ...how, ...change };
+    localStorage.setItem(KEPT_START, JSON.stringify(next));
+    setHow(next);
+  };
+  const start = (name: string | undefined, also: StartOptions = {}) =>
+    doing("start", async () => `Started ${await client.startDevice(name, { ...how, ...also })}.`);
 
   const read = useCallback(() => {
     setRefreshing(true);
@@ -62,6 +84,28 @@ export function DevicesCard({ studio }: { studio: Studio }) {
                 <div key={d}>{d}</div>
               ))}
             </div>
+            {(devices.emulators.length > 0 || !devices.problem) && (
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                <Label
+                  className="flex cursor-pointer items-center gap-1.5 font-normal"
+                  title="Keep nothing: the emulator's image is not changed, and several copies can run side by side"
+                >
+                  <Checkbox checked={how.readOnly ?? true} onCheckedChange={(c) => choose({ readOnly: c === true })} />
+                  Read-only
+                </Label>
+                <Label className="flex cursor-pointer items-center gap-1.5 font-normal" title="Start it with no window">
+                  <Checkbox checked={how.headless ?? false} onCheckedChange={(c) => choose({ headless: c === true })} />
+                  No window
+                </Label>
+                <Label
+                  className="flex cursor-pointer items-center gap-1.5 font-normal"
+                  title="Where there is none, make one from the newest system image installed: nothing is downloaded"
+                >
+                  <Checkbox checked={how.create ?? false} onCheckedChange={(c) => choose({ create: c === true })} />
+                  Make one if none
+                </Label>
+              </div>
+            )}
             {devices.emulators.length > 0 ? (
               <div className="flex items-center gap-2">
                 <Select value={emulator} onValueChange={setEmulator}>
@@ -81,14 +125,27 @@ export function DevicesCard({ studio }: { studio: Studio }) {
                   variant="outline"
                   disabled={busy !== null}
                   title="Boots it and waits until Android has started: rehearse devices start"
-                  onClick={() => doing("start", async () => `Started ${await client.startDevice(emulator)}.`)}
+                  onClick={() => start(emulator)}
                 >
                   {busy === "start" ? <Spinner className="h-3 w-3" /> : <Play className="h-3 w-3" />}{" "}
                   {busy === "start" ? "Starting… (a minute or two)" : "Start"}
                 </Button>
               </div>
+            ) : devices.problem ? (
+              <div className="text-muted-foreground">No emulator to start: {devices.problem}</div>
             ) : (
-              devices.problem && <div className="text-muted-foreground">No emulator to start: {devices.problem}</div>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                No emulator yet.
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy !== null}
+                  title="Makes one from the newest system image installed and boots it: rehearse devices start --create"
+                  onClick={() => start(undefined, { create: true })}
+                >
+                  {busy === "start" ? <Spinner className="h-3 w-3" /> : <Play className="h-3 w-3" />} Make one and start it
+                </Button>
+              </div>
             )}
             {devices.left.map((l) => (
               <div key={l} className="text-amber-700 dark:text-amber-300">
