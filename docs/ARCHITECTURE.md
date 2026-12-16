@@ -53,7 +53,7 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | --- | --- | --- |
 | `rehearse-protocol` | What crosses the socket to a driver in an app: messages, elements, abilities, error codes. Data only, no I/O. Its `vectors/` are the examples both languages test against | — |
 | `rehearse-flow` | What a person writes: flows, the workspace, selectors, the list of steps and each step's arguments. Reads YAML and validates. No I/O beyond the text it is given | — |
-| `rehearse-process` | Starting programs with no shell between, finding them as a flow names them, and ending them with everything they started; on Windows, named pipes only their user may open | — |
+| `rehearse-process` | Starting programs with no shell between, finding them as a flow names them, and ending them with everything they started; on Windows, named pipes only their user may open; a browser started with its DevTools protocol on two pipes, and the connection over them | — |
 | `rehearse-ports` | The contracts: `Driver`, `Hub`, `Device`, `Sink`; the events; fakes of each for tests; and the suite every driver must pass | protocol, flow |
 | `rehearse-core` | The engine: a run's lifecycle, the step pipeline, matching selectors, waiting, variables, setup commands | ports, flow, protocol, process |
 | `rehearse-remote` | Adapter. The socket that drivers in apps dial, the JSON-RPC over it, and a `Driver` that stands for each connected app | ports, protocol |
@@ -372,7 +372,7 @@ Left out, on purpose:
 3. *The example's flows*, on this desktop and an Android emulator: few, slow, and the proof that the pieces meet.
 
 **Code.**
-- `unsafe` is denied everywhere by the workspace's lints. Code that must call the operating system directly allows it in one module, saying why at each use: today in `rehearse-process`: one call that stops Windows passing a caller's pipes to a session host it starts, the few that find an app's window and resize it for the `window` step, and those that make the session host's pipe with an access list naming only its user and the system.
+- `unsafe` is denied everywhere by the workspace's lints. Code that must call the operating system directly allows it in one module, saying why at each use: today in `rehearse-process`: one call that stops Windows passing a caller's pipes to a session host it starts, the few that find an app's window and resize it for the `window` step, and those that make the session host's pipe with an access list naming only its user and the system, and those that hand a browser the pipes its DevTools protocol runs over.
 - Public items are few: a crate's `lib.rs` re-exports what it offers, and the rest is private. What is not public can be changed freely.
 - Formatting and lints are the workspace's, and warnings fail `cargo xtask check`.
 - Dependencies are added with care: each is code to audit and a licence to check. Their versions are named once, in the root `Cargo.toml`; `Cargo.lock` is committed.

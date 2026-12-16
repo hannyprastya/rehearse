@@ -352,8 +352,6 @@ impl Device for Web {
             opening_page(&profile, &page)
                 .map_err(|e| DeviceError(format!("writing the page that opens the app: {e}")))?
         };
-        // A kept profile's port file is from the browser before: the new one writes its own.
-        let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
         let mut args = vec![
             format!("--user-data-dir={}", profile.display()),
             "--no-first-run".into(),
@@ -372,15 +370,17 @@ impl Device for Web {
         if std::env::var_os("REHEARSE_HEADED").is_none() {
             args.push("--headless=new".into());
         }
-        if outside {
-            // Its DevTools protocol on a port of the loopback, which the browser picks and writes in its profile.
-            // No origin is let in: the runner's own connection names none, and a page in a browser always does.
-            args.push("--remote-debugging-port=0".into());
-        }
         args.push(format!("--app={target}"));
-        let mut child = rehearse_process::command(&self.browser, &args, &std::env::temp_dir())
-            .spawn()
-            .map_err(|e| DeviceError(format!("{} could not start: {e}", self.browser.display())))?;
+        let mut command = rehearse_process::command(&self.browser, &args, &std::env::temp_dir());
+        let started = |e: std::io::Error| DeviceError(format!("{} could not start: {e}", self.browser.display()));
+        // The outside driver speaks the browser's DevTools protocol over two pipes the browser
+        // inherits: on a port of the loopback, any process on the machine could attach.
+        let (mut child, devtools) = if outside {
+            let (child, devtools) = rehearse_process::spawn_browser(&mut command).map_err(started)?;
+            (child, Some(devtools))
+        } else {
+            (command.spawn().map_err(started)?, None)
+        };
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();
         crate::read_output(&mut child, &output);
         let browser = DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output };
@@ -391,9 +391,9 @@ impl Device for Web {
             driver: None,
             opening: (!outside).then(|| profile.join(OPENING)),
         };
-        if outside {
+        if let Some(devtools) = devtools {
             let connected = async {
-                let cdp = crate::cdp::Cdp::connect(&profile, std::time::Duration::from_secs(30)).await?;
+                let cdp = crate::cdp::Cdp::attach(devtools, std::time::Duration::from_secs(30)).await?;
                 crate::browser::BrowserDriver::new(cdp).await
             }
             .await;

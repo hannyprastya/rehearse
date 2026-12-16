@@ -7,19 +7,17 @@
 //! here (OpenH264) and written into an MP4 (muxide), so rendering needs a
 //! browser and nothing else installed.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
-use futures_util::{SinkExt, StreamExt};
 use muxide::api::{MuxerBuilder, VideoCodec};
 use openh264::OpenH264API;
 use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
+use rehearse_process::Devtools;
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 /// How the video is made.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,23 +43,17 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// The longest one frame's picture may take.
 const SHOT_LIMIT: Duration = Duration::from_secs(10);
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-/// A page in a headless browser, spoken to over its debugging protocol.
+/// A page in a headless browser, spoken to over its debugging protocol: a
+/// session of its own on the one connection the browser has.
 struct Page {
-    socket: Socket,
+    devtools: Arc<Devtools>,
     session: String,
-    next: u64,
 }
 
 impl Page {
     /// Sends a command to the page, and waits for its answer.
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        self.next += 1;
-        let id = self.next;
-        let msg = json!({ "id": id, "method": method, "params": params, "sessionId": self.session });
-        self.socket.send(Message::text(msg.to_string())).await.map_err(|e| e.to_string())?;
-        answer(&mut self.socket, id, method).await
+        self.devtools.call(Some(&self.session), method, params, LIMIT).await
     }
 
     /// Runs `expression` in the page, awaiting it when it is a promise.
@@ -74,26 +66,6 @@ impl Page {
             return Err(format!("the page failed: {}", text.as_str().unwrap_or("an exception")));
         }
         Ok(r.pointer("/result/value").cloned().unwrap_or(Value::Null))
-    }
-}
-
-/// Reads until the answer to `id` arrives; events on the way are passed over.
-async fn answer(socket: &mut Socket, id: u64, method: &str) -> Result<Value, String> {
-    loop {
-        let msg = tokio::time::timeout(LIMIT, socket.next())
-            .await
-            .map_err(|_| format!("the browser did not answer `{method}`"))?
-            .ok_or("the browser closed its connection")?
-            .map_err(|e| e.to_string())?;
-        let Message::Text(text) = msg else { continue };
-        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        if v.get("id").and_then(Value::as_u64) != Some(id) {
-            continue;
-        }
-        if let Some(e) = v.get("error") {
-            return Err(format!("`{method}`: {}", e.get("message").and_then(Value::as_str).unwrap_or("failed")));
-        }
-        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
     }
 }
 
@@ -190,10 +162,10 @@ pub async fn render(browser: &Path, page: &Path, out: &Path, r: Render) -> Resul
     let total = (r.seconds * f64::from(r.fps)).ceil().max(1.0) as u32;
     let times: Vec<f64> = (0..total).map(|i| f64::from(i) / f64::from(r.fps)).collect();
     let out = out.to_path_buf();
-    with_browser(browser, r, move |profile| async move {
+    with_browser(browser, r, move |devtools| async move {
         let file = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         let mut mp4 = Mp4::new(std::io::BufWriter::new(file), r.width, r.height, r.fps)?;
-        let mut frames = taken(&profile, page, r, &times).await?;
+        let mut frames = taken(&devtools, page, r, &times).await?;
         while let Some((i, rgb)) = frames.next_in_order().await? {
             mp4.push(&rgb, times[i])?;
         }
@@ -206,8 +178,8 @@ pub async fn render(browser: &Path, page: &Path, out: &Path, r: Render) -> Resul
 /// The frames at these times, as RGB pixels: what `render` would encode.
 pub async fn frames_at(browser: &Path, page: &Path, r: Render, times: &[f64]) -> Result<Vec<Vec<u8>>, String> {
     let times = times.to_vec();
-    with_browser(browser, r, move |profile| async move {
-        let mut frames = taken(&profile, page, r, &times).await?;
+    with_browser(browser, r, move |devtools| async move {
+        let mut frames = taken(&devtools, page, r, &times).await?;
         let mut out = Vec::new();
         while let Some((_, rgb)) = frames.next_in_order().await? {
             out.push(rgb);
@@ -247,11 +219,11 @@ impl Taken {
 }
 
 /// Opens pages, each taking every PAGES-th frame, a few frames ahead at most.
-async fn taken(profile: &Path, page: &Path, r: Render, times: &[f64]) -> Result<Taken, String> {
+async fn taken(devtools: &Arc<Devtools>, page: &Path, r: Render, times: &[f64]) -> Result<Taken, String> {
     let workers = PAGES.min(times.len()).max(1);
     let (tx, rx) = tokio::sync::mpsc::channel(workers * 2);
     for w in 0..workers {
-        let mut p = open(profile, page, r).await?;
+        let mut p = open(devtools, page, r).await?;
         let mine: Vec<(usize, f64)> = times.iter().copied().enumerate().skip(w).step_by(workers).collect();
         let tx = tx.clone();
         tokio::spawn(async move {
@@ -267,11 +239,11 @@ async fn taken(profile: &Path, page: &Path, r: Render, times: &[f64]) -> Result<
     Ok(Taken { rx, waiting: std::collections::BTreeMap::new(), next: 0, total: times.len() })
 }
 
-/// Starts the browser headless, does `work` with its profile (where its
-/// debugging address is), and puts the browser and its profile away, however `work` ended.
+/// Starts the browser headless, its debugging protocol on two pipes, does `work`
+/// with the connection, and puts the browser and its profile away, however `work` ended.
 async fn with_browser<T, F, Fut>(browser: &Path, r: Render, work: F) -> Result<T, String>
 where
-    F: FnOnce(PathBuf) -> Fut,
+    F: FnOnce(Arc<Devtools>) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
     let profile = std::env::temp_dir().join(format!(
@@ -279,10 +251,10 @@ where
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
     ));
     std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
-    let mut child = tokio::process::Command::new(browser)
+    let mut command = tokio::process::Command::new(browser);
+    command
         .args([
             "--headless=new".to_string(),
-            "--remote-debugging-port=0".into(),
             format!("--user-data-dir={}", profile.display()),
             format!("--window-size={},{}", r.width, r.height),
             "--force-device-scale-factor=1".into(),
@@ -302,10 +274,10 @@ where
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, devtools) = rehearse_process::spawn_browser(&mut command)
         .map_err(|e| format!("{} could not start: {e}", browser.display()))?;
-    let result = work(profile.clone()).await;
+    let result = work(Arc::new(devtools)).await;
     let _ = child.kill().await;
     let _ = child.wait().await;
     for _ in 0..10 {
@@ -317,30 +289,14 @@ where
     result
 }
 
-/// The browser's debugging address, from the file it writes into its profile.
-async fn debugging_address(profile: &Path) -> Result<String, String> {
-    let file = profile.join("DevToolsActivePort");
-    let deadline = tokio::time::Instant::now() + LIMIT;
-    while tokio::time::Instant::now() < deadline {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            let mut lines = text.lines();
-            if let (Some(port), Some(path)) = (lines.next(), lines.next()) {
-                return Ok(format!("ws://127.0.0.1:{}{}", port.trim(), path.trim()));
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    Err("the browser did not open its debugging port".into())
-}
-
 /// Prints the page at `page` to a PDF at `out`, with the browser at `browser`:
 /// once it and its pictures have loaded, with its backgrounds, at the page size
 /// its CSS asks for (else Letter or A4, as the browser's). Gives its size in bytes.
 pub async fn pdf(browser: &Path, page: &Path, out: &Path) -> Result<u64, String> {
     let r = Render { width: 1280, height: 1600, fps: 1, seconds: 0.0 };
     let (page, out) = (page.to_path_buf(), out.to_path_buf());
-    with_browser(browser, r, move |profile| async move {
-        let mut p = attach(&profile).await?;
+    with_browser(browser, r, move |devtools| async move {
+        let mut p = attach(&devtools).await?;
         p.call("Page.navigate", json!({ "url": file_url(&page) })).await?;
         let deadline = tokio::time::Instant::now() + LIMIT;
         let loaded = "document.readyState === 'complete' && [...document.images].every(i => i.complete)";
@@ -359,27 +315,19 @@ pub async fn pdf(browser: &Path, page: &Path, out: &Path) -> Result<u64, String>
     .await
 }
 
-/// A blank page of our own in the browser.
-async fn attach(profile: &Path) -> Result<Page, String> {
-    let address = debugging_address(profile).await?;
-    let (mut socket, _) = tokio_tungstenite::connect_async(address.as_str()).await.map_err(|e| e.to_string())?;
-    let mut next = 1;
-    let created = json!({ "id": next, "method": "Target.createTarget", "params": { "url": "about:blank" } });
-    socket.send(Message::text(created.to_string())).await.map_err(|e| e.to_string())?;
-    let target = answer(&mut socket, next, "Target.createTarget").await?;
-    let target_id = target.get("targetId").and_then(Value::as_str).ok_or("no target")?.to_string();
-    next += 1;
-    let attach =
-        json!({ "id": next, "method": "Target.attachToTarget", "params": { "targetId": target_id, "flatten": true } });
-    socket.send(Message::text(attach.to_string())).await.map_err(|e| e.to_string())?;
-    let attached = answer(&mut socket, next, "Target.attachToTarget").await?;
+/// A blank page of our own in the browser, with a session of its own.
+async fn attach(devtools: &Arc<Devtools>) -> Result<Page, String> {
+    let created = devtools.call(None, "Target.createTarget", json!({ "url": "about:blank" }), LIMIT).await?;
+    let target_id = created.get("targetId").and_then(Value::as_str).ok_or("no target")?.to_string();
+    let attached =
+        devtools.call(None, "Target.attachToTarget", json!({ "targetId": target_id, "flatten": true }), LIMIT).await?;
     let session = attached.get("sessionId").and_then(Value::as_str).ok_or("no session")?.to_string();
-    Ok(Page { socket, session, next })
+    Ok(Page { devtools: devtools.clone(), session })
 }
 
 /// A page of our own in the browser, sized, loaded and ready.
-async fn open(profile: &Path, page: &Path, r: Render) -> Result<Page, String> {
-    let mut p = attach(profile).await?;
+async fn open(devtools: &Arc<Devtools>, page: &Path, r: Render) -> Result<Page, String> {
+    let mut p = attach(devtools).await?;
     p.call(
         "Emulation.setDeviceMetricsOverride",
         json!({ "width": r.width, "height": r.height, "deviceScaleFactor": 1, "mobile": false }),
