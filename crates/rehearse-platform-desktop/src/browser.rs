@@ -23,7 +23,7 @@ use rehearse_protocol::{
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use crate::cdp::Cdp;
+use crate::cdp::{Cdp, Where, value_of};
 use crate::lock;
 
 /// How long the DOM and the network must be quiet for the page to have settled.
@@ -55,9 +55,12 @@ const WATCH_JS: &str = r#"(() => {
 })()"#;
 
 /// The page's elements, in document order; the elements themselves are kept
-/// in the page, by node, for the actions that follow.
-const TREE_JS: &str = r#"(() => {
+/// in the page, by node, for the actions that follow. A function of the closed
+/// shadow roots to read too, which the page's own scripts can't reach: the
+/// driver finds them through the DevTools protocol and hands them in.
+const TREE_FN: &str = r#"(...closed) => {
   const nodes = [], out = [];
+  const closedOf = new Map(closed.map(r => [r.host, r]));
   const W = window.innerWidth, H = window.innerHeight;
   const rectOf = window.__rehearseRect;
   const ARIA = { button: 'button', link: 'link', checkbox: 'checkbox', radio: 'radio', switch: 'switch',
@@ -162,7 +165,8 @@ const TREE_JS: &str = r#"(() => {
     }
     for (const c of el.children) visit(c, me);
     // Open shadow roots, however deep: each host's is visited as it is reached.
-    if (el.shadowRoot) for (const c of el.shadowRoot.children) visit(c, me);
+    const root = el.shadowRoot || closedOf.get(el);
+    if (root) for (const c of root.children) visit(c, me);
     // A frame of the same site, read as part of the page. Another site's can't be reached from here.
     if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
       let inner = null;
@@ -173,7 +177,34 @@ const TREE_JS: &str = r#"(() => {
   if (document.body) visit(document.body, null);
   window.__rehearseNodes = nodes;
   return out;
-})()"#;
+}"#;
+
+/// The node ids of the closed shadow roots in a `DOM.getDocument` answer (pierced), at any depth.
+fn closed_in(node: &Value, out: &mut Vec<i64>) {
+    for root in node.get("shadowRoots").and_then(Value::as_array).into_iter().flatten() {
+        if root.get("shadowRootType").and_then(Value::as_str) == Some("closed") {
+            out.extend(root.get("nodeId").and_then(Value::as_i64));
+        }
+        closed_in(root, out);
+    }
+    for child in node.get("children").and_then(Value::as_array).into_iter().flatten() {
+        closed_in(child, out);
+    }
+    if let Some(doc) = node.get("contentDocument") {
+        closed_in(doc, out);
+    }
+}
+
+/// The ids of the frames in a `Page.getFrameTree` answer whose origin is not the page's.
+fn frames_in(tree: &Value, origin: &str, out: &mut Vec<String>) {
+    for child in tree.get("childFrames").and_then(Value::as_array).into_iter().flatten() {
+        let theirs = child.pointer("/frame/securityOrigin").and_then(Value::as_str).unwrap_or("");
+        if theirs != origin {
+            out.extend(child.pointer("/frame/id").and_then(Value::as_str).map(str::to_string));
+        }
+        frames_in(child, origin, out);
+    }
+}
 
 /// The element a node names, brought into view: where its centre is on the
 /// page (a frame's element included), or null when it has gone.
@@ -264,7 +295,25 @@ pub(crate) struct BrowserDriver {
     /// the device pixel ratio when its tree joins one an app's own driver gives in
     /// the screen's pixels (a Flutter page's platform views).
     scale: f64,
+    /// The frames the last tree read apart from the page, by the frame part of their nodes.
+    frames: Mutex<Vec<Frame>>,
+    /// Where each such frame's scripts run, by its frame id: a session, or a world of ours.
+    places: tokio::sync::Mutex<HashMap<String, Where>>,
 }
+
+/// A frame read apart from the page: of another origin, whose document the page's world
+/// can't reach. Where its scripts run, and where it is on the page.
+#[derive(Debug, Clone)]
+struct Frame {
+    place: Where,
+    offset: (f64, f64),
+}
+
+/// A frame's nodes are its own numbers with the frame's (from 1) above them; the page's have none.
+const FRAME_SHIFT: u32 = 32;
+
+/// The object group the closed shadow roots handed to the tree are in, let go of after.
+const GROUP: &str = "rehearse-tree";
 
 impl Drop for BrowserDriver {
     fn drop(&mut self) {
@@ -395,7 +444,16 @@ impl BrowserDriver {
             .map(String::from)
             .to_vec(),
         };
-        Ok(Self { cdp, hello, events, network, task, scale: 1.0 })
+        Ok(Self {
+            cdp,
+            hello,
+            events,
+            network,
+            task,
+            scale: 1.0,
+            frames: Mutex::default(),
+            places: tokio::sync::Mutex::default(),
+        })
     }
 
     /// The same driver, its places in the screen's pixels (the page's times its
@@ -409,6 +467,130 @@ impl BrowserDriver {
     /// A point in the units this driver reports, as the page measures it.
     fn page_point(&self, p: Point) -> Point {
         Point { x: p.x / self.scale, y: p.y / self.scale }
+    }
+
+    /// Where a node's element is: where its frame's scripts run, where that frame is on the
+    /// page, and the node's number there.
+    fn place_of(&self, node: NodeId) -> Result<(Where, (f64, f64), u64), DriverError> {
+        let frame = (node.0 >> FRAME_SHIFT) as usize;
+        let own = node.0 & ((1 << FRAME_SHIFT) - 1);
+        if frame == 0 {
+            return Ok((Where::Page, (0.0, 0.0), own));
+        }
+        let frames = lock(&self.frames);
+        let f = frames.get(frame - 1).ok_or_else(|| {
+            DriverError::new(ErrorCode::StaleRef, "that element's frame is no longer on the page: the page changed")
+        })?;
+        Ok((f.place.clone(), f.offset, own))
+    }
+
+    async fn eval_at(&self, place: &Where, js: &str) -> Result<Value, DriverError> {
+        self.cdp.eval_where(place, js, false).await.map_err(failed)
+    }
+
+    /// The page's closed shadow roots, as objects to hand the tree script: closed to the page's
+    /// own scripts, not to the DevTools protocol. Looked for only where a custom element shows
+    /// no open root, so a page with none costs one look.
+    async fn closed_roots(&self) -> Vec<String> {
+        const MAYBE: &str = "(() => { const any = r => [...r.querySelectorAll('*')].some(e => \
+            (e.localName.includes('-') && !e.shadowRoot) || (e.shadowRoot && any(e.shadowRoot))); \
+            return any(document); })()";
+        if self.cdp.eval(MAYBE).await != Ok(Value::Bool(true)) {
+            return Vec::new();
+        }
+        let Ok(doc) = self.cdp.call("DOM.getDocument", json!({ "depth": -1, "pierce": true })).await else {
+            return Vec::new();
+        };
+        let mut ids = Vec::new();
+        closed_in(&doc["root"], &mut ids);
+        let mut out = Vec::new();
+        for id in ids {
+            if let Ok(r) = self.cdp.call("DOM.resolveNode", json!({ "nodeId": id, "objectGroup": GROUP })).await {
+                out.extend(r.pointer("/object/objectId").and_then(Value::as_str).map(str::to_string));
+            }
+        }
+        out
+    }
+
+    /// The page's own elements, its frames of the same origin and its closed shadow roots among them.
+    async fn page_elements(&self) -> Result<Value, DriverError> {
+        let closed = self.closed_roots().await;
+        // The helpers first: a page loaded before they were set up has none.
+        let Some(first) = closed.first() else {
+            return self.cdp.eval(&format!("{WATCH_JS}; ({TREE_FN})()")).await.map_err(failed);
+        };
+        self.cdp.eval(WATCH_JS).await.map_err(failed)?;
+        let args: Vec<Value> = closed.iter().map(|o| json!({ "objectId": o })).collect();
+        let r = self
+            .cdp
+            .call(
+                "Runtime.callFunctionOn",
+                json!({ "functionDeclaration": TREE_FN, "objectId": first, "arguments": args, "returnByValue": true }),
+            )
+            .await;
+        let _ = self.cdp.call("Runtime.releaseObjectGroup", json!({ "objectGroup": GROUP })).await;
+        value_of(&r.map_err(failed)?).map_err(failed)
+    }
+
+    /// The page's frames of other origins, which its world can't read: a frame of another site
+    /// is a target of its own, attached once; one of the same site gets a world of ours, made
+    /// once. Each is placed where its element is on the page.
+    async fn other_frames(&self) -> Vec<(String, Frame)> {
+        let Ok(tree) = self.cdp.call("Page.getFrameTree", json!({})).await else { return Vec::new() };
+        let origin = tree.pointer("/frameTree/frame/securityOrigin").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut ids: Vec<String> = Vec::new();
+        frames_in(&tree["frameTree"], &origin, &mut ids);
+        let targets: Vec<String> = match self.cdp.call_browser("Target.getTargets", json!({})).await {
+            Ok(t) => t
+                .get("targetInfos")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|t| t.get("type").and_then(Value::as_str) == Some("iframe"))
+                .filter_map(|t| t.get("targetId").and_then(Value::as_str).map(str::to_string))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        for t in &targets {
+            if !ids.contains(t) {
+                ids.push(t.clone());
+            }
+        }
+        let mut out = Vec::new();
+        let mut places = self.places.lock().await;
+        places.retain(|id, _| ids.contains(id));
+        for id in ids {
+            // Where it is on the page: its element's box; a frame inside another site's has none here.
+            let Ok(owner) = self.cdp.call("DOM.getFrameOwner", json!({ "frameId": id })).await else { continue };
+            let Some(backend) = owner.get("backendNodeId").cloned() else { continue };
+            let Ok(boxed) = self.cdp.call("DOM.getBoxModel", json!({ "backendNodeId": backend })).await else {
+                continue;
+            };
+            let at = |i: usize| boxed.pointer(&format!("/model/content/{i}")).and_then(Value::as_f64);
+            let (Some(x), Some(y)) = (at(0), at(1)) else { continue };
+            let place = match places.get(&id) {
+                Some(p) => p.clone(),
+                None => {
+                    let made = if targets.contains(&id) {
+                        let a =
+                            self.cdp.call_browser("Target.attachToTarget", json!({ "targetId": id, "flatten": true }));
+                        a.await
+                            .ok()
+                            .and_then(|a| a.get("sessionId").and_then(Value::as_str).map(|s| Where::Target(s.into())))
+                    } else {
+                        let w = self
+                            .cdp
+                            .call("Page.createIsolatedWorld", json!({ "frameId": id, "worldName": "rehearse" }));
+                        w.await.ok().and_then(|w| w.get("executionContextId").and_then(Value::as_i64).map(Where::World))
+                    };
+                    let Some(p) = made else { continue };
+                    places.insert(id.clone(), p.clone());
+                    p
+                }
+            };
+            out.push((id, Frame { place, offset: (x, y) }));
+        }
+        out
     }
 
     /// The page shown as in a window this size, whatever the window's own: a phone's, a tablet's.
@@ -440,9 +622,10 @@ impl BrowserDriver {
 
     /// Where a node is now, brought into view; `stale_ref` once it has gone.
     async fn centre(&self, node: NodeId) -> Result<Point, DriverError> {
-        let v = self.cdp.eval(&centre_js(node.0)).await.map_err(failed)?;
+        let (place, (dx, dy), own) = self.place_of(node)?;
+        let v = self.eval_at(&place, &centre_js(own)).await?;
         match (v.get(0).and_then(Value::as_f64), v.get(1).and_then(Value::as_f64)) {
-            (Some(x), Some(y)) => Ok(Point { x, y }),
+            (Some(x), Some(y)) => Ok(Point { x: x + dx, y: y + dy }),
             _ => Err(DriverError::new(ErrorCode::StaleRef, "that element is no longer on the page: the page changed")),
         }
     }
@@ -501,10 +684,33 @@ impl Driver for BrowserDriver {
     }
 
     async fn tree(&self) -> Result<Tree, DriverError> {
-        // The helpers first: a page loaded before they were set up has none.
-        let v = self.cdp.eval(&format!("{WATCH_JS}; {TREE_JS}")).await.map_err(failed)?;
-        let mut elements: Vec<Element> = serde_json::from_value(v)
-            .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's elements: {e}")))?;
+        let read = |v: Value| -> Result<Vec<Element>, DriverError> {
+            serde_json::from_value(v)
+                .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's elements: {e}")))
+        };
+        let mut elements = read(self.page_elements().await?)?;
+        // Each frame of another origin read where its scripts run, its nodes numbered apart and
+        // placed where it is on the page. One that can't be read now (it is loading) is left out.
+        let mut kept = Vec::new();
+        for (id, frame) in self.other_frames().await {
+            let script = format!("{WATCH_JS}; ({TREE_FN})()");
+            let Ok(v) = self.cdp.eval_where(&frame.place, &script, false).await else {
+                // A world dies with its frame's document: made again next time.
+                self.places.lock().await.remove(&id);
+                continue;
+            };
+            let Ok(mut theirs) = read(v) else { continue };
+            let above = ((kept.len() + 1) as u64) << FRAME_SHIFT;
+            for e in &mut theirs {
+                e.node = NodeId(e.node.0 + above);
+                e.parent = e.parent.map(|p| NodeId(p.0 + above));
+                e.rect.x += frame.offset.0;
+                e.rect.y += frame.offset.1;
+            }
+            elements.extend(theirs);
+            kept.push(frame);
+        }
+        *lock(&self.frames) = kept;
         if self.scale != 1.0 {
             for e in &mut elements {
                 let r = &mut e.rect;
@@ -519,7 +725,8 @@ impl Driver for BrowserDriver {
         match action {
             Action::Tap { node, point } => {
                 if let (Some(n), None) = (node, point) {
-                    if self.cdp.eval(&choose_js(n.0)).await.map_err(failed)? == Value::Bool(true) {
+                    let (place, _, own) = self.place_of(n)?;
+                    if self.eval_at(&place, &choose_js(own)).await? == Value::Bool(true) {
                         return Ok(());
                     }
                 }
@@ -558,14 +765,15 @@ impl Driver for BrowserDriver {
             }
             Action::SetText { node, text } => {
                 // Focused and its whole content selected, so what is typed replaces it.
+                let (place, _, own) = self.place_of(node)?;
                 let js = format!(
                     "(() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return false; \
                      el.scrollIntoView({{ block: 'center' }}); el.focus(); \
                      if (typeof el.select === 'function') el.select(); else getSelection().selectAllChildren(el); \
                      return true; }})()",
-                    i = node.0.wrapping_sub(1)
+                    i = own.wrapping_sub(1)
                 );
-                if self.cdp.eval(&js).await.map_err(failed)? != Value::Bool(true) {
+                if self.eval_at(&place, &js).await? != Value::Bool(true) {
                     return Err(DriverError::new(
                         ErrorCode::StaleRef,
                         "that element is no longer on the page: the page changed",
@@ -589,8 +797,14 @@ impl Driver for BrowserDriver {
                     Direction::Left => (-1, 0),
                 };
                 // The element, else the nearest of its containers that scrolls; else the page.
-                let start = node
-                    .map_or("null".to_string(), |n| format!("(window.__rehearseNodes || [])[{}]", n.0.wrapping_sub(1)));
+                // In the node's own frame: the page's, or one of another origin's.
+                let (place, start) = match node {
+                    Some(n) => {
+                        let (place, _, own) = self.place_of(n)?;
+                        (place, format!("(window.__rehearseNodes || [])[{}]", own.wrapping_sub(1)))
+                    }
+                    None => (Where::Page, "null".to_string()),
+                };
                 let js = format!(
                     "(() => {{ let el = {start}; \
                      while (el && el !== document.body && !(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) el = el.parentElement; \
@@ -598,7 +812,7 @@ impl Driver for BrowserDriver {
                      t.scrollBy({{ left: {dx} * t.clientWidth * 0.8, top: {dy} * t.clientHeight * 0.8, behavior: 'instant' }}); \
                      return true; }})()"
                 );
-                self.cdp.eval(&js).await.map(|_| ()).map_err(failed)
+                self.eval_at(&place, &js).await.map(|_| ())
             }
             // A page on a desktop has no on-screen keyboard: nothing to hide.
             Action::HideKeyboard => Ok(()),
@@ -707,5 +921,33 @@ mod tests {
     #[test]
     fn a_node_names_its_element_by_its_place() {
         assert!(centre_js(3).contains("[2]"));
+    }
+
+    #[test]
+    fn closed_shadow_roots_are_found_at_any_depth_and_in_frames() {
+        let doc = json!({ "nodeId": 1, "children": [
+            { "nodeId": 2, "shadowRoots": [{ "nodeId": 3, "shadowRootType": "open", "children": [
+                { "nodeId": 4, "shadowRoots": [{ "nodeId": 5, "shadowRootType": "closed" }] }
+            ] }] },
+            { "nodeId": 6, "contentDocument": { "nodeId": 7, "children": [
+                { "nodeId": 8, "shadowRoots": [{ "nodeId": 9, "shadowRootType": "closed" }] }
+            ] } }
+        ] });
+        let mut ids = Vec::new();
+        closed_in(&doc, &mut ids);
+        assert_eq!(ids, [5, 9], "closed ones only, inside an open root and inside a frame");
+    }
+
+    #[test]
+    fn frames_of_another_origin_are_those_read_apart() {
+        let tree = json!({ "frame": { "id": "main", "securityOrigin": "http://127.0.0.1:5000" }, "childFrames": [
+            { "frame": { "id": "same", "securityOrigin": "http://127.0.0.1:5000" }, "childFrames": [
+                { "frame": { "id": "deep", "securityOrigin": "https://pay.example" } }
+            ] },
+            { "frame": { "id": "away", "securityOrigin": "http://localhost:5000" } }
+        ] });
+        let mut ids = Vec::new();
+        frames_in(&tree, "http://127.0.0.1:5000", &mut ids);
+        assert_eq!(ids, ["deep", "away"], "a frame of the page's own origin is read with the page");
     }
 }

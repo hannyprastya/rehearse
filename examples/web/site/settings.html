@@ -20,6 +20,11 @@
   <iframe src="frame.html" title="Help" width="320" height="120"></iframe>
   <help-card></help-card>
 
+  <!-- A frame from another site (the page is 127.0.0.1, the frame localhost: Chrome runs it in a
+       process of its own), and a card whose words are in a closed shadow root. -->
+  <iframe id="away" title="Payment" width="320" height="140"></iframe>
+  <secret-box></secret-box>
+
   <script>
     const chosen = document.querySelector('[data-testid=chosen]');
     document.getElementById('language').addEventListener('change', (e) => {
@@ -47,6 +52,18 @@
     }
     customElements.define('help-tip', HelpTip);
     customElements.define('help-card', HelpCard);
+
+    document.getElementById('away').src = `http://localhost:${location.port}/away.html`;
+    class SecretBox extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({ mode: 'closed' });
+        root.innerHTML = '<button data-testid="reveal">Reveal</button><p data-testid="revealed" hidden>Revealed</p>';
+        const shown = root.querySelector('[data-testid=revealed]');
+        root.querySelector('button').addEventListener('click', () => { shown.hidden = false; });
+      }
+    }
+    customElements.define('secret-box', SecretBox);
   </script>
 </body>
 </html>

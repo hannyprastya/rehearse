@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Payment</title></head>
+<body>
+  <label for="cardName">Name on card</label>
+  <input id="cardName" data-testid="cardName">
+  <button data-testid="pay">Pay now</button>
+  <p data-testid="paid" hidden>Paid</p>
+  <script>
+    document.querySelector('[data-testid=pay]').addEventListener('click', () => {
+      const p = document.querySelector('[data-testid=paid]');
+      p.textContent = 'Paid by ' + document.getElementById('cardName').value;
+      p.hidden = false;
+    });
+  </script>
+</body>
+</html>

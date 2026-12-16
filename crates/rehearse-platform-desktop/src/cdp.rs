@@ -15,6 +15,27 @@ const CALL_LIMIT: Duration = Duration::from_secs(30);
 /// An event from the page: its method, and its parameters.
 pub(crate) type CdpEvent = (String, Value);
 
+/// Where a script runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Where {
+    /// The page's own world.
+    Page,
+    /// A frame of another site, which Chrome runs in a process of its own: its session.
+    Target(String),
+    /// A world of the driver's own in one of the page's frames, by its context: a frame of
+    /// another origin on the same site, whose document the page's world can't reach.
+    World(i64),
+}
+
+/// The value a `Runtime.evaluate` or `Runtime.callFunctionOn` answered, or the page's failure.
+pub(crate) fn value_of(r: &Value) -> Result<Value, String> {
+    if let Some(e) = r.get("exceptionDetails") {
+        let text = e.pointer("/exception/description").or_else(|| e.get("text")).cloned().unwrap_or_default();
+        return Err(format!("the page failed: {}", text.as_str().unwrap_or("an exception")));
+    }
+    Ok(r.pointer("/result/value").cloned().unwrap_or(Value::Null))
+}
+
 pub(crate) struct Cdp {
     devtools: Devtools,
     session: String,
@@ -113,17 +134,33 @@ impl Cdp {
     }
 
     async fn evaluate(&self, expression: &str, gesture: bool) -> Result<Value, String> {
-        let r = self
-            .call(
-                "Runtime.evaluate",
-                json!({ "expression": expression, "awaitPromise": true, "returnByValue": true, "userGesture": gesture }),
-            )
-            .await?;
-        if let Some(e) = r.get("exceptionDetails") {
-            let text = e.pointer("/exception/description").or_else(|| e.get("text")).cloned().unwrap_or_default();
-            return Err(format!("the page failed: {}", text.as_str().unwrap_or("an exception")));
+        self.eval_where(&Where::Page, expression, gesture).await
+    }
+
+    /// Runs `expression` where `place` says: the page, a frame of another site (a target of its
+    /// own, by its session), or another world in one of the page's frames.
+    pub(crate) async fn eval_where(&self, place: &Where, expression: &str, gesture: bool) -> Result<Value, String> {
+        let mut params =
+            json!({ "expression": expression, "awaitPromise": true, "returnByValue": true, "userGesture": gesture });
+        if let Where::World(context) = place {
+            params["contextId"] = json!(context);
         }
-        Ok(r.pointer("/result/value").cloned().unwrap_or(Value::Null))
+        let r = self.call_where(place, "Runtime.evaluate", params).await?;
+        value_of(&r)
+    }
+
+    /// A command where `place` says: a frame of another site's session, else the page's.
+    pub(crate) async fn call_where(&self, place: &Where, method: &str, params: Value) -> Result<Value, String> {
+        let session = match place {
+            Where::Target(s) => s.as_str(),
+            Where::Page | Where::World(_) => self.session.as_str(),
+        };
+        self.devtools.call(Some(session), method, params, CALL_LIMIT).await
+    }
+
+    /// A command to the browser itself, no page's.
+    pub(crate) async fn call_browser(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.devtools.call(None, method, params, CALL_LIMIT).await
     }
 
     pub(crate) fn events(&self) -> broadcast::Receiver<CdpEvent> {
