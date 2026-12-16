@@ -1,0 +1,4 @@
+{
+  "home": { "welcome": "Welcome back", "sync": "Sync" },
+  "settings": { "title": "Settings", "language": "Language: {code}" }
+}

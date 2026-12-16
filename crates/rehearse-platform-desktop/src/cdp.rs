@@ -103,8 +103,21 @@ impl Cdp {
 
     /// Runs `expression` in the page, awaiting it when it is a promise; its value.
     pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
+        self.evaluate(expression, false).await
+    }
+
+    /// As `eval`, as though a person had just acted on the page: what the
+    /// page allows only then (its clipboard) is allowed.
+    pub(crate) async fn eval_as_person(&self, expression: &str) -> Result<Value, String> {
+        self.evaluate(expression, true).await
+    }
+
+    async fn evaluate(&self, expression: &str, gesture: bool) -> Result<Value, String> {
         let r = self
-            .call("Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }))
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": expression, "awaitPromise": true, "returnByValue": true, "userGesture": gesture }),
+            )
             .await?;
         if let Some(e) = r.get("exceptionDetails") {
             let text = e.pointer("/exception/description").or_else(|| e.get("text")).cloned().unwrap_or_default();

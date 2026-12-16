@@ -33,6 +33,19 @@ const SILENT: Duration = Duration::from_secs(1);
 
 /// Notes when the page last changed; run in every document the page loads.
 const WATCH_JS: &str = r#"(() => {
+  // Where an element is on the page, in the top window's terms: a frame's elements
+  // are offset by where the frame is, and each frame's border.
+  window.__rehearseRect = el => {
+    const r = el.getBoundingClientRect();
+    let x = r.left, y = r.top, w = el.ownerDocument.defaultView;
+    while (w && w.frameElement) {
+      const f = w.frameElement, fr = f.getBoundingClientRect();
+      x += fr.left + f.clientLeft;
+      y += fr.top + f.clientTop;
+      w = w.parent;
+    }
+    return { left: x, top: y, width: r.width, height: r.height, right: x + r.width, bottom: y + r.height };
+  };
   if (window.__rehearseQuiet) return;
   let last = Date.now();
   const watch = () => new MutationObserver(() => { last = Date.now(); })
@@ -46,6 +59,7 @@ const WATCH_JS: &str = r#"(() => {
 const TREE_JS: &str = r#"(() => {
   const nodes = [], out = [];
   const W = window.innerWidth, H = window.innerHeight;
+  const rectOf = window.__rehearseRect;
   const ARIA = { button: 'button', link: 'link', checkbox: 'checkbox', radio: 'radio', switch: 'switch',
     slider: 'slider', textbox: 'textField', searchbox: 'textField', combobox: 'comboBox', listbox: 'list',
     list: 'list', listitem: 'listItem', option: 'listItem', tab: 'tab', menuitem: 'menuItem', heading: 'header',
@@ -68,6 +82,7 @@ const TREE_JS: &str = r#"(() => {
     }
     if (t === 'TEXTAREA' || el.isContentEditable && el.hasAttribute('contenteditable')) return 'textField';
     if (t === 'SELECT') return 'comboBox';
+    if (t === 'OPTION') return 'listItem';
     if (/^H[1-6]$/.test(t)) return 'header';
     if (t === 'IMG') return 'image';
     if (t === 'UL' || t === 'OL') return 'list';
@@ -80,7 +95,7 @@ const TREE_JS: &str = r#"(() => {
   const nameOf = (el, role) => {
     let l = el.getAttribute('aria-label');
     const by = el.getAttribute('aria-labelledby');
-    if (!l && by) l = by.split(/\s+/).map(id => (document.getElementById(id) || {}).innerText || '').join(' ');
+    if (!l && by) l = by.split(/\s+/).map(id => (el.ownerDocument.getElementById(id) || {}).innerText || '').join(' ');
     if (!l && el.labels && el.labels.length) l = Array.from(el.labels).map(x => x.innerText).join(' ');
     if (!l && el.tagName === 'IMG') l = el.alt;
     if (!l && el.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) l = el.value;
@@ -90,11 +105,13 @@ const TREE_JS: &str = r#"(() => {
   };
   const TAPS = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuItem', 'listItem', 'comboBox', 'textField'];
   const LEAVES = ['button', 'link', 'textField', 'comboBox', 'checkbox', 'radio', 'slider', 'image', 'switch'];
+  // An element of a frame is one of the frame's document, not this one's: `instanceof` would
+  // ask this window's `Element`, and its style is its own window's.
   const visit = (el, parent) => {
-    if (!(el instanceof Element)) return;
+    if (!el || el.nodeType !== 1) return;
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD'].includes(el.tagName)) return;
     if (el.getAttribute('aria-hidden') === 'true') return;
-    const s = getComputedStyle(el);
+    const s = el.ownerDocument.defaultView.getComputedStyle(el);
     if (s.display === 'none') return;
     let role = roleOf(el);
     const own = ownText(el);
@@ -102,10 +119,14 @@ const TREE_JS: &str = r#"(() => {
     if (!role && (own || whole && clean(el.innerText))) role = 'text';
     let me = parent;
     if (role) {
-      const r = el.getBoundingClientRect();
+      // An option is drawn by its list, not where it is: it is where its list is.
+      const r = rectOf(el.tagName === 'OPTION' && el.closest('select') || el);
       const field = role === 'textField' || role === 'comboBox';
       const secret = el.tagName === 'INPUT' && el.type === 'password';
-      const value = field ? (secret ? undefined : clean(el.value !== undefined ? el.value : el.innerText))
+      // A list's value is the words of what is chosen, as a person reads it.
+      const shown = el.tagName === 'SELECT' ? (el.selectedOptions[0] || {}).text
+        : el.value !== undefined ? el.value : el.innerText;
+      const value = field ? (secret ? undefined : clean(shown))
         : role === 'slider' ? clean(el.value) : undefined;
       const tappable = TAPS.includes(role) || el.hasAttribute('onclick') || el.hasAttribute('tabindex');
       const actions = tappable ? ['tap', 'doubleTap', 'longPress'] : [];
@@ -124,7 +145,7 @@ const TREE_JS: &str = r#"(() => {
         states: {
           enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
           checked: el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.type) ? el.checked : ac != null ? ac === 'true' : undefined,
-          focused: tappable ? document.activeElement === el : undefined,
+          focused: tappable ? el.ownerDocument.activeElement === el : undefined,
           selected: as != null ? as === 'true' : el.tagName === 'OPTION' ? el.selected : undefined,
           obscured: secret || undefined,
         },
@@ -134,24 +155,49 @@ const TREE_JS: &str = r#"(() => {
         actions,
       });
       me = node;
+      // A list's options are its children, to be chosen by their words.
+      if (el.tagName === 'SELECT') for (const o of el.options) visit(o, me);
       // A control's words are its own, and a whole line of text is one element.
       if (LEAVES.includes(role) || whole) return;
     }
     for (const c of el.children) visit(c, me);
+    // Open shadow roots, however deep: each host's is visited as it is reached.
     if (el.shadowRoot) for (const c of el.shadowRoot.children) visit(c, me);
+    // A frame of the same site, read as part of the page. Another site's can't be reached from here.
+    if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+      let inner = null;
+      try { inner = el.contentDocument; } catch (e) { inner = null; }
+      if (inner && inner.body) visit(inner.body, me);
+    }
   };
   if (document.body) visit(document.body, null);
   window.__rehearseNodes = nodes;
   return out;
 })()"#;
 
-/// The element a node names, brought into view: where its centre is, or
-/// null when it has gone.
+/// The element a node names, brought into view: where its centre is on the
+/// page (a frame's element included), or null when it has gone.
 fn centre_js(node: u64) -> String {
     format!(
-        "(() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return null; \
-         el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = el.getBoundingClientRect(); \
+        "{WATCH_JS}; (() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return null; \
+         el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = window.__rehearseRect(el); \
          return [r.left + r.width / 2, r.top + r.height / 2]; }})()",
+        i = node.wrapping_sub(1)
+    )
+}
+
+/// When a node is one of a list's options: chooses it, as a person picking
+/// it from the list would, and says so; else false. A list draws its options
+/// itself (out of the page, and not at all in a headless browser), so a click
+/// can't reach one.
+fn choose_js(node: u64) -> String {
+    format!(
+        "(() => {{ const el = (window.__rehearseNodes || [])[{i}]; \
+         if (!el || !el.isConnected || el.tagName !== 'OPTION') return false; \
+         const list = el.closest('select'); if (!list || list.disabled || el.disabled) return false; \
+         list.focus(); el.selected = true; \
+         list.dispatchEvent(new Event('input', {{ bubbles: true }})); \
+         list.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()",
         i = node.wrapping_sub(1)
     )
 }
@@ -303,6 +349,8 @@ impl BrowserDriver {
             ("Runtime.enable", json!({})),
             ("Network.enable", json!({})),
             ("Page.enable", json!({})),
+            // The page counts as focused, as its clipboard asks, though another window may be in front.
+            ("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })),
             ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": WATCH_JS })),
         ] {
             cdp.call(method, params).await?;
@@ -337,6 +385,8 @@ impl BrowserDriver {
                 "swipe",
                 "key",
                 "hideKeyboard",
+                "setClipboard",
+                "paste",
             ]
             .map(String::from)
             .to_vec(),
@@ -434,7 +484,8 @@ impl Driver for BrowserDriver {
     }
 
     async fn tree(&self) -> Result<Tree, DriverError> {
-        let v = self.cdp.eval(TREE_JS).await.map_err(failed)?;
+        // The helpers first: a page loaded before they were set up has none.
+        let v = self.cdp.eval(&format!("{WATCH_JS}; {TREE_JS}")).await.map_err(failed)?;
         let elements: Vec<Element> = serde_json::from_value(v)
             .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's elements: {e}")))?;
         Ok(Tree { elements, settled: false })
@@ -443,6 +494,11 @@ impl Driver for BrowserDriver {
     async fn act(&self, action: Action) -> Result<(), DriverError> {
         match action {
             Action::Tap { node, point } => {
+                if let (Some(n), None) = (node, point) {
+                    if self.cdp.eval(&choose_js(n.0)).await.map_err(failed)? == Value::Bool(true) {
+                        return Ok(());
+                    }
+                }
                 let p = self.place(node, point).await?;
                 self.click(p, 1).await
             }
@@ -521,10 +577,25 @@ impl Driver for BrowserDriver {
             }
             // A page on a desktop has no on-screen keyboard: nothing to hide.
             Action::HideKeyboard => Ok(()),
-            Action::SetClipboard { .. } | Action::Paste => Err(DriverError::new(
-                ErrorCode::Unsupported,
-                format!("`{}` is not done for a web page through the outside driver yet", action.name()),
-            )),
+            // The page's own clipboard, which its profile lets it read and write.
+            Action::SetClipboard { text } => {
+                let js = format!("navigator.clipboard.writeText({}).then(() => true)", json!(text));
+                self.cdp.eval_as_person(&js).await.map(|_| ()).map_err(failed)
+            }
+            Action::Paste => {
+                let text = self.cdp.eval_as_person("navigator.clipboard.readText()").await.map_err(failed)?;
+                if text.as_str().is_none_or(str::is_empty) {
+                    return Err(DriverError::new(ErrorCode::NoMatch, "the clipboard holds no text to paste"));
+                }
+                // Ctrl+V as the browser's own paste: the page sees its `paste` event, and the
+                // focused field takes the text, as from a person's keyboard.
+                let down = json!({ "type": "rawKeyDown", "key": "v", "code": "KeyV",
+                    "windowsVirtualKeyCode": 86, "modifiers": 2, "commands": ["paste"] });
+                self.cdp.input("Input.dispatchKeyEvent", down).await.map_err(failed)?;
+                let up =
+                    json!({ "type": "keyUp", "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 2 });
+                self.cdp.input("Input.dispatchKeyEvent", up).await.map_err(failed)
+            }
         }
     }
 
