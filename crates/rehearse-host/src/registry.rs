@@ -55,7 +55,9 @@ impl SessionFile {
 pub(crate) fn mark_ended(file: &Path) {
     if let Some(mut s) = SessionFile::read(file) {
         s.ended = true;
-        let _ = std::fs::remove_file(index_dir().join(&s.id));
+        if let Some(entry) = index_entry(&s.id) {
+            let _ = std::fs::remove_file(entry);
+        }
         if let Some(dir) = file.parent() {
             let _ = s.write(dir);
         }
@@ -68,11 +70,18 @@ pub fn index_dir() -> PathBuf {
     rehearse_process::state_dir().with_file_name("sessions")
 }
 
+/// A session's file in the index: only for an id as [`crate::new_id`] makes them, 32 hex digits.
+/// An id is read from a `session.json`, which anyone may have put in a results folder, so it is
+/// never trusted as a path.
+fn index_entry(id: &str) -> Option<PathBuf> {
+    (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| index_dir().join(id))
+}
+
 /// Puts a session in the index, so its workspace's commands find it whatever folder it writes to.
 pub(crate) fn index(s: &SessionFile) -> std::io::Result<()> {
-    let dir = index_dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join(&s.id), s.results.to_string_lossy().as_bytes())
+    let entry = index_entry(&s.id).ok_or_else(|| std::io::Error::other("a session's id is 32 hex digits"))?;
+    std::fs::create_dir_all(index_dir())?;
+    std::fs::write(entry, s.results.to_string_lossy().as_bytes())
 }
 
 /// The same folder, however it was named.
@@ -102,6 +111,9 @@ pub async fn find_for(output: &Path, workspace: &Path) -> Vec<SessionFile> {
     let mut out = find(output).await;
     let Ok(entries) = std::fs::read_dir(index_dir()) else { return out };
     for e in entries.flatten() {
+        if index_entry(&e.file_name().to_string_lossy()).is_none() {
+            continue;
+        }
         let Ok(results) = std::fs::read_to_string(e.path()) else { continue };
         let file = PathBuf::from(results.trim()).join(SessionFile::NAME);
         let Some(s) = SessionFile::read(&file) else {
@@ -109,6 +121,11 @@ pub async fn find_for(output: &Path, workspace: &Path) -> Vec<SessionFile> {
             let _ = std::fs::remove_file(e.path());
             continue;
         };
+        // The file it points to must be the session it is named for.
+        if s.id != e.file_name().to_string_lossy() {
+            let _ = std::fs::remove_file(e.path());
+            continue;
+        }
         if out.iter().any(|o| o.id == s.id) || !s.workspace.as_deref().is_some_and(|w| same_folder(w, workspace)) {
             continue;
         }
@@ -137,4 +154,17 @@ pub async fn find(output: &Path) -> Vec<SessionFile> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_id_as_new_id_makes_them_names_a_file_in_the_index() {
+        assert!(index_entry("0123456789abcdef0123456789ABCDEF").is_some());
+        for id in ["../../etc/passwd", "..", "", "0123456789abcdef0123456789abcde/", "t1"] {
+            assert!(index_entry(id).is_none(), "{id}");
+        }
+    }
 }
