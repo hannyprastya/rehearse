@@ -438,7 +438,7 @@ mod uia {
             let elements: Vec<Element> =
                 on_uia(move |a| Ok(walk(a, &pids, origin)?.into_iter().map(|(e, _)| e).collect())).await?;
             *lock(&self.last) = elements.iter().map(|e| e.rect).collect();
-            Ok(Tree { elements, settled: false })
+            Ok(Tree { elements, settled: false, origin: None })
         }
 
         async fn act(&self, action: Action) -> Result<(), DriverError> {

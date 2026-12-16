@@ -460,7 +460,7 @@ impl Driver for FakeDriver {
     async fn tree(&self) -> Result<Tree, DriverError> {
         self.check().await?;
         let settled = !lock(&self.faults).never_settles;
-        Ok(Tree { elements: lock(&self.app).tree(), settled })
+        Ok(Tree { elements: lock(&self.app).tree(), settled, origin: None })
     }
 
     async fn act(&self, action: Action) -> Result<(), DriverError> {

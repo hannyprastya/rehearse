@@ -313,11 +313,11 @@ mod tests {
         let mut app = ContractApp::new();
         app.act(&Action::SetText { node: NodeId(2), text: "1234".into() }).unwrap();
         app.act(&Action::Tap { node: Some(NodeId(3)), point: None }).unwrap();
-        Tree { elements: app.tree(), settled: true }
+        Tree { elements: app.tree(), settled: true, origin: None }
     }
 
     fn sign_in() -> Tree {
-        Tree { elements: ContractApp::new().tree(), settled: true }
+        Tree { elements: ContractApp::new().tree(), settled: true, origin: None }
     }
 
     fn sel(yaml: &str) -> Selector {

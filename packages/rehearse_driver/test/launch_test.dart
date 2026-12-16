@@ -136,6 +136,20 @@ void main() {
     });
   });
 
+  group("the app's view on the screen", () {
+    test('away from the corner: where it starts', () {
+      final o = parseViewOrigin([0, 1213])!;
+      expect([o.x, o.y], [0.0, 1213.0]);
+    });
+
+    test("at the corner, or no answer: none, the screen's own pixels", () {
+      expect(parseViewOrigin([0, 0]), isNull);
+      expect(parseViewOrigin(null), isNull);
+      expect(parseViewOrigin([1]), isNull);
+      expect(parseViewOrigin(['a', 2]), isNull);
+    });
+  });
+
   group('keys', () {
     test('a named key', () {
       final c = Chord.parse('enter');

@@ -458,7 +458,7 @@ mod tests {
         }
         node("key_enter", "", 300);
         dump.push_str("</hierarchy>");
-        Tree { elements: crate::parse_dump(&dump).unwrap(), settled: false }
+        Tree { elements: crate::parse_dump(&dump).unwrap(), settled: false, origin: None }
     }
 
     #[test]

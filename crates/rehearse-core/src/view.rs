@@ -400,6 +400,7 @@ mod tests {
                 },
             ],
             settled: true,
+            origin: None,
         }
     }
 
@@ -469,6 +470,7 @@ mod tests {
                     el(3, Some(1), "button", Some(words), Some(words)),
                 ],
                 settled: true,
+                origin: None,
             };
             let s = selector_for(&t.elements[2], &t, cx);
             assert_eq!((s.id, s.text), (None, None), "{words}");
@@ -476,6 +478,7 @@ mod tests {
             let twice = Tree {
                 elements: vec![el(1, None, words, Some("Pay"), None), el(2, None, words, Some("Pay"), None)],
                 settled: true,
+                origin: None,
             };
             let s = selector_for(&twice.elements[1], &twice, cx);
             assert_eq!((s.role, s.index), (None, Some(1)), "a role is the app's word too");
@@ -485,7 +488,7 @@ mod tests {
     #[test]
     fn a_secret_is_masked_before_its_line_is_cut_or_escaped() {
         let long = format!("{} hunter2\"x and more", "word ".repeat(15));
-        let t = Tree { elements: vec![el(1, None, "text", Some(&long), None)], settled: true };
+        let t = Tree { elements: vec![el(1, None, "text", Some(&long), None)], settled: true, origin: None };
         let mask = |s: &str| s.replace("hunter2\"x", "***");
         let lines = render_masked("app", &t, &mut Refs::default(), None, None, Some(&mask));
         assert!(!lines[0].contains("hunt") && lines[0].contains("***"), "{}", lines[0]);

@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 
+import 'protocol.dart' as p;
+
 /// The run's settings as the driver's Android part read them from the
 /// launching intent: `REHEARSE_URL`, `REHEARSE_TOKEN`, `REHEARSE_NAME`, and
 /// the app's own arguments under `REHEARSE_ARGS`.
@@ -53,4 +55,35 @@ IntentSettings? parseIntentSettings(Object? result) {
   };
   final args = result['REHEARSE_ARGS'];
   return IntentSettings(values, [if (args is List) ...args.whereType<String>()]);
+}
+
+/// Where the app's Flutter view starts on the screen, in its pixels, as the
+/// driver's Android part measures it; null at the screen's corner, or when no
+/// Android part answers.
+Future<p.Point?> askViewOrigin({Duration limit = const Duration(milliseconds: 500)}) async {
+  final reply = Completer<ByteData?>();
+  ui.PlatformDispatcher.instance.sendPlatformMessage(
+    _channel,
+    _codec.encodeMethodCall(const MethodCall('viewOrigin')),
+    reply.complete,
+  );
+  final Object? result;
+  try {
+    final data = await reply.future.timeout(limit);
+    if (data == null) return null;
+    result = _codec.decodeEnvelope(data);
+  } on TimeoutException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
+  return parseViewOrigin(result);
+}
+
+/// The origin in the Android part's answer, `[x, y]`: null at the corner.
+p.Point? parseViewOrigin(Object? result) {
+  if (result is! List || result.length != 2) return null;
+  final [x, y] = result;
+  if (x is! num || y is! num || (x == 0 && y == 0)) return null;
+  return p.Point(x.toDouble(), y.toDouble());
 }

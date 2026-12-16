@@ -256,20 +256,31 @@ final class Element {
 
 /// What is on screen, in tree order: a parent before its children.
 final class Tree {
-  const Tree(this.elements, {required this.settled});
+  const Tree(this.elements, {required this.settled, this.origin});
   final List<Element> elements;
 
   /// Whether the screen was settled when the tree was taken.
   final bool settled;
 
+  /// Where the app's view starts on the screen, in the screen's pixels, when
+  /// that isn't the screen's corner: an Android app in split screen or in a
+  /// window of its own. The elements' rectangles are the view's.
+  final Point? origin;
+
   factory Tree.fromJson(Object? json) {
     final j = _map(json, 'a tree');
     final elements = _req<List<Object?>>(j, 'elements');
-    return Tree([for (final e in elements) Element.fromJson(e)], settled: _opt<bool>(j, 'settled') ?? false);
+    final origin = j['origin'];
+    return Tree(
+      [for (final e in elements) Element.fromJson(e)],
+      settled: _opt<bool>(j, 'settled') ?? false,
+      origin: origin == null ? null : Point.fromJson(origin),
+    );
   }
 
   Json toJson() => {
     'settled': settled,
+    if (origin != null) 'origin': origin!.toJson(),
     'elements': [for (final e in elements) e.toJson()],
   };
 }

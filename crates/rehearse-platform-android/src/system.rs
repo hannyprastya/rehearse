@@ -168,7 +168,7 @@ impl Driver for SystemDriver {
                 elements = elements_of(&h.call("tree", serde_json::json!({})).await.map_err(helper_failed)?);
             }
             *lock(&self.last) = elements.iter().map(|e| e.rect).collect();
-            return Ok(Tree { elements, settled: false });
+            return Ok(Tree { elements, settled: false, origin: None });
         }
         // UIAutomator refuses while the screen is busy ("could not get idle
         // state"); one more try usually lands in a quiet moment.
@@ -178,13 +178,13 @@ impl Driver for SystemDriver {
             match parse_dump(&out) {
                 Some(elements) => {
                     *lock(&self.last) = elements.iter().map(|e| e.rect).collect();
-                    return Ok(Tree { elements, settled: false });
+                    return Ok(Tree { elements, settled: false, origin: None });
                 }
                 // The window in front can't be read (a frozen app's): nothing
                 // is readable now, so steps waiting on the screen keep waiting.
                 None if out.contains("null root node") => {
                     lock(&self.last).clear();
-                    return Ok(Tree { elements: Vec::new(), settled: false });
+                    return Ok(Tree { elements: Vec::new(), settled: false, origin: None });
                 }
                 None => last_error = out.trim().chars().take(300).collect(),
             }

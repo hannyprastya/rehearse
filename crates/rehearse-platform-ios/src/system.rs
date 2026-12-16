@@ -106,7 +106,7 @@ impl Driver for SystemDriver {
         let v = self.call("tree", json!({ "apps": apps })).await?;
         let elements = elements_of(&v, self.screen());
         *lock(&self.last) = elements.iter().map(|e| e.rect).collect();
-        Ok(Tree { elements, settled: false })
+        Ok(Tree { elements, settled: false, origin: None })
     }
 
     async fn act(&self, action: Action) -> Result<(), DriverError> {
