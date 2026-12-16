@@ -25,3 +25,10 @@ steps:
   - see: { text: We will write soon }
   - tap: { text: Show a tip }
   - see: { id: tipText, text: Tips appear here }
+  # A frame from another site, in a process of its own: read, typed into and tapped all the same.
+  - setText: { id: cardName, to: Ann }
+  - tap: { text: Pay now }
+  - see: { id: paid, text: Paid by Ann }
+  # A closed shadow root: closed to the page's own scripts, not to the browser's.
+  - tap: { text: Reveal }
+  - see: { id: revealed, text: Revealed }
