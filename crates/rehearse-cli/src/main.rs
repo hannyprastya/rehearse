@@ -203,6 +203,8 @@ struct McpArgs {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Before anything starts a program: none of them may hold this process's output open.
+    rehearse_process::keep_standard_handles();
     let cli = Cli::parse();
     match cli.command {
         Command::Test(a) => test(a).await,
