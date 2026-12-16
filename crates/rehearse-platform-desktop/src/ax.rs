@@ -738,7 +738,9 @@ mod mac {
         async fn act(&self, action: Action) -> Result<(), DriverError> {
             let pids = self.pids();
             match action {
-                Action::Tap { node: Some(node), .. } => self.act_on(node, move |s, _, scale| press(s, scale, &pids)).await,
+                Action::Tap { node: Some(node), .. } => {
+                    self.act_on(node, move |s, _, scale| press(s, scale, &pids)).await
+                }
                 Action::Tap { node: None, point: Some(p) } => {
                     let at = self.at(p);
                     blocking(move || {
