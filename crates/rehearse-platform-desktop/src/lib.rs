@@ -408,6 +408,7 @@ impl Device for Desktop {
 
 mod browser;
 mod cdp;
+mod dialog;
 mod record;
 mod system;
 pub mod web;
