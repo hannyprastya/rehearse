@@ -1,0 +1,33 @@
+# A console's page, as many are built: the page stays still and its content
+# scrolls in a box of its own; a badge beside words; a date field filled by
+# its picker; and the page's own dialogs, `confirm` and `prompt`.
+name: a console, reached by a link, with its scrolling box and its dialogs
+app:
+  web: site
+  driver: outside
+steps:
+  # A link relative to the app's own site.
+  - openLink: console.html
+  - see: { text: December, role: header }
+  # A badge is read apart from the words beside it, as a person reads them.
+  - see: { id: students, text: 84 students 12 overdue }
+  # A finger's swipe and a scroll move the box that scrolls, not the page.
+  - swipe: { direction: up }
+  - notSee: { text: December, role: header }
+  - scroll: { direction: up, until: { text: December, role: header } }
+  - scroll: { direction: down, until: { id: last } }
+  # A read-only date field is set by its picker.
+  - tap: { id: pick }
+  - see: { id: due, value: "2026-12-31" }
+  # The page's dialogs stand in for its elements until they are answered.
+  - tap: { id: close }
+  - see: { id: dialog.message, text: Close December? }
+  - tap: { id: dialog.cancel }
+  - see: { id: state, text: The month is still open }
+  - tap: { id: close }
+  - tap: { text: OK, role: button }
+  - see: { id: state, text: The month is closed }
+  - tap: { id: note }
+  - setText: { id: dialog.text, to: Paid in full }
+  - tap: { id: dialog.ok }
+  - see: { id: state, text: "Noted: Paid in full" }

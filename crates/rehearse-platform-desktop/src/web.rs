@@ -352,6 +352,20 @@ impl Device for Web {
         &[DeviceStep::Window]
     }
 
+    /// Goes to the link in the newest page with the browser's outside driver, as a person
+    /// typing it in the address bar: an address, or one relative to the page's (`/orders/42`).
+    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+        let driver = {
+            let mut open = crate::lock(&self.open);
+            open.retain(|(_, d)| d.strong_count() > 0);
+            open.last().and_then(|(_, d)| d.upgrade())
+        };
+        let driver = driver.ok_or_else(|| {
+            DeviceError("on the web a link is opened in a page with `driver: outside`, and none is open".into())
+        })?;
+        driver.navigate(link).await.map_err(DeviceError)
+    }
+
     async fn resize(&self, _app: &AppSpec, running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
         let driver =
             crate::lock(&self.open).iter().find(|(pid, _)| *pid == running.pid()).and_then(|(_, d)| d.upgrade());
@@ -441,6 +455,7 @@ impl Device for Web {
             .await;
             match connected {
                 Ok(d) => {
+                    d.opened_at(&base);
                     let d = Arc::new(d);
                     let mut open = crate::lock(&self.open);
                     open.retain(|(_, d)| d.strong_count() > 0);

@@ -114,7 +114,7 @@ fn web_a_page_built_without_flutter_passes_through_the_outside_driver() {
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(&dir, &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("2 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("3 passed, 0 failed"), "{}", text(&o));
     let run_dir = only_run(out.path());
     let run: serde_json::Value = serde_json::from_slice(&std::fs::read(run_dir.join("run.json")).unwrap()).unwrap();
     assert_eq!(run["flows"][0]["apps"][0]["driver"], "browser", "the outside driver, not one inside the page");

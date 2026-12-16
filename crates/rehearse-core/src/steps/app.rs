@@ -86,8 +86,16 @@ pub(super) async fn clear_state(run: &mut FlowRun<'_>, step: &Step) -> StepResul
 pub(super) async fn open_link(run: &mut FlowRun<'_>, step: &Step, a: &OpenLink) -> StepResult {
     let (name, spec) = spec_of(run, step)?;
     let link = run.resolve(&a.link)?;
-    run.link_allowed(&link)?;
     let device = run.device_of(&name)?;
+    // On the web a link with no scheme is a page of the app's own site (`/orders/42`): the browser
+    // goes there, and starts nothing. The browser's driver holds it to the page's own origin.
+    let in_the_app = device.platform() == "web"
+        && reqwest::Url::parse(&link).is_err()
+        && !link.starts_with("//")
+        && !link.contains('\\');
+    if !in_the_app {
+        run.link_allowed(&link)?;
+    }
     device.open_link(&spec, &link).await.map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
     run.now_in_front(&name);
     Ok(Done::default())
