@@ -142,8 +142,9 @@ fn plain_variables(v: &Value) -> Result<(), String> {
 fn steps_guide() -> String {
     format!(
         "A step is one line of YAML with one verb. Name the element by its ref from the list, as \
-`{{ ref: e12 }}`: it is saved in the flow as a lasting selector. Use another selector only for an element not on \
-the screen yet: its keys are {}. Examples:\n\
+`{{ ref: e12 }}`: it is saved in the flow as a lasting selector. A ref stands alone, with no other selector \
+keys beside it: to check what an element shows, name it by its id or words instead (`see: {{ id: total, text: \"9.50\" }}`). \
+Use another selector only for an element not on the screen yet: its keys are {}. Examples:\n\
 tap: {{ ref: e12 }}\n\
 setText: {{ ref: e3, to: \"1234\" }}\n\
 see: {{ text: Welcome back }}\n\

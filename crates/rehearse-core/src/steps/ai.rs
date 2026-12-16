@@ -70,7 +70,7 @@ pub(crate) fn verdict(a: &Ai, answer: &Value) -> Result<Option<String>, String> 
     match a {
         Ai::See(t) => match answer.get("holds").and_then(Value::as_bool) {
             Some(true) => Ok(None),
-            Some(false) => Err(format!("the model finds it not true that {}: {reason}", t.0)),
+            Some(false) => Err(format!("the model does not see \"{}\": {reason}", t.0)),
             None => Err("the model's answer says neither yes nor no".into()),
         },
         Ai::NoDefects => {

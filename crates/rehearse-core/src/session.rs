@@ -612,6 +612,10 @@ async fn for_model(run: &mut FlowRun<'_>, app: Option<String>, texts: Vec<String
         run.ensure_system(&app).await?;
     }
     run.look_at(&app).await?;
+    // Settled first, as before a step: else the elements are read mid-change (a request under
+    // way) and the picture, taken a moment later, shows something else.
+    let budget = run.opts.workspace.timeouts.settle.0;
+    run.settle(&app, budget).await?;
     let t = run.tree(&app).await?;
     let png = crate::steps::ai::covered_picture(run, &app, &t).await?;
     let (words, locale) = run.match_cx(&app);
