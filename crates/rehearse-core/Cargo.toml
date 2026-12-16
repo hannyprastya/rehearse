@@ -26,6 +26,9 @@ serde_yaml_ng.workspace = true
 strsim.workspace = true
 time.workspace = true
 tokio.workspace = true
+fixed_decimal.workspace = true
+icu_decimal.workspace = true
+icu_locale_core.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
