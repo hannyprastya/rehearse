@@ -45,6 +45,11 @@ pub trait Driver: Send + Sync + fmt::Debug {
     fn events(&self) -> broadcast::Receiver<DriverEvent>;
     /// Whether the connection is still there.
     fn is_connected(&self) -> bool;
+    /// Whether part of it is still starting (the outside driver of an app's
+    /// platform views): a wait on the screen doesn't count that time.
+    fn starting(&self) -> bool {
+        false
+    }
 
     fn abilities(&self) -> BTreeSet<Ability> {
         self.hello().abilities.iter().copied().collect()

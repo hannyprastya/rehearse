@@ -3,7 +3,9 @@
 //! does. The elements inside a platform view's rectangle join the app's
 //! tree under it, so the same selectors find them; acting on one goes to the
 //! outside driver. The outside driver is started only once the app shows a
-//! platform view.
+//! platform view, aside: until it answers the tree is the app's alone, and a
+//! step waiting on the screen doesn't count the time (iOS's runner takes
+//! seconds to start).
 //!
 //! Both trees are in the screen's pixels: on Android, a Flutter view fills
 //! the screen from its corner, as the outside driver measures it.
@@ -29,7 +31,9 @@ const PLATFORM_VIEW: &str = "platformView";
 pub(crate) struct Joined {
     app: Arc<dyn Driver>,
     device: Arc<dyn Device>,
-    outside: tokio::sync::Mutex<Option<Arc<dyn Driver>>>,
+    outside: Arc<std::sync::Mutex<Option<Arc<dyn Driver>>>>,
+    /// The outside driver is being started.
+    starting: Arc<AtomicBool>,
     /// The last element acted on was inside a platform view: typing and keys go there too.
     inside: AtomicBool,
     /// Where the app's platform views showed in its last tree: what a picture of the app lacks.
@@ -51,18 +55,26 @@ impl Joined {
         Self {
             app,
             device,
-            outside: tokio::sync::Mutex::new(None),
+            outside: Arc::default(),
+            starting: Arc::default(),
             inside: AtomicBool::new(false),
             views: std::sync::Mutex::default(),
         }
     }
 
-    async fn outside(&self) -> Option<Arc<dyn Driver>> {
-        let mut o = self.outside.lock().await;
-        if o.is_none() {
-            *o = self.device.system_driver().await.ok();
+    /// The outside driver, once it has started; asked for, it starts aside.
+    fn outside(&self) -> Option<Arc<dyn Driver>> {
+        let o = self.outside.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if o.is_none() && !self.starting.swap(true, Ordering::SeqCst) {
+            let (device, outside, starting) = (self.device.clone(), self.outside.clone(), self.starting.clone());
+            tokio::spawn(async move {
+                // One that fails is asked for again by the next tree.
+                let d = device.system_driver().await.ok();
+                *outside.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = d;
+                starting.store(false, Ordering::SeqCst);
+            });
         }
-        o.clone()
+        o
     }
 
     /// The driver for a node, and the node as that driver numbers it.
@@ -71,7 +83,7 @@ impl Joined {
             self.inside.store(false, Ordering::SeqCst);
             return Ok((self.app.clone(), node));
         }
-        let o = self.outside().await.ok_or_else(|| {
+        let o = self.outside().ok_or_else(|| {
             DriverError::new(rehearse_protocol::ErrorCode::StaleRef, "the platform view's contents are gone")
         })?;
         self.inside.store(true, Ordering::SeqCst);
@@ -81,7 +93,7 @@ impl Joined {
     /// The driver that takes what has no element: where the last element acted on was.
     async fn focused(&self) -> Arc<dyn Driver> {
         if self.inside.load(Ordering::SeqCst) {
-            if let Some(o) = self.outside().await {
+            if let Some(o) = self.outside() {
                 return o;
             }
         }
@@ -137,7 +149,7 @@ impl Driver for Joined {
         if none {
             return Ok(tree);
         }
-        let Some(o) = self.outside().await else { return Ok(tree) };
+        let Some(o) = self.outside() else { return Ok(tree) };
         match o.tree().await {
             Ok(inside) => Ok(join(tree, inside)),
             Err(_) => Ok(tree),
@@ -184,7 +196,7 @@ impl Driver for Joined {
         if views.is_empty() {
             return Ok(shot);
         }
-        let Some(o) = self.outside().await else { return Ok(shot) };
+        let Some(o) = self.outside() else { return Ok(shot) };
         let Ok(theirs) = o.screenshot().await else { return Ok(shot) };
         let (Ok(mut picture), Ok(theirs)) = (Picture::from_png(&shot), Picture::from_png(&theirs)) else {
             return Ok(shot);
@@ -213,6 +225,10 @@ impl Driver for Joined {
 
     fn is_connected(&self) -> bool {
         self.app.is_connected()
+    }
+
+    fn starting(&self) -> bool {
+        self.starting.load(Ordering::SeqCst)
     }
 
     fn abilities(&self) -> BTreeSet<Ability> {

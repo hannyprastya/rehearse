@@ -1,0 +1,13 @@
+# The system's own alert over the app, answered by a person: a `system:`
+# step, through XCUITest. iOS's alert has no ids, so its words find it.
+name: the app asks for the microphone, and the person allows it
+app:
+  ios: { app: build/ios/iphonesimulator/Runner.app, bundle: dev.rehearse.rehearseExample }
+  permissions: { microphone: ask }
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: askMicrophone }
+  - system: { see: { text: "Allow “Rehearse Example” to access your microphone?", role: text } }
+  - system: { screenshot: alert }
+  - system: { tap: { text: Allow, role: button } }
+  - see: { id: deviceState, text: "microphone: allowed" }

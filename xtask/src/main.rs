@@ -210,6 +210,12 @@ fn examples() -> Result<()> {
         run("the plain Win32 app, built", &["build", "-p", "plain-windows", "--quiet"])?;
         rehearse_in("examples/plain", &["test", "--platform", "windows"])?;
     }
+    if simulator_booted() {
+        plain_ios()?;
+        rehearse_in("examples/plain", &["test", "--platform", "ios"])?;
+    } else if cfg!(target_os = "macos") {
+        println!("note: no iOS simulator is booted, so the plain SwiftUI app's flow was not run");
+    }
 
     if !android_device() {
         println!(
@@ -325,6 +331,31 @@ fn rehearse_in(dir: &str, args: &[&str]) -> Result<()> {
 }
 
 /// Whether an iOS simulator is booted: only a Mac has them.
+/// The plain SwiftUI app, built for this Mac's simulators: one file, compiled and signed to run there, with no Xcode project.
+fn plain_ios() -> Result<()> {
+    println!("==> the plain SwiftUI app, built");
+    let dir = root().join("examples/plain/ios");
+    let app = dir.join("build/Plain.app");
+    let _ = std::fs::remove_dir_all(&app);
+    std::fs::create_dir_all(&app)?;
+    let target = format!("{}-apple-ios17.0-simulator", std::env::consts::ARCH.replace("aarch64", "arm64"));
+    let built = Command::new("xcrun")
+        .args(["-sdk", "iphonesimulator", "swiftc", "-parse-as-library", "-target", &target, "Plain.swift", "-o"])
+        .arg(app.join("Plain"))
+        .current_dir(&dir)
+        .status()
+        .context("running xcrun: is Xcode installed?")?;
+    if !built.success() {
+        bail!("building the plain SwiftUI app failed");
+    }
+    std::fs::copy(dir.join("Info.plist"), app.join("Info.plist"))?;
+    let signed = Command::new("codesign").args(["--sign", "-", "--force"]).arg(&app).status()?;
+    if !signed.success() {
+        bail!("signing the plain SwiftUI app failed");
+    }
+    Ok(())
+}
+
 fn simulator_booted() -> bool {
     cfg!(target_os = "macos")
         && Command::new("xcrun").args(["simctl", "list", "devices", "booted", "--json"]).output().is_ok_and(|o| {
