@@ -1,0 +1,19 @@
+# macOS's appearance set light and dark, with the change announced so the
+# running app redraws, and put back at the end as it was; and a video of the
+# flow from the app's window.
+name: dark mode, and a video of the window
+video: true
+app:
+  macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
+steps:
+  # Light first, whatever this Mac has: put back at the end either way.
+  - darkMode: false
+  - check: ${rehearse.darkMode == false}
+  - see: { id: theme, text: Light }
+  - darkMode: true
+  - see: { id: theme, text: Dark }
+  - check: ${rehearse.darkMode}
+  - flow: flows/shared/sign-in.yaml
+  - see: { text: Welcome back }
+  - darkMode: false
+  - see: { id: theme, text: Light }

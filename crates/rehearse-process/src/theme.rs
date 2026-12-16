@@ -1,16 +1,21 @@
 //! The system's light or dark theme for apps, as a person sets it in
-//! Settings: what the `darkMode` step changes on a desktop. Windows only for now.
+//! Settings: what the `darkMode` step changes on a desktop. Windows and macOS.
 
 /// Windows' own setting, `AppsUseLightTheme`: 1 light, 0 dark; none when
-/// never set (light).
+/// never set (light). On macOS the same values stand for its appearance:
+/// 0 dark (`AppleInterfaceStyle` is `Dark`), none light (it isn't set).
 pub fn apps_theme() -> Result<Option<u32>, String> {
     #[cfg(windows)]
     {
         windows::get()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        Err("the theme is set on Windows only, so far".into())
+        mac::get()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Err("the theme is set on Windows and macOS only, so far".into())
     }
 }
 
@@ -21,10 +26,83 @@ pub fn set_apps_theme(value: Option<u32>) -> Result<(), String> {
     {
         windows::set(value)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::set(value)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = value;
-        Err("the theme is set on Windows only, so far".into())
+        Err("the theme is set on Windows and macOS only, so far".into())
+    }
+}
+
+/// macOS's appearance: `AppleInterfaceStyle` in the global domain, as System Settings writes
+/// it, and the notification it sends so running apps (AppKit, so Flutter's too) redraw.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod mac {
+    use std::ffi::c_void;
+    use std::process::Command;
+
+    const KEY: &str = "AppleInterfaceStyle";
+
+    pub(super) fn get() -> Result<Option<u32>, String> {
+        let out = Command::new("defaults").args(["read", "-g", KEY]).output().map_err(|e| e.to_string())?;
+        // Not set at all is light, and `defaults` says so by failing.
+        let dark = out.status.success() && String::from_utf8_lossy(&out.stdout).trim().eq_ignore_ascii_case("dark");
+        Ok(dark.then_some(0))
+    }
+
+    pub(super) fn set(value: Option<u32>) -> Result<(), String> {
+        let dark = value == Some(0);
+        let args: Vec<&str> =
+            if dark { vec!["write", "-g", KEY, "-string", "Dark"] } else { vec!["delete", "-g", KEY] };
+        let out = Command::new("defaults").args(&args).output().map_err(|e| e.to_string())?;
+        // Deleting what isn't there leaves it light, as asked.
+        if !out.status.success() && dark {
+            return Err(format!("defaults: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        announce();
+        Ok(())
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFNotificationCenterGetDistributedCenter() -> *const c_void;
+        fn CFNotificationCenterPostNotification(
+            center: *const c_void,
+            name: *const c_void,
+            object: *const c_void,
+            user_info: *const c_void,
+            deliver_immediately: u8,
+        );
+        fn CFStringCreateWithCString(
+            alloc: *const c_void,
+            text: *const std::ffi::c_char,
+            encoding: u32,
+        ) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// What System Settings sends when the appearance changes: every app takes the new one.
+    fn announce() {
+        const UTF8: u32 = 0x0800_0100;
+        let name = c"AppleInterfaceThemeChangedNotification";
+        unsafe {
+            let s = CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8);
+            if s.is_null() {
+                return;
+            }
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDistributedCenter(),
+                s,
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            );
+            CFRelease(s);
+        }
     }
 }
 
