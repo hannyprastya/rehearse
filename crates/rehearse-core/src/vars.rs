@@ -384,6 +384,21 @@ mod expressions {
     }
 
     #[test]
+    fn a_function_left_in_output_is_there_for_the_next_steps() {
+        let mut v = v();
+        v.run_kept("output.rp = n => 'Rp ' + String(n).replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.')", false).unwrap();
+        v.run_kept("output.fmt = { money(n) { return output.rp(n) + ',-'; } }", false).unwrap();
+        assert_eq!(v.resolve(&Text("${output.rp(175000)}".into())).unwrap(), "Rp 175.000");
+        assert_eq!(v.resolve(&Text("${output.fmt.money(2500)}".into())).unwrap(), "Rp 2.500,-", "a method too");
+        // And through a step that changes output again.
+        v.run_kept("output.n = 1", false).unwrap();
+        assert_eq!(v.resolve(&Text("${output.rp(1000)}".into())).unwrap(), "Rp 1.000");
+        // What only looks like a kept function, from data (an answer's body), stays data.
+        v.run_kept("output.body = { __function: 'function () { return 42; }', __kept: 'guess' }", false).unwrap();
+        assert_eq!(v.resolve(&Text("${typeof output.body}".into())).unwrap(), "object");
+    }
+
+    #[test]
     fn output_is_kept_only_by_the_steps_that_run_scripts() {
         let mut v = v();
         v.run_kept("output.count = items.length", false).unwrap();
