@@ -287,7 +287,7 @@ A selector is a map, matched against the tree.
 | --- | --- |
 | `id` | The element's `id` |
 | `t` | A translation key: the words that key gives in the language the app is showing. Rewording, or another language, breaks nothing |
-| `text` | The label: the whole of it, or any one of its lines, trimmed (a list tile's title and subtitle are one label of two lines). Between slashes, a regular expression: `/Total: .*/` |
+| `text` | The label: the whole of it, or any one of its lines, trimmed (a list tile's title and subtitle are one label of two lines). Between slashes, a regular expression, which like plain words must match the whole label or one of its lines: `/Total: .*/`; `/.*overdue.*/` finds a word anywhere in it. When one matches nothing, the failure says so if it is found inside some element's words. A `${…}` in it puts its value in as plain words, its `.` and `(` matched as they are: `/Cancelled .*${bill}/` |
 | `role`, `value` | The element's role; its value |
 | `enabled`, `checked`, `focused`, `selected` | Its state |
 | `below`, `above`, `leftOf`, `rightOf` | Its place on screen beside another selector's element |

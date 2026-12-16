@@ -493,7 +493,10 @@ impl FlowRun<'_> {
                     },
                     _ => Failure {
                         code: ErrorCode::NoMatch,
-                        message: format!("nothing matches `{}` after {waited}", sel.describe()),
+                        message: match select::found_inside(&tree, &sel) {
+                            Some(hint) => format!("nothing matches `{}` after {waited}: {hint}", sel.describe()),
+                            None => format!("nothing matches `{}` after {waited}", sel.describe()),
+                        },
                         nearest: select::nearest(&tree, &sel, cx),
                     },
                 });

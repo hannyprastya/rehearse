@@ -165,6 +165,13 @@ fn a_bad_regular_expression_is_caught() {
 }
 
 #[test]
+fn an_expression_in_a_regular_expression_is_checked_as_the_words_it_puts_in() {
+    let ok = "name: x\napp: { windows: a.exe }\nsteps:\n  - see: { text: \"/Cancelled.*${bill}.*/\" }\n";
+    assert!(rehearse_flow::Flow::from_yaml(ok).is_ok());
+    assert!(one_step("see: { text: \"/a(${bill}/\" }").contains("is not a regular expression"));
+}
+
+#[test]
 fn ref_stands_alone() {
     let e = one_step("tap: { ref: e1, id: pay }");
     assert!(e.contains("`ref` names one element by itself"), "{e}");

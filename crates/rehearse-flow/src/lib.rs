@@ -23,5 +23,5 @@ pub use flow::{
 pub use plan::Plan;
 pub use selector::{Selector, TextMatch};
 pub use step::{Condition, Say, Step, StepKind};
-pub use values::{Dur, Text};
+pub use values::{Dur, Text, expression_end, replace_expressions};
 pub use workspace::{AiSpec, Key, Screenshots, Timeouts, Workspace};

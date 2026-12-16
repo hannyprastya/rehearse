@@ -132,6 +132,11 @@ fn forms(value: &str) -> Vec<String> {
     out.push(ascii_json(&json));
     out.push(json);
     out.extend(base64_forms(value));
+    // Put into a `/regex/` selector, escaped; and so as a selector's description quotes it.
+    let escaped = regex::escape(value);
+    let quoted = serde_json::to_string(&escaped).unwrap_or_default();
+    out.push(quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or_default().to_owned());
+    out.push(escaped);
     out.retain(|f| f != value && f.len() >= SHORTEST_FORM);
     out
 }
@@ -221,6 +226,22 @@ mod tests {
         assert_eq!(message, "pw=*** and ***");
         let Event::Artifact { artifact, .. } = &seen[1] else { panic!() };
         assert_eq!(String::from_utf8_lossy(&artifact.bytes), "{\"value\":\"***\"}");
+    }
+
+    #[test]
+    fn a_secret_put_into_a_regex_is_masked_too() {
+        let c = Collect::default();
+        let mut bus = Bus::new(vec![Box::new(c.clone())]);
+        bus.add_secret("p@ss.w(rd)");
+        bus.emit(Event::Log {
+            flow: 1,
+            step: None,
+            app: None,
+            level: LogLevel::Info,
+            message: r#"nothing matches `text="/Code p@ss\\.w\\(rd\\)/"`, nor /p@ss\.w\(rd\)/"#.into(),
+        });
+        let Event::Log { message, .. } = &c.0.lock().unwrap()[0] else { panic!() };
+        assert!(!message.contains("p@ss"), "{message}");
     }
 
     #[test]
