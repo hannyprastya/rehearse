@@ -1093,7 +1093,8 @@ async fn back_needs_a_device_with_its_own_screens() {
 // The `http` step, against a small backend on this machine.
 
 /// A backend: `POST /login` answers a token, `POST /cookie-login` sets a cookie,
-/// `GET /sales` and `GET /me` need them, and `GET /later` is done on the third ask.
+/// `GET /sales` and `GET /me` need them, `GET /later` is done on the third ask, and
+/// `GET /basic` answers the manager's `Basic` header.
 async fn backend() -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1163,6 +1164,9 @@ async fn backend() -> u16 {
                         .unwrap_or_default();
                     let body = req.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
                     ("200 OK", "", serde_json::json!({ "type": kind, "body": body }).to_string())
+                } else if first.starts_with("GET /basic") {
+                    // An app logging the header it sent: the account's user and password, in base64.
+                    ("200 OK", "", r#"{"sent":"Basic bWFuYWdlcjpzM2NyZXQtcHc="}"#.to_string())
                 } else if first.starts_with("GET /later") {
                     let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                     ("200 OK", "", format!(r#"{{"done":{}}}"#, n >= 3))
@@ -1202,6 +1206,19 @@ async fn http_checks_the_backend_signed_in_and_saves_what_it_found() {
     }
     assert!(all.contains("/sales?id=7"), "the saved id was used: a log line names the request");
     assert_eq!(all.matches("/later → 200").count(), 3, "asked until done: twice not, then done");
+}
+
+#[tokio::test]
+async fn an_accounts_basic_header_is_masked_where_an_answer_shows_it() {
+    let port = backend().await;
+    let r = rig();
+    let yaml =
+        http_flow(port, "  - http: { get: \"${server}/basic\", account: manager, expect: [ { status: 500 } ] }\n");
+    let c = run(&r, &yaml, &options()).await;
+    let msg = c.failure_message();
+    assert!(msg.contains("Basic ***"), "the answer is in the message, its header masked: {msg}");
+    let all = serde_json::to_string(&c.events()).unwrap();
+    assert!(!all.contains("bWFuYWdlcjpzM2NyZXQtcHc"), "the base64 of `manager:s3cret-pw` reached an event");
 }
 
 #[tokio::test]

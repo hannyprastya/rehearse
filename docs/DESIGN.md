@@ -800,6 +800,7 @@ The page shows text from the app: all of it as text, with a content security pol
 **Secrets.**
 - They come from the environment, not from a flow. `--var` on a command line stays in the shell's history: use the environment for these.
 - In results and logs, `secrets:` values are `***`; so, always, are the device's PIN, an account's sign-in body, its token and its cookies. No request's headers are written down.
+- An app under test logs its own requests, so a secret is masked in the forms it takes there too: percent-encoded (a space as `%20` and as `+`), JSON-escaped (and with every character past ASCII as `\uXXXX`), base64 and base64url, padded or not, and, for an account's sign-in, each pair of its body's texts as a `Basic` header carries them (`user:password` in base64). A form shorter than three characters is left alone, as it would mask ordinary words. It is a best effort: what an app does to a secret before printing it can't all be foreseen, so the results stay as private as the data the test used.
 - A screenshot can't be masked. The results folder is as private as the data the test used: use made-up data, and treat `rehearse-results/` (which a project should keep out of git) as something to share with care.
 
 **What can destroy.**

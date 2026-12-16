@@ -25,16 +25,36 @@ impl Bus {
         self.sinks.push(sink);
     }
 
-    /// Values to show as `***` from now on.
+    /// Values to show as `***` from now on, as written and in the forms an app
+    /// prints them in: percent-encoded, JSON-escaped, base64.
     pub fn add_secret(&mut self, value: &str) {
-        if !value.is_empty() && !self.secrets.iter().any(|s| s == value) {
-            self.secrets.push(value.to_owned());
+        if value.is_empty() {
+            return;
+        }
+        let mut all = vec![value.to_owned()];
+        all.extend(forms(value));
+        self.add_all(all);
+    }
+
+    /// A user and a secret as a `Basic` header carries them: `user:value` in base64.
+    pub fn add_credentials(&mut self, user: &str, value: &str) {
+        self.add_all(base64_forms(&format!("{user}:{value}")));
+    }
+
+    fn add_all(&mut self, values: Vec<String>) {
+        let before = self.secrets.len();
+        for v in values {
+            if !self.secrets.contains(&v) {
+                self.secrets.push(v);
+            }
+        }
+        if self.secrets.len() != before {
             // Longest first, so a secret that contains another is masked whole.
             self.secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
         }
     }
 
-    /// The values masked so far, longest first: a picture covers them too.
+    /// The values masked so far, with their encoded forms, longest first: a picture covers them too.
     pub fn secrets(&self) -> &[String] {
         &self.secrets
     }
@@ -100,6 +120,61 @@ impl Bus {
     }
 }
 
+/// An encoding this short would mask ordinary words, so it is left alone.
+const SHORTEST_FORM: usize = 3;
+
+/// The forms a secret takes when an app puts it in an address, a form, JSON or a header,
+/// each differing from it. A best effort: what an app does to a value can't all be foreseen.
+fn forms(value: &str) -> Vec<String> {
+    let mut out = vec![percent(value, "%20"), percent(value, "+")];
+    let json = serde_json::to_string(value).unwrap_or_default();
+    let json = json.get(1..json.len().saturating_sub(1)).unwrap_or_default().to_owned();
+    out.push(ascii_json(&json));
+    out.push(json);
+    out.extend(base64_forms(value));
+    out.retain(|f| f != value && f.len() >= SHORTEST_FORM);
+    out
+}
+
+/// Percent-encoded as `encodeURIComponent` and form bodies do, a space as `space`.
+fn percent(value: &str, space: &str) -> String {
+    let mut out = String::with_capacity(value.len() * 3);
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(char::from(b)),
+            b' ' => out.push_str(space),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// JSON text with every character past ASCII as `\uXXXX`, as `ensure_ascii` encoders write it.
+fn ascii_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            let mut units = [0u16; 2];
+            for u in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        }
+    }
+    out
+}
+
+/// Base64 and base64url, with and without their padding, each long enough to mask.
+fn base64_forms(value: &str) -> Vec<String> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    let mut out: Vec<String> =
+        [STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD].iter().map(|e| e.encode(value)).collect();
+    out.retain(|f| f.len() >= SHORTEST_FORM);
+    out
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -161,5 +236,76 @@ mod tests {
         });
         let Event::Artifact { artifact, .. } = &c.0.lock().unwrap()[0] else { panic!() };
         assert_eq!(artifact.bytes, png);
+    }
+
+    #[test]
+    fn a_secret_is_masked_encoded_as_an_app_prints_it() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+
+        let secret = "p@ss w\"rd?";
+        let basic = STANDARD.encode("alice:p@ss w\"rd?");
+        let printed = [
+            secret.to_string(),
+            "p%40ss%20w%22rd%3F".into(),
+            "p%40ss+w%22rd%3F".into(),
+            "p@ss w\\\"rd?".into(),
+            STANDARD.encode(secret),
+            URL_SAFE_NO_PAD.encode(secret),
+            format!("Basic {basic}"),
+        ];
+
+        let c = Collect::default();
+        let mut bus = Bus::new(vec![Box::new(c.clone())]);
+        bus.add_secret(secret);
+        bus.add_credentials("alice", secret);
+        bus.emit(Event::Log { flow: 1, step: None, app: None, level: LogLevel::Info, message: printed.join(" | ") });
+        let tree = format!(r#"{{"url":"/in?pw={}","value":"{}"}}"#, printed[1], printed[3]);
+        bus.emit(Event::Artifact {
+            flow: 1,
+            step: None,
+            artifact: Artifact { path: "t.json".into(), kind: ArtifactKind::Tree, bytes: Arc::new(tree.into_bytes()) },
+        });
+
+        let seen = c.0.lock().unwrap();
+        let Event::Log { message, .. } = &seen[0] else { panic!() };
+        assert_eq!(message, "*** | *** | *** | *** | *** | *** | Basic ***");
+        let Event::Artifact { artifact, .. } = &seen[1] else { panic!() };
+        assert_eq!(String::from_utf8_lossy(&artifact.bytes), r#"{"url":"/in?pw=***","value":"***"}"#);
+    }
+
+    #[test]
+    fn past_ascii_a_secret_is_masked_as_bytes_and_as_escapes() {
+        let c = Collect::default();
+        let mut bus = Bus::new(vec![Box::new(c.clone())]);
+        bus.add_secret("pässwort");
+        bus.emit(Event::Log {
+            flow: 1,
+            step: None,
+            app: None,
+            level: LogLevel::Info,
+            message: "pw=p%C3%A4sswort json=p\\u00e4sswort".into(),
+        });
+        let Event::Log { message, .. } = &c.0.lock().unwrap()[0] else { panic!() };
+        assert_eq!(message, "pw=*** json=***");
+    }
+
+    #[test]
+    fn an_encoding_too_short_is_not_masked() {
+        let c = Collect::default();
+        let mut bus = Bus::new(vec![Box::new(c.clone())]);
+        // `x` is `eA` in base64 without its padding: two letters, which ordinary words hold.
+        bus.add_secret("x");
+        assert_eq!(bus.secrets(), ["eA==", "x"]);
+        bus.add_secret("hunter2");
+        bus.emit(Event::Log {
+            flow: 1,
+            step: None,
+            app: None,
+            level: LogLevel::Info,
+            message: "eA hunter2 aHVudGVyMg==".into(),
+        });
+        let Event::Log { message, .. } = &c.0.lock().unwrap()[0] else { panic!() };
+        assert_eq!(message, "eA *** ***");
     }
 }
