@@ -127,21 +127,40 @@ impl Adb {
         }
         all.extend(args.iter().map(|a| a.to_string()));
         let cwd = std::env::temp_dir();
-        let out = tokio::time::timeout(ADB_LIMIT, rehearse_process::command(&self.program, &all, &cwd).output())
-            .await
-            .map_err(|_| DeviceError(format!("`adb {}` took over {}s", args.join(" "), ADB_LIMIT.as_secs())))?
-            .map_err(|e| DeviceError(format!("can't run {}: {e}", self.program.display())))?;
-        if !out.status.success() {
+        // An adb server that doesn't answer (a machine under load, one starting again) is waited
+        // for and asked again, a little longer each time; the command never reached the device.
+        let mut waits = DAEMON_WAITS.iter();
+        loop {
+            let out = tokio::time::timeout(ADB_LIMIT, rehearse_process::command(&self.program, &all, &cwd).output())
+                .await
+                .map_err(|_| DeviceError(format!("`adb {}` took over {}s", args.join(" "), ADB_LIMIT.as_secs())))?
+                .map_err(|e| DeviceError(format!("can't run {}: {e}", self.program.display())))?;
+            if out.status.success() {
+                return Ok((out.stdout, out.stderr));
+            }
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            return Err(DeviceError(format!("`adb {}` failed: {}", args.join(" "), text.trim())));
+            match waits.next() {
+                Some(wait) if daemon_away(&text) => tokio::time::sleep(*wait).await,
+                _ => return Err(DeviceError(format!("`adb {}` failed: {}", args.join(" "), text.trim()))),
+            }
         }
-        Ok((out.stdout, out.stderr))
     }
 
     /// The serials of the devices ready to use.
     pub async fn devices(&self) -> Result<Vec<String>, DeviceError> {
         Ok(parse_devices(&self.run(None, &["devices"]).await?))
     }
+}
+
+/// How long to wait before asking adb again, each time its server didn't answer.
+const DAEMON_WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
+
+/// Whether adb failed for want of its server, not for what it was asked: the client couldn't
+/// reach the daemon, or one was starting and not up yet.
+fn daemon_away(said: &str) -> bool {
+    ["cannot connect to daemon", "daemon not running", "daemon still not running", "failed to start daemon"]
+        .iter()
+        .any(|s| said.contains(s))
 }
 
 /// The serials `adb devices` lists as ready (not offline, not unauthorized).
@@ -1245,6 +1264,51 @@ pub async fn restore_left() -> Vec<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adb_server_away_is_told_from_a_command_that_failed() {
+        // As a soak on a loaded machine saw them (#47).
+        for away in [
+            "* daemon still not running\nadb.exe: cannot connect to daemon at tcp:5037: cannot connect to 127.0.0.1:5037",
+            "* daemon not running; starting now at tcp:5037\n* failed to start daemon\nadb.exe: cannot connect to daemon",
+            "adb: failed to run abb_exec. Error: cannot connect to daemon at tcp:5037",
+        ] {
+            assert!(daemon_away(away), "{away}");
+        }
+        for failed in
+            ["adb: device 'emulator-5556' not found", "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]", "error: closed"]
+        {
+            assert!(!daemon_away(failed), "{failed}");
+        }
+    }
+
+    /// An `adb` that fails as its server would when away, the first `n` times it runs.
+    #[cfg(windows)]
+    fn flaky_adb(dir: &Path, n: usize) -> PathBuf {
+        let count = dir.join("count");
+        std::fs::write(&count, "").unwrap();
+        let script = dir.join("adb.cmd");
+        std::fs::write(
+            &script,
+            format!(
+                "@echo off\r\necho x>> \"{c}\"\r\nfor /f %%a in ('type \"{c}\" ^| find /c \"x\"') do set n=%%a\r\nif %n% LEQ {n} (\r\n  echo * daemon still not running 1>&2\r\n  echo adb.exe: cannot connect to daemon at tcp:5037 1>&2\r\n  exit /b 1\r\n)\r\necho List of devices attached\r\necho emulator-5554	device\r\n",
+                c = count.display()
+            ),
+        )
+        .unwrap();
+        script
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_command_is_asked_again_while_the_adb_server_is_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let adb = Adb::new(flaky_adb(dir.path(), 2));
+        assert_eq!(adb.devices().await.unwrap(), ["emulator-5554"], "the third try answers");
+        let adb = Adb::new(flaky_adb(dir.path(), 5));
+        let e = adb.devices().await.unwrap_err().0;
+        assert!(e.contains("daemon still not running"), "given up after three tries: {e}");
+    }
 
     #[test]
     fn a_pin_is_typed_only_once_a_window_that_takes_it_has_the_focus() {
