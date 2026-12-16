@@ -23,6 +23,23 @@ var console = { log: function () {
   __log(parts.join(' '));
 } };
 function json(text) { return JSON.parse(text); }
+// A function left in `output` is kept as its source, and made again for the next step's scripts.
+function __keep(v) {
+  return JSON.stringify(v, function (k, x) { return typeof x === 'function' ? { __function: String(x) } : x; });
+}
+function __revive(v) {
+  if (!v || typeof v !== 'object') return v;
+  var keys = Object.keys(v);
+  if (keys.length === 1 && keys[0] === '__function' && typeof v.__function === 'string') {
+    var src = v.__function;
+    try { return (0, eval)('(' + src + '\n)'); } catch (e) {}
+    // A method's own shape: `rp(n) { … }`.
+    try { var o = (0, eval)('({' + src + '\n})'); var f = o[Object.keys(o)[0]]; if (typeof f === 'function') return f; } catch (e) {}
+    return undefined;
+  }
+  for (var i = 0; i < keys.length; i++) v[keys[i]] = __revive(v[keys[i]]);
+  return v;
+}
 var http = {
   request: function (url, o) {
     o = o || {};
@@ -231,7 +248,11 @@ impl Js {
             ctx.eval::<(), _>(PRELUDE).map_err(|e| caught(&ctx, e))?;
             ctx.eval::<(), _>(RANDOM).map_err(|e| caught(&ctx, e))?;
             for (name, value) in globals {
-                let v = ctx.json_parse(value.to_string()).map_err(|e| caught(&ctx, e))?;
+                let mut v = ctx.json_parse(value.to_string()).map_err(|e| caught(&ctx, e))?;
+                if name == "output" {
+                    let revive: Function = g.get("__revive").map_err(|e| e.to_string())?;
+                    v = revive.call((v,)).map_err(|e| caught(&ctx, e))?;
+                }
                 g.set(name.as_str(), v).map_err(|e| e.to_string())?;
             }
             if !globals.contains_key("output") {
@@ -241,7 +262,10 @@ impl Js {
             let source = if program { code.to_string() } else { format!("({code}\n)") };
             let value: rquickjs::Value = ctx.eval(source).map_err(|e| caught(&ctx, e))?;
             let output: rquickjs::Value = g.get("output").map_err(|e| e.to_string())?;
-            Ok(Outcome { value: to_json(&ctx, value), output: to_json(&ctx, output), logs: Vec::new() })
+            let keep: Function = g.get("__keep").map_err(|e| e.to_string())?;
+            let kept: Option<String> = keep.call((output,)).map_err(|e| caught(&ctx, e))?;
+            let output = kept.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+            Ok(Outcome { value: to_json(&ctx, value), output, logs: Vec::new() })
         });
         self.rt.set_interrupt_handler(None);
         let mut out = result.map_err(|e| {
