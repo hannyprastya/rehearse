@@ -213,6 +213,7 @@ export function RunControls({ studio, flows }: { studio: Studio; flows: string[]
       {dialog === "options" && (
         <RunOptions
           choices={choices}
+          devices={{ names: studio.info?.deviceNames ?? [], attached: () => studio.client.devices().then((d) => d.attached) }}
           onClose={() => setDialog(null)}
           onSave={(c) => {
             setChoices(c);

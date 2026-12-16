@@ -101,6 +101,8 @@ export interface StudioInfo {
   running: boolean;
   /** Whether the last run starts again when a file it uses is saved. */
   runAgain?: boolean;
+  /** The names the workspace's flows and plans give devices: what a run can be told the real device of. */
+  deviceNames?: string[];
   environments: Environments;
   /** The workspace's plans, as `rehearse test --plan` runs them. */
   plans?: Plan[];
@@ -247,6 +249,12 @@ export interface RunChoices {
   seed?: string;
   /** The seed of this past run, by its folder. */
   seedOf?: string;
+  /** `--var name=value`, a line each: variables for this run, over the workspace's. */
+  vars?: string[];
+  /** `--platform`: where the flows run, when more than one place could. */
+  platform?: string;
+  /** `--device name=serial`, a line each: which real device a flow's named one is. */
+  devices?: string[];
   guide?: GuideChoice;
 }
 

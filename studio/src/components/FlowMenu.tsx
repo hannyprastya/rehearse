@@ -60,6 +60,7 @@ export function FlowMenu({ studio, path, onStarted }: { studio: Studio; path: st
       {dialog === "options" && (
         <RunOptions
           choices={kept}
+          devices={{ names: studio.info?.deviceNames ?? [], attached: () => studio.client.devices().then((d) => d.attached) }}
           onClose={() => setDialog(null)}
           onSave={(c) => {
             setChoices(c);
