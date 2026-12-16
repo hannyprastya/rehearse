@@ -506,9 +506,9 @@ export function useStudio(client: StudioClient) {
     [client, look],
   );
 
-  /** Takes a step on the screen, and adds it to the flow if it passes. */
+  /** Takes a step on the screen, and adds it to the flow if it passes. Says whether it was added. */
   const runAndAdd = useCallback(
-    async (step: Step) => {
+    async (step: Step): Promise<boolean> => {
       setBusy(true);
       try {
         const r = await take(step, (x) => {
@@ -516,9 +516,14 @@ export function useStudio(client: StudioClient) {
           const near = x.failure?.nearest?.length ? ` Nearest: ${x.failure.nearest.join("; ")}` : "";
           notifyError(`${writeStep(step)} failed, so it was not added. ${x.failure?.message ?? ""}${near}`);
         });
-        if (r && r.status !== "failed") record(r.written ?? step, r.status);
+        if (r && r.status !== "failed") {
+          record(r.written ?? step, r.status);
+          return true;
+        }
+        return false;
       } catch (e) {
         fail(e);
+        return false;
       } finally {
         setBusy(false);
       }
@@ -547,11 +552,13 @@ export function useStudio(client: StudioClient) {
   );
 
   const add = useCallback(
-    (step: Step) => {
+    (step: Step): boolean => {
       try {
         put(step);
+        return true;
       } catch (e) {
         fail(e);
+        return false;
       }
     },
     [put, fail],
@@ -981,7 +988,8 @@ export function useStudio(client: StudioClient) {
         .finally(() => setStoppingSession(false));
     },
     typeSecret: (s: Step, name: string, value: string, onKept: () => void) => void typeSecret(s, name, value, onKept),
-    runAndAdd: (s: Step) => void runAndAdd(s),
+    /** Resolves to whether the step passed and was added. */
+    runAndAdd: (s: Step) => runAndAdd(s),
     add,
     runOne: (i: number) => void runOne(i),
     runTo: (i: number) => void runTo(i),
