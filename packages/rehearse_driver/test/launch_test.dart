@@ -87,6 +87,32 @@ void main() {
       expect(read.settings, isNotNull);
       expect(readLaunch({...env, 'REHEARSE_ARGS': 'not a list'}, []).appArgs, isEmpty);
     });
+
+    test('on the web, after the page address\'s #, as the runner writes it', () {
+      final f = readFragment(
+        'REHEARSE_URL=ws%3A%2F%2F127.0.0.1%3A4100%2F&REHEARSE_TOKEN=t0%20k%26&REHEARSE_NAME=till&REHEARSE_LOCALE=de-DE',
+      );
+      expect(f.values['REHEARSE_URL'], 'ws://127.0.0.1:4100/');
+      expect(f.values['REHEARSE_TOKEN'], 't0 k&');
+      expect(f.rest, '');
+      final read = readLaunch(f.values, []);
+      expect(read.settings!.name, 'till');
+      expect(read.settings!.token, 't0 k&');
+    });
+
+    test('the page\'s own fragment is kept apart, to be put back', () {
+      final f = readFragment('/sign-in&REHEARSE_URL=ws%3A%2F%2F127.0.0.1%3A1%2F&REHEARSE_TOKEN=t&REHEARSE_NAME=a');
+      expect(f.rest, '/sign-in');
+      expect(f.values.keys, ['REHEARSE_URL', 'REHEARSE_TOKEN', 'REHEARSE_NAME']);
+      expect(readFragment('/home?tab=2').values, isEmpty);
+      expect(readFragment('/home?tab=2').rest, '/home?tab=2');
+      expect(readFragment('').values, isEmpty);
+      expect(
+        readFragment('REHEARSE_TOKEN=%zz').values['REHEARSE_TOKEN'],
+        '%zz',
+        reason: 'kept as given when not encoded',
+      );
+    });
   });
 
   group('settings from an Android intent', () {

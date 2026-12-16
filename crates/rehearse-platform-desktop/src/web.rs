@@ -1,7 +1,9 @@
 //! A web app, in a browser on this machine: its build served from a folder
 //! on a port of this machine's loopback, and opened in Chrome (or Edge,
-//! Chromium) with a profile of its own, the run's settings in the page's
-//! address for the driver to read.
+//! Chromium) with a profile of its own, the run's settings after the `#` in the
+//! page's address for the driver to read. The browser is given that address by way
+//! of a page in a file only this user can read: in its arguments, the token would
+//! show in the machine's list of processes, to every user.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -79,16 +81,11 @@ impl Web {
     }
 }
 
-/// The page to open: the app's address, the run's settings added to its query.
+/// The page to open: the app's address, the run's settings added after its `#`.
+/// Not in its query: that goes to the server, and to its logs. A fragment the
+/// address has already is kept, before the settings, and the driver puts it back.
 pub fn page_address(base: &str, l: &Launch) -> String {
-    let enc = |s: &str| {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect::<String>()
-    };
+    let enc = |s: &str| percent(s, b"");
     let mut query = vec![
         format!("{}={}", launch::URL, enc(&l.endpoint.url)),
         format!("{}={}", launch::TOKEN, enc(&l.endpoint.token)),
@@ -97,8 +94,48 @@ pub fn page_address(base: &str, l: &Launch) -> String {
     if let Some(locale) = &l.locale {
         query.push(format!("REHEARSE_LOCALE={}", enc(locale)));
     }
-    let sep = if base.contains('?') { '&' } else { '?' };
+    let sep = if base.contains('#') { '&' } else { '#' };
     format!("{base}{sep}{}", query.join("&"))
+}
+
+/// `text` percent-encoded, letters, digits, `-_.~` and `also` kept as they are.
+fn percent(text: &str, also: &[u8]) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b if also.contains(&b) => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The file in a profile that leads the browser to the page.
+const OPENING: &str = "rehearse-opening.html";
+
+/// Writes the page that leads at once to `address`, in the profile, which only
+/// this user may open, and returns its `file:` address: what the browser is given.
+fn opening_page(profile: &Path, address: &str) -> std::io::Result<String> {
+    let path = profile.join(OPENING);
+    // Made new, so with the permissions below, never a kept file's.
+    let _ = std::fs::remove_file(&path);
+    let attr = address.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+    let page = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Opening</title><meta http-equiv=\"refresh\" content=\"0;url={attr}\">"
+    );
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    std::io::Write::write_all(&mut open.open(&path)?, page.as_bytes())?;
+    Ok(file_address(&path))
+}
+
+/// A path as a `file:` address: `file:///C:/Users/…` on Windows, `file:///home/…` elsewhere.
+fn file_address(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text).replace('\\', "/");
+    let encoded = percent(&text, b"/:");
+    if encoded.starts_with('/') { format!("file://{encoded}") } else { format!("file:///{encoded}") }
 }
 
 /// The origin of an address: `http://127.0.0.1:5000`.
@@ -212,6 +249,8 @@ struct WebRunning {
     profile: Option<PathBuf>,
     /// The browser's outside driver, for an app with `driver: outside`.
     driver: Option<Arc<dyn rehearse_ports::Driver>>,
+    /// The page that opened the app, with the run's token in it: removed when it stops, kept profile or not.
+    opening: Option<PathBuf>,
 }
 
 #[async_trait]
@@ -228,6 +267,9 @@ impl Running for WebRunning {
         let r = self.browser.stop().await;
         if let Some(s) = &self.server {
             s.abort();
+        }
+        if let Some(p) = &self.opening {
+            let _ = std::fs::remove_file(p);
         }
         if let Some(p) = &self.profile {
             // The browser may hold its files a moment after it ends.
@@ -303,6 +345,13 @@ impl Device for Web {
         let page = if outside { base.clone() } else { page_address(&base, l) };
         let profile = self.profile(&l.name, app.keep_state);
         grant(&profile, &origin_of(&base)).map_err(|e| DeviceError(format!("preparing the browser's profile: {e}")))?;
+        // The settings reach the browser in a file only this user can read, never in its arguments.
+        let target = if outside {
+            page
+        } else {
+            opening_page(&profile, &page)
+                .map_err(|e| DeviceError(format!("writing the page that opens the app: {e}")))?
+        };
         // A kept profile's port file is from the browser before: the new one writes its own.
         let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
         let mut args = vec![
@@ -328,15 +377,20 @@ impl Device for Web {
             // No origin is let in: the runner's own connection names none, and a page in a browser always does.
             args.push("--remote-debugging-port=0".into());
         }
-        args.push(format!("--app={page}"));
+        args.push(format!("--app={target}"));
         let mut child = rehearse_process::command(&self.browser, &args, &std::env::temp_dir())
             .spawn()
             .map_err(|e| DeviceError(format!("{} could not start: {e}", self.browser.display())))?;
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();
         crate::read_output(&mut child, &output);
         let browser = DesktopRunning { pid: child.id(), child: Mutex::new(Some(child)), output };
-        let mut running =
-            WebRunning { browser, server, profile: (!app.keep_state).then_some(profile.clone()), driver: None };
+        let mut running = WebRunning {
+            browser,
+            server,
+            profile: (!app.keep_state).then_some(profile.clone()),
+            driver: None,
+            opening: (!outside).then(|| profile.join(OPENING)),
+        };
         if outside {
             let connected = async {
                 let cdp = crate::cdp::Cdp::connect(&profile, std::time::Duration::from_secs(30)).await?;
@@ -388,9 +442,44 @@ mod tests {
             Launch { name: "till".into(), endpoint, args: vec![], base: PathBuf::new(), locale: Some("de-DE".into()) };
         assert_eq!(
             page_address("http://127.0.0.1:5000/", &l),
-            "http://127.0.0.1:5000/?REHEARSE_URL=ws%3A%2F%2F127.0.0.1%3A4100%2F&REHEARSE_TOKEN=t0%20k%26&REHEARSE_NAME=till&REHEARSE_LOCALE=de-DE"
+            "http://127.0.0.1:5000/#REHEARSE_URL=ws%3A%2F%2F127.0.0.1%3A4100%2F&REHEARSE_TOKEN=t0%20k%26&REHEARSE_NAME=till&REHEARSE_LOCALE=de-DE"
         );
-        assert!(page_address("https://app.example/?x=1", &l).starts_with("https://app.example/?x=1&REHEARSE_URL="));
+        assert!(page_address("https://app.example/?x=1", &l).starts_with("https://app.example/?x=1#REHEARSE_URL="));
+        assert!(
+            page_address("https://app.example/#/sign-in", &l)
+                .starts_with("https://app.example/#/sign-in&REHEARSE_URL=")
+        );
+    }
+
+    #[test]
+    fn the_browser_is_given_a_private_file_and_never_the_token() {
+        let profile = tempfile::tempdir().unwrap();
+        let endpoint = rehearse_ports::Endpoint { url: "ws://127.0.0.1:4100/".into(), token: "s3cret-token".into() };
+        let l = Launch { name: "till".into(), endpoint, args: vec![], base: PathBuf::new(), locale: None };
+        let page = page_address("http://127.0.0.1:5000/", &l);
+        let given = opening_page(profile.path(), &page).unwrap();
+        assert!(given.starts_with("file:///") && given.ends_with(OPENING), "{given}");
+        assert!(!given.contains("s3cret-token"), "the token is in what the browser is given: {given}");
+        let written = std::fs::read_to_string(profile.path().join(OPENING)).unwrap();
+        assert!(written.contains(&page.replace('&', "&amp;")), "the file leads to the page: {written}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(profile.path().join(OPENING)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "only its user may read it");
+        }
+        // A second launch in a kept profile writes it anew.
+        opening_page(profile.path(), "http://127.0.0.1:1/").unwrap();
+    }
+
+    #[test]
+    fn a_path_becomes_a_file_address() {
+        if cfg!(windows) {
+            assert_eq!(file_address(Path::new(r"C:\Users\A B\state\x.html")), "file:///C:/Users/A%20B/state/x.html");
+            assert_eq!(file_address(Path::new(r"\\?\C:\x.html")), "file:///C:/x.html");
+        } else {
+            assert_eq!(file_address(Path::new("/home/a b/x.html")), "file:///home/a%20b/x.html");
+        }
     }
 }
 

@@ -50,6 +50,43 @@ final class LaunchRead {
   final String? problem;
 }
 
+/// What the runner puts after a web page's `#`: the run's settings, and the
+/// fragment the page's address had before them, to put back.
+final class FragmentLaunch {
+  const FragmentLaunch({required this.values, required this.rest});
+
+  /// `REHEARSE_…` names and their values, decoded.
+  final Map<String, String> values;
+
+  /// The fragment without them: `/sign-in` from `#/sign-in&REHEARSE_URL=…`.
+  final String rest;
+}
+
+/// Reads the run's settings from a web page's fragment (`REHEARSE_URL=…&REHEARSE_TOKEN=…`),
+/// as given, percent-encoded. They come there and not in the query, which the
+/// page's server would see; and the browser is handed the address in a file, as
+/// its arguments are listed for every user of the machine.
+FragmentLaunch readFragment(String fragment) {
+  final values = <String, String>{};
+  final rest = <String>[];
+  for (final part in fragment.split('&')) {
+    final eq = part.indexOf('=');
+    if (eq > 0 && part.startsWith('REHEARSE_')) {
+      final raw = part.substring(eq + 1);
+      String value;
+      try {
+        value = Uri.decodeComponent(raw);
+      } on ArgumentError {
+        value = raw;
+      }
+      values[part.substring(0, eq)] = value;
+    } else if (part.isNotEmpty) {
+      rest.add(part);
+    }
+  }
+  return FragmentLaunch(values: values, rest: rest.join('&'));
+}
+
 /// Reads the settings from `NAME=value` arguments, else the environment.
 /// None given means the app was started by hand: the driver stays off.
 LaunchRead readLaunch(Map<String, String> environment, List<String> args) {
