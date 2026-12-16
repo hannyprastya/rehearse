@@ -186,6 +186,14 @@ impl FlowRun<'_> {
             for s in secret.iter().filter(|s| s.len() >= 3) {
                 self.bus.add_secret(s);
             }
+            // Which text is the user isn't said, so every pair, as a `Basic` header would carry it.
+            for (i, user) in secret.iter().enumerate() {
+                for (j, value) in secret.iter().enumerate() {
+                    if i != j && !value.is_empty() {
+                        self.bus.add_credentials(user, value);
+                    }
+                }
+            }
         }
         let url = self.resolve(&account.url)?;
         self.host_allowed(&url)?;
