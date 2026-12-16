@@ -8,6 +8,7 @@ analyzer:
     - macos/**
     - linux/**
     - web/**
+    - ios/**
 
 formatter:
   page_width: 120
