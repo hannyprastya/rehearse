@@ -5,9 +5,11 @@ plugins {
 }
 
 android {
-    // Lint fails inside plugins compiled from the pub cache on another drive (Windows); the example tests behaviour, not lint.
+    // Lint for a release build runs where Gradle runs. On Java 17 it crashes inside the
+    // plugins' Kotlin (it calls `List.removeLast`, which came in Java 21): there it is left
+    // out, and on Java 21 or later it runs, as Android has it.
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = JavaVersion.current() >= JavaVersion.VERSION_21
     }
     namespace = "dev.rehearse.rehearse_example"
     compileSdk = flutter.compileSdkVersion
