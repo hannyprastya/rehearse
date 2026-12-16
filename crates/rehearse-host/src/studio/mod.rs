@@ -125,8 +125,9 @@ pub trait Bench: Send + Sync {
     async fn devices(&self) -> Devices {
         Devices::default()
     }
-    /// Boots an emulator (the one named, else the first), waits until it is ready, and gives its serial.
-    async fn start_device(&self, _name: Option<&str>) -> Result<String, String> {
+    /// Boots an emulator (the one named, else the first), waits until it is ready, and gives its serial;
+    /// as `how` says, as `rehearse devices start` takes it.
+    async fn start_device(&self, _name: Option<&str>, _how: StartOptions) -> Result<String, String> {
         Err("no emulator can be started here".into())
     }
     /// Puts back what runs that were killed left on devices, as `rehearse devices restore` does.
@@ -282,6 +283,18 @@ pub struct Found {
     /// Counted from 1, when known.
     pub line: Option<usize>,
     pub message: String,
+}
+
+/// How an emulator starts, as `rehearse devices start` takes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StartOptions {
+    /// `--read-only`: nothing kept, so its image isn't changed and copies can run side by side.
+    pub read_only: bool,
+    /// `--headless`: no window.
+    pub headless: bool,
+    /// `--create`: make one from the newest system image installed, when there is none.
+    pub create: bool,
 }
 
 /// What the session is doing.

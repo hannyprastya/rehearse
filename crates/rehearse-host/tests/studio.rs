@@ -10,7 +10,8 @@ use async_trait::async_trait;
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{AiSpec, Flow, Workspace};
 use rehearse_host::studio::{
-    Bench, Choice, Choices, Environments, Found, GuideChoice, Opened, PlanChoice, Problem, Ran, Server, ToRun,
+    Bench, Choice, Choices, Environments, Found, GuideChoice, Opened, PlanChoice, Problem, Ran, Server, StartOptions,
+    ToRun,
 };
 use rehearse_ports::events::Failure;
 use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
@@ -34,6 +35,8 @@ struct Desk {
     shown: Mutex<Vec<(Option<String>, String)>>,
     /// How many runs were started.
     runs: std::sync::atomic::AtomicUsize,
+    /// The emulator the page asked to start, and how.
+    started: Mutex<Option<(Option<String>, StartOptions)>>,
 }
 
 impl Desk {
@@ -98,6 +101,10 @@ impl Bench for Desk {
     }
     fn same_setup(&self, one: &str, other: &str) -> Option<bool> {
         Some(Flow::from_yaml(one).ok()?.same_setup(&Flow::from_yaml(other).ok()?))
+    }
+    async fn start_device(&self, name: Option<&str>, how: StartOptions) -> Result<String, String> {
+        *self.started.lock().unwrap() = Some((name.map(str::to_string), how));
+        Ok("emulator-5556".into())
     }
     fn used_files(&self, what: &ToRun) -> Vec<PathBuf> {
         match what {
@@ -253,6 +260,7 @@ impl Page {
             chose: Mutex::default(),
             shown: Mutex::default(),
             runs: Default::default(),
+            started: Mutex::default(),
         });
         let server = Server::bind(desk.clone()).await.unwrap();
         let url = server.url();
@@ -798,4 +806,18 @@ async fn a_run_takes_a_variable_a_platform_and_a_device_for_itself() {
         (Some("web"), &["phone=emulator-5554".to_string()][..])
     );
     p.ask("DELETE", "/api/run", Value::Null).await;
+}
+
+#[tokio::test]
+async fn an_emulator_starts_read_only_with_no_window_or_is_made() {
+    let p = Page::open(None).await;
+    let how = json!({ "name": "Pixel_7", "readOnly": true, "headless": true, "create": false });
+    let got = p.ask("POST", "/api/devices/start", how).await;
+    assert_eq!((got.status, got.json()["serial"].clone()), (200, json!("emulator-5556")), "{}", got.body);
+    let want = StartOptions { read_only: true, headless: true, create: false };
+    assert_eq!(p.desk.started.lock().unwrap().clone(), Some((Some("Pixel_7".to_string()), want)));
+    // None there yet: one is made, as `rehearse devices start --create` makes it.
+    p.ask("POST", "/api/devices/start", json!({ "create": true })).await;
+    let made = StartOptions { create: true, ..StartOptions::default() };
+    assert_eq!(p.desk.started.lock().unwrap().clone(), Some((None, made)));
 }

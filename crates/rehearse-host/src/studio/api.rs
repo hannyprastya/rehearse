@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 
 use super::http::{Reply, Stream, body, bytes_of, json_of, problem, query};
-use super::{State, Studio, agent};
+use super::{StartOptions, State, Studio, agent};
 
 type Answer = Result<Value, Reply>;
 
@@ -481,11 +481,13 @@ async fn report_pdf(studio: &Studio, req: Request<Incoming>) -> Answer {
 struct StartDevice {
     #[serde(default)]
     name: Option<String>,
+    #[serde(flatten)]
+    how: StartOptions,
 }
 
 async fn start_device(studio: &Studio, req: Request<Incoming>) -> Answer {
     let d: StartDevice = body(req).await?;
-    let serial = studio.bench.start_device(d.name.as_deref()).await.map_err(refused)?;
+    let serial = studio.bench.start_device(d.name.as_deref(), d.how).await.map_err(refused)?;
     Ok(json!({ "serial": serial }))
 }
 

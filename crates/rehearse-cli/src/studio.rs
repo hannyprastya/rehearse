@@ -14,7 +14,7 @@ use rehearse_core::Bus;
 use rehearse_flow::steps::StepsFile;
 use rehearse_flow::{AiSpec, Environment, Flow, Step, Workspace};
 use rehearse_host::studio::{
-    Bench, Choice, Choices, Devices, Environments, Found, Opened, PlanChoice, Problem, Ran, Server, ToRun,
+    Bench, Choice, Choices, Devices, Environments, Found, Opened, PlanChoice, Problem, Ran, Server, StartOptions, ToRun,
 };
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
@@ -660,10 +660,11 @@ impl Bench for Desk {
         d
     }
 
-    async fn start_device(&self, name: Option<&str>) -> Result<String, String> {
+    async fn start_device(&self, name: Option<&str>, how: StartOptions) -> Result<String, String> {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let log = std::env::temp_dir().join(format!("rehearse-emulator-{stamp}.log"));
-        rehearse_platform_android::emulator::start(name.filter(|n| !n.is_empty()), false, false, false, &log).await
+        let name = name.filter(|n| !n.is_empty());
+        rehearse_platform_android::emulator::start(name, how.create, how.headless, how.read_only, &log).await
     }
 
     async fn restore_devices(&self) -> Vec<String> {

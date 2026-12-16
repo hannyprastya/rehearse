@@ -12,6 +12,7 @@ import type {
   Problem,
   RunChoices,
   ScreenView,
+  StartOptions,
   Step,
   StepReport,
   StudioInfo,
@@ -70,7 +71,8 @@ export interface StudioClient {
   reportPdf(run: string): Promise<string>;
   devices(): Promise<Devices>;
   /** Boots an emulator, the one named or else the first, and answers once it is ready with its serial. */
-  startDevice(name?: string): Promise<string>;
+  /** Boots an emulator, as `rehearse devices start` does with the same three choices. */
+  startDevice(name?: string, how?: StartOptions): Promise<string>;
   /** Puts back what runs that were killed left on devices; answers with what was done. */
   restoreDevices(): Promise<string[]>;
   flaky(): Promise<FlakyStep[]>;
@@ -222,7 +224,8 @@ export function live(token: string): StudioClient {
     show: async (run, path) => void (await send("POST", "show", { run: run ?? undefined, path })),
     reportPdf: async (run) => (await send<{ path: string }>("POST", "runs/pdf", { run })).path,
     devices: () => get("devices"),
-    startDevice: async (name) => (await send<{ serial: string }>("POST", "devices/start", { name })).serial,
+    startDevice: async (name, how) =>
+      (await send<{ serial: string }>("POST", "devices/start", { name, ...how })).serial,
     restoreDevices: async () => (await send<{ said: string[] }>("POST", "devices/restore", {})).said,
     flaky: () => get("flaky"),
     chat: (asked, flow, talk, app) => send("POST", "ai/chat", { asked, flow, talk, app }),

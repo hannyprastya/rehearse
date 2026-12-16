@@ -269,6 +269,13 @@ export interface GuideChoice {
 }
 
 /** The devices there are. */
+/** How an emulator starts: `rehearse devices start`'s `--read-only`, `--headless` and `--create`. */
+export interface StartOptions {
+  readOnly?: boolean;
+  headless?: boolean;
+  create?: boolean;
+}
+
 export interface Devices {
   attached: string[];
   /** The Android emulators there are to start. */
