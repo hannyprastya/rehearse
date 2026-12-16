@@ -119,7 +119,7 @@ pub(crate) fn key_of(chord: &str) -> Result<(u16, u64), DriverError> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{MacSystem, resize};
+pub(crate) use mac::{MacSystem, capture_window, resize};
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -955,8 +955,9 @@ mod mac {
                 (true, Ok(b)) => b,
                 _ => {
                     return Err(failed(format!(
-                        "screencapture could not picture the app's window ({}): the Screen Recording permission \
-                         (System Settings › Privacy & Security), for the terminal that runs `rehearse`, lets it",
+                        "screencapture could not picture the app's window ({}): a locked Mac shows no windows, \
+                         and the Screen Recording permission (System Settings › Privacy & Security), for the \
+                         terminal that runs `rehearse`, lets it picture them",
                         String::from_utf8_lossy(&out.stderr).trim()
                     )));
                 }
@@ -991,6 +992,30 @@ mod mac {
         e.set_depth(png::BitDepth::Eight);
         e.write_header().and_then(|mut wr| wr.write_image_data(&canvas)).map_err(failed)?;
         Ok(png_out)
+    }
+
+    /// The front window of process `pid` (its alerts and sheets drawn on it), as it is drawn
+    /// now, even where other windows cover it: a frame of a flow's video.
+    pub(crate) fn capture_window(pid: u32) -> Result<rehearse_process::Shot, String> {
+        let (id, _) = windows_of(&[pid]).pop().ok_or("the app shows no window")?;
+        let file = std::env::temp_dir().join(format!("rehearse-frame-{}-{id}.png", std::process::id()));
+        let out = std::process::Command::new("screencapture")
+            .args(["-x", "-o", "-t", "png", &format!("-l{id}")])
+            .arg(&file)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let bytes = std::fs::read(&file);
+        let _ = std::fs::remove_file(&file);
+        match (out.status.success(), bytes) {
+            (true, Ok(b)) => {
+                let (width, height, rgb) = decode(&b).map_err(|e| e.message)?;
+                Ok(rehearse_process::Shot { width, height, rgb })
+            }
+            _ => Err(format!(
+                "screencapture could not picture the app's window: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )),
+        }
     }
 
     /// A PNG's size and its pixels as RGB.

@@ -252,7 +252,7 @@ impl Device for Desktop {
     fn device_steps(&self) -> &[DeviceStep] {
         match self.platform {
             "windows" => &[DeviceStep::Window, DeviceStep::DarkMode],
-            "macos" => &[DeviceStep::Window],
+            "macos" => &[DeviceStep::Window, DeviceStep::DarkMode],
             _ => &[],
         }
     }
@@ -274,7 +274,7 @@ impl Device for Desktop {
     }
 
     async fn dark_mode(&self) -> Option<bool> {
-        if self.platform != "windows" {
+        if !matches!(self.platform, "windows" | "macos") {
             return None;
         }
         rehearse_process::apps_theme().ok().map(|v| v == Some(0))
@@ -315,8 +315,11 @@ impl Device for Desktop {
 
     /// The window of the app it started last, as it is drawn.
     async fn record(&self) -> Result<Box<dyn rehearse_ports::Recording>, DeviceError> {
-        if self.platform != "windows" {
-            return Err(DeviceError(format!("a video on {} comes later; today on Windows and Android", self.platform)));
+        if !matches!(self.platform, "windows" | "macos") {
+            return Err(DeviceError(format!(
+                "a video on {} comes later; today on Windows, macOS and Android",
+                self.platform
+            )));
         }
         Ok(Box::new(record::DesktopRecording::start(self.started.clone())))
     }

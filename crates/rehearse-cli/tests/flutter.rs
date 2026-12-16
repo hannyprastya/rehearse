@@ -335,6 +335,28 @@ fn windows_dark_mode_a_video_and_the_systems_file_dialog() {
     assert_eq!(&dialog[..8], b"\x89PNG\r\n\x1a\n");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs the example app built with Flutter, and this Mac unlocked: cargo xtask driver"]
+fn macos_dark_mode_and_a_video() {
+    let _alone = DESKTOP.write().unwrap_or_else(|e| e.into_inner());
+    let theme = || rehearse_process::apps_theme().unwrap();
+    let before = theme();
+    let out = tempfile::tempdir().unwrap();
+    let o =
+        rehearse(&example(), &["test", "--platform", "macos", "flows/macos", "--output", out.path().to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    // The app heard the appearance change (the flow saw it say Dark, then Light), and it was put back.
+    assert_eq!(theme(), before, "the appearance as it was");
+    assert!(!rehearse_process::state_dir().join("this-machine.theme").exists(), "no record left");
+    // A video of the window, for the whole flow.
+    let run_dir = only_run(out.path());
+    let video = std::fs::read(run_dir.join("01-dark-mode-and-a-video-of-the-window/video.mp4")).unwrap();
+    assert_eq!(&video[4..8], b"ftyp", "an MP4");
+    assert!(video.len() > 20_000, "frames in it: {} bytes", video.len());
+}
+
 /// Every flow of the example passes on `platform`, and the results hold what the app did.
 fn the_example_flows_pass_on(platform: &str) {
     let out = tempfile::tempdir().unwrap();

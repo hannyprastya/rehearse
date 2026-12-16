@@ -1,6 +1,6 @@
 //! A flow's video on a desktop: the app's window, taken as it is drawn
 //! (covered or not) several times a second, and encoded into an MP4 here.
-//! Windows only for now.
+//! Windows and macOS.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -80,7 +80,7 @@ fn record(apps: &Mutex<Vec<u32>>, stop: &AtomicBool) -> Result<Vec<u8>, String> 
         // Behind (a slow picture): the frames missed are skipped, not crowded in.
         next = (next + period).max(Instant::now());
         let pids: Vec<u32> = lock(apps).iter().rev().copied().collect();
-        let Some(shot) = pids.into_iter().find_map(|pid| rehearse_process::capture_window(pid).ok()) else {
+        let Some(shot) = pids.into_iter().find_map(|pid| capture(pid).ok()) else {
             continue;
         };
         // Black until the app first draws: the video starts with its first picture.
@@ -101,6 +101,19 @@ fn record(apps: &Mutex<Vec<u32>>, stop: &AtomicBool) -> Result<Vec<u8>, String> 
     };
     mp4.finish()?;
     Ok(std::mem::take(&mut *lock(&buffer.0)))
+}
+
+/// The app's window as it is drawn now: through the window manager on Windows, the window
+/// server on macOS.
+fn capture(pid: u32) -> Result<Shot, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::ax::capture_window(pid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        rehearse_process::capture_window(pid)
+    }
 }
 
 /// The video's size for a window this size: no side past [`MAX_SIDE`], both even.
