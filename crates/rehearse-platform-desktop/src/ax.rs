@@ -600,11 +600,15 @@ mod mac {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+            // Its windows are drawn in front a moment after it is: before then a click would
+            // land on whatever covered them.
+            std::thread::sleep(Duration::from_millis(250));
         }
         if app.flag("AXFrontmost") != Some(true) {
             return Err(DriverError::new(
                 ErrorCode::Unsupported,
-                "the app would not come in front, so nothing was typed: keys go to the app in front",
+                "the app would not come in front, so nothing was done: keys, and clicks where the app has no \
+                 action of its own, go to what is in front",
             ));
         }
         Ok(pid)
@@ -705,14 +709,16 @@ mod mac {
 
     /// A tap as a person means it: the element's own press where it has one, a field focused,
     /// else a click at its middle.
-    fn press(s: &Seen, scale: f64) {
+    fn press(s: &Seen, scale: f64, pids: &[u32]) -> Result<(), DriverError> {
         if s.ax_actions.iter().any(|a| a == "AXPress") && s.ax.perform("AXPress") {
-            return;
+            return Ok(());
         }
         if s.element.role.as_deref() == Some("textField") && s.ax.set_true("AXFocused") {
-            return;
+            return Ok(());
         }
+        to_front(pids)?;
         click(middle(s, scale), 1);
+        Ok(())
     }
 
     #[async_trait]
@@ -732,16 +738,11 @@ mod mac {
         async fn act(&self, action: Action) -> Result<(), DriverError> {
             let pids = self.pids();
             match action {
-                Action::Tap { node: Some(node), .. } => {
-                    self.act_on(node, |s, _, scale| {
-                        press(s, scale);
-                        Ok(())
-                    })
-                    .await
-                }
+                Action::Tap { node: Some(node), .. } => self.act_on(node, move |s, _, scale| press(s, scale, &pids)).await,
                 Action::Tap { node: None, point: Some(p) } => {
                     let at = self.at(p);
                     blocking(move || {
+                        to_front(&pids)?;
                         click(at, 1);
                         Ok(())
                     })
@@ -754,6 +755,7 @@ mod mac {
                         (None, None) => return Err(DriverError::new(ErrorCode::BadFlow, "a tap needs an element")),
                     };
                     blocking(move || {
+                        to_front(&pids)?;
                         click(at, 2);
                         Ok(())
                     })
@@ -767,6 +769,7 @@ mod mac {
                     };
                     let hold = Duration::from_millis(duration_ms.unwrap_or(1000));
                     blocking(move || {
+                        to_front(&pids)?;
                         mouse(MOUSE_MOVED, at, 0);
                         mouse(MOUSE_DOWN, at, 1);
                         std::thread::sleep(hold);
@@ -778,6 +781,7 @@ mod mac {
                 Action::Swipe { from, to, duration_ms } => {
                     let (from, to) = (self.at(from), self.at(to));
                     blocking(move || {
+                        to_front(&pids)?;
                         mouse(MOUSE_MOVED, from, 0);
                         mouse(MOUSE_DOWN, from, 1);
                         let steps: u32 = 10;
