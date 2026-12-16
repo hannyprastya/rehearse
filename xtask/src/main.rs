@@ -210,6 +210,10 @@ fn examples() -> Result<()> {
         run("the plain Win32 app, built", &["build", "-p", "plain-windows", "--quiet"])?;
         rehearse_in("examples/plain", &["test", "--platform", "windows"])?;
     }
+    if cfg!(target_os = "macos") {
+        plain_macos()?;
+        rehearse_in("examples/plain", &["test", "--platform", "macos"])?;
+    }
     if simulator_booted() {
         plain_ios()?;
         rehearse_in("examples/plain", &["test", "--platform", "ios"])?;
@@ -326,6 +330,31 @@ fn rehearse_in(dir: &str, args: &[&str]) -> Result<()> {
     let status = Command::new(exe).args(args).current_dir(root().join(dir)).status()?;
     if !status.success() {
         bail!("the flows in {dir} failed");
+    }
+    Ok(())
+}
+
+/// The plain SwiftUI app for this Mac: one file, compiled into an app bundle and signed to run, with no Xcode project.
+fn plain_macos() -> Result<()> {
+    println!("==> the plain macOS app, built");
+    let dir = root().join("examples/plain/macos");
+    let app = dir.join("build/Plain.app");
+    let _ = std::fs::remove_dir_all(&app);
+    std::fs::create_dir_all(app.join("Contents/MacOS"))?;
+    let target = format!("{}-apple-macos14.0", std::env::consts::ARCH.replace("aarch64", "arm64"));
+    let built = Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library", "-target", &target, "Plain.swift", "-o"])
+        .arg(app.join("Contents/MacOS/Plain"))
+        .current_dir(&dir)
+        .status()
+        .context("running xcrun: are Xcode's command line tools installed?")?;
+    if !built.success() {
+        bail!("building the plain macOS app failed");
+    }
+    std::fs::copy(dir.join("Info.plist"), app.join("Contents/Info.plist"))?;
+    let signed = Command::new("codesign").args(["--sign", "-", "--force"]).arg(&app).status()?;
+    if !signed.success() {
+        bail!("signing the plain macOS app failed");
     }
     Ok(())
 }

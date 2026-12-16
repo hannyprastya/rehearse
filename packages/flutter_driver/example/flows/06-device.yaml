@@ -1,5 +1,5 @@
 # The clipboard (set, pasted and read) and the keyboard, through the app, on every desktop; the
-# window resized where the desktop allows (Windows, so far); on a phone, the
+# window resized where the desktop allows (Windows and macOS); on a phone, the
 # screen.
 name: the clipboard, the keyboard, and the window
 app:
@@ -20,6 +20,8 @@ steps:
   - check: ${copied == "SAVE-10"}
   - window: { width: 640, height: 720 }
     when: { platform: windows }
+  - window: { width: 640, height: 720 }
+    when: { platform: macos }
   - window: { width: 400, height: 700 }
     when: { platform: android }
   - tap: { id: signIn }

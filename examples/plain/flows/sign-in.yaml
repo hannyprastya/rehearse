@@ -1,12 +1,13 @@
-# The same flow on a plain Win32 app, a plain Android app and a plain SwiftUI
-# app, none with anything of Rehearse inside: the platform's accessibility
-# reads them, and the steps find the PIN field by its role (the first) and
+# The same flow on a plain Win32 app, a plain Android app and plain SwiftUI
+# apps for iOS and macOS, none with anything of Rehearse inside: the
+# platform's accessibility reads them, and the steps find the PIN field by its role (the first) and
 # the rest by their words.
 name: a plain app signs in, driven from outside
 app:
   windows: ../../target/debug/plain-windows.exe
   android: { apk: android/app/build/outputs/apk/debug/app-debug.apk, package: dev.rehearse.examples.plain }
   ios: { app: ios/build/Plain.app, bundle: dev.rehearse.examples.plain }
+  macos: macos/build/Plain.app/Contents/MacOS/Plain
   driver: outside
 steps:
   - setText: { role: textField, index: 0, to: "0000" }
@@ -34,3 +35,26 @@ steps:
     when: { platform: ios }
   - see: { text: "Hello, Zoë 日本" }
     when: { platform: ios }
+  # macOS, through the accessibility API: a double click, typing in any
+  # language, and an alert the app shows, answered from `system:` as well.
+  - doubleTap: { text: Double-click to wave }
+    when: { platform: macos }
+  - see: { text: Waved }
+    when: { platform: macos }
+  - setText: { id: name, to: "Zoë 日本" }
+    when: { platform: macos }
+  - see: { text: "Hello, Zoë 日本" }
+    when: { platform: macos }
+  - tap: { id: signOut }
+    when: { platform: macos }
+  - system: { see: { text: Sign out of Plain? } }
+    when: { platform: macos }
+  - system: { tap: { text: Sign me out, role: button } }
+    when: { platform: macos }
+  - see: { text: Signed out }
+    when: { platform: macos }
+  # The window in another size, through the same API.
+  - window: { width: 480, height: 520 }
+    when: { platform: macos }
+  - see: { id: signOut }
+    when: { platform: macos }
