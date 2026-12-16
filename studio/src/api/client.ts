@@ -53,6 +53,7 @@ export interface StudioClient {
   startSession(path: string, yaml: string, run: boolean): Promise<void>;
   stopSession(): Promise<void>;
   step(step: Step | string): Promise<StepReport>;
+  stopStep(): Promise<void>;
   /** The log so far, then all that happens, until the answer is called. `onLine` tells whether the server answers. */
   follow(onEvent: (e: FeedEvent) => void, onLine: (there: boolean) => void): () => void;
   runs(): Promise<PastRun[]>;
@@ -162,6 +163,7 @@ export function live(token: string): StudioClient {
     startSession: async (path, yaml, run) => void (await send("POST", "session", { path, yaml, run })),
     stopSession: async () => void (await send("DELETE", "session")),
     step: (step) => send("POST", "step", { step }),
+    stopStep: async () => void (await send("DELETE", "step")),
     follow(onEvent, onLine) {
       const stop = new AbortController();
       /** The last line told: the server gives the whole log again to each new connection. */

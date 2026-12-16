@@ -1,7 +1,16 @@
 import { useState } from "react";
-import { Download, FileDown, FileText, FolderOpen, PlayCircle } from "lucide-react";
+import { ChevronDown, Download, FileDown, FileText, FolderOpen, PlayCircle } from "lucide-react";
 import type { StudioClient } from "../api/client";
+import { notifySuccess } from "../lib/notify";
+import { Spinner } from "./ui/activity";
 import { Button } from "./ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 
 /** Saves a file a run wrote, as the browser saves a download. */
 async function download(client: StudioClient, run: string, path: string) {
@@ -14,12 +23,24 @@ async function download(client: StudioClient, run: string, path: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A run's report, opened in this machine's browser or printed, its folder, and its files for CI. */
+/** A run's report, opened in this machine's browser, with PDF, folder, and CI files tucked under Export. */
 export function RunResults({ client, run, fail }: { client: StudioClient; run: string; fail: (e: unknown) => void }) {
   const [printing, setPrinting] = useState(false);
   const show = (path: string) => client.show(run, path).catch(fail);
+  const printPdf = async () => {
+    setPrinting(true);
+    try {
+      const file = await client.reportPdf(run);
+      await show(file);
+      notifySuccess(`Opened ${file}`);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setPrinting(false);
+    }
+  };
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex shrink-0 items-center gap-1.5">
       <Button
         size="xs"
         variant="outline"
@@ -28,38 +49,29 @@ export function RunResults({ client, run, fail }: { client: StudioClient; run: s
       >
         <FileText className="h-3 w-3" /> Report
       </Button>
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={printing}
-        title="The report printed to report.pdf in Chrome or Edge, beside it, and opened"
-        onClick={async () => {
-          setPrinting(true);
-          try {
-            await show(await client.reportPdf(run));
-          } catch (e) {
-            fail(e);
-          } finally {
-            setPrinting(false);
-          }
-        }}
-      >
-        <FileDown className="h-3 w-3" /> {printing ? "Printing…" : "PDF"}
-      </Button>
-      <Button size="xs" variant="ghost" onClick={() => show("")} title="The run's folder: pictures, videos, logs">
-        <FolderOpen className="h-3 w-3" /> Folder
-      </Button>
-      {(["junit.xml", "run.json"] as const).map((f) => (
-        <Button
-          key={f}
-          size="xs"
-          variant="ghost"
-          title={f === "junit.xml" ? "For any CI's test results" : "The whole run, as data"}
-          onClick={() => download(client, run, f).catch(fail)}
-        >
-          <Download className="h-3 w-3" /> {f}
-        </Button>
-      ))}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="xs" variant="outline" disabled={printing} title="PDF, run folder, and CI files">
+            {printing ? <Spinner className="h-3 w-3" /> : <Download className="h-3 w-3" />} {printing ? "Printing…" : "Export"}{" "}
+            <ChevronDown className="h-3 w-3 opacity-60" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          <DropdownMenuItem onSelect={() => void printPdf()} title="The report printed to report.pdf in Chrome or Edge, beside it, and opened">
+            <FileDown className="h-3.5 w-3.5" /> Save as PDF
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => show("")} title="The run's folder: pictures, videos, logs">
+            <FolderOpen className="h-3.5 w-3.5" /> Open folder
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => void download(client, run, "junit.xml").catch(fail)} title="For any CI's test results">
+            <Download className="h-3.5 w-3.5" /> junit.xml
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void download(client, run, "run.json").catch(fail)} title="The whole run, as data">
+            <Download className="h-3.5 w-3.5" /> run.json
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

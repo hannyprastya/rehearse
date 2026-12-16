@@ -5,8 +5,9 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { FileCode2, ListOrdered, PanelBottomClose, Plus } from "lucide-react";
+import { CheckCircle2, FileCode2, ListOrdered, PanelBottomClose, Plus, Square, X, XCircle } from "lucide-react";
 import { scalar } from "../flow/yaml";
+import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { AddStep } from "./AddStep";
 import { StepList } from "./StepList";
@@ -162,6 +163,53 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
           )}
         </div>
       </CardHeader>
+
+      {!studio.runInProgress && studio.lastRun && (
+        <div
+          className={cn(
+            "flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-xs",
+            studio.lastRun.status === "passed" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+            studio.lastRun.status === "failed" && "bg-rose-500/10 text-rose-700 dark:text-rose-300",
+            studio.lastRun.status === "stopped" && "bg-muted/60 text-muted-foreground",
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            {studio.lastRun.status === "passed" ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            ) : studio.lastRun.status === "failed" ? (
+              <XCircle className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Square className="h-3 w-3 shrink-0" />
+            )}
+            <span className="truncate font-medium">
+              {studio.lastRun.status === "passed"
+                ? `${studio.lastRun.passed}/${studio.lastRun.total} steps passed`
+                : studio.lastRun.status === "failed"
+                  ? studio.lastRun.failedStep !== undefined
+                    ? `Failed at step ${studio.lastRun.failedStep + 1}/${studio.lastRun.total}`
+                    : "App failed to start"
+                  : `Stopped after ${studio.lastRun.passed}/${studio.lastRun.total} steps`}
+            </span>
+            {studio.lastRun.status === "failed" && studio.lastRun.message && (
+              <span className="truncate opacity-80" title={studio.lastRun.message}>
+                — {studio.lastRun.message}
+              </span>
+            )}
+            <span className="shrink-0 font-mono text-[0.7rem] tabular-nums opacity-75">
+              {(studio.lastRun.ms / 1000).toFixed(1)}s
+            </span>
+          </span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-5 w-5 shrink-0 opacity-70 hover:opacity-100"
+            onClick={studio.dismissLastRun}
+            title="Dismiss"
+          >
+            <X className="h-3 w-3" />
+          </Button>
+        </div>
+      )}
 
       {adding && <AddStep studio={studio} onClose={() => setAdding(false)} />}
 

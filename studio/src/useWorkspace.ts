@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type StudioClient } from "./api/client";
 import type { Problem, WorkspaceFile } from "./api/types";
 import { addEnvironment, addSecret } from "./flow/yaml";
-import type { Notice } from "./useStudio";
+import { notifyError, notifyInfo, notifySuccess } from "./lib/notify";
 
 export type WorkspaceEdit = ReturnType<typeof useWorkspace>;
 
@@ -28,7 +28,6 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
   const [file, setFile] = useState<string | null>(null);
   const [docs, setDocs] = useState<Record<string, Doc>>({});
   const [problems, setProblems] = useState<Problem[]>([]);
-  const [notice, setNotice] = useState<Notice | null>(null);
   /** Something was saved while Studio has been open, so what runs may go by what was before. */
   const [changed, setChanged] = useState(false);
   const now = useRef({ file, docs });
@@ -37,7 +36,7 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
   const doc = file === null ? undefined : docs[file];
   const text = doc?.text ?? "";
 
-  const fail = (e: unknown) => setNotice({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+  const fail = (e: unknown) => notifyError(e instanceof Error ? e.message : String(e));
 
   const read = useCallback(
     async (name?: string) => {
@@ -56,7 +55,6 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
 
   const open = useCallback(
     async (name?: string) => {
-      setNotice(null);
       try {
         // What is on the disk now, unless there are changes here to keep.
         if (name !== undefined && isDirty(now.current.docs[name])) return setFile(name);
@@ -106,20 +104,16 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
       try {
         const version = await client.saveWorkspace(name, d.text, over === undefined ? d.version : over);
         setDocs((a) => ({ ...a, [name]: { ...a[name], saved: d.text, version } }));
-        setNotice(null);
         setChanged(true);
+        notifySuccess(`Saved ${name}`);
         onSaved();
       } catch (e) {
         if (!(e instanceof ApiError) || e.version === undefined) return fail(e);
         const there = e.version;
-        setNotice({
-          kind: "error",
-          text: `${e.message}. Nothing was saved.`,
-          actions: [
-            { label: "Save mine over it", run: () => void save(there) },
-            { label: "Open the one on the disk", run: () => void read(name).catch(fail) },
-          ],
-        });
+        notifyError(`${e.message}. Nothing was saved.`, [
+          { label: "Save mine over it", run: () => void save(there) },
+          { label: "Open the one on the disk", run: () => void read(name).catch(fail) },
+        ]);
       }
     },
     [client, read, onSaved],
@@ -163,7 +157,9 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
         setDocs((all) => ({ ...all, [main]: { ...all[main], text } }));
         setFile(main);
         const variable = text.match(new RegExp(`\\b${name}: "\\$\\{env\\.(\\w+)\\}"`))?.[1] ?? name.toUpperCase();
-        setNotice({ kind: "info", text: `Save this, then put ${variable}=… in a .env file beside rehearse.yaml, kept out of git, or set it in the terminal where you run \`rehearse\`.` });
+        notifyInfo(
+          `Save this, then put ${variable}=… in a .env file beside rehearse.yaml, kept out of git, or set it in the terminal where you run \`rehearse\`.`,
+        );
       } catch (e) {
         fail(e);
       }
@@ -180,8 +176,6 @@ export function useWorkspace(client: StudioClient, onSaved: () => void) {
     text,
     setText,
     problems,
-    notice,
-    dismiss: () => setNotice(null),
     dirty,
     dirtyFiles: Object.keys(docs).filter((n) => isDirty(docs[n])),
     canSave: isDirty(doc) && problems.length === 0,

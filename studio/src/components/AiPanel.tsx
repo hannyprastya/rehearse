@@ -3,6 +3,7 @@ import { Bot, Play, Plus, Send, Square } from "lucide-react";
 import { writeStep } from "../flow/yaml";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
+import { Spinner, useElapsed } from "./ui/activity";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -16,6 +17,7 @@ export function AiPanel({ studio }: { studio: Studio }) {
   const end = useRef<HTMLDivElement | null>(null);
   const { messages, thinking, agentBusy } = studio;
   const ai = studio.info?.ai;
+  const elapsed = useElapsed(thinking || agentBusy, agentBusy ? "agent" : "chat");
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
@@ -127,7 +129,13 @@ export function AiPanel({ studio }: { studio: Studio }) {
             ))}
           </div>
         ))}
-        {(thinking || agentBusy) && <div className="animate-pulse text-muted-foreground">Thinking…</div>}
+        {(thinking || agentBusy) && (
+          <div className="flex items-center gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-2.5 py-2 text-indigo-700 dark:text-indigo-300">
+            <Spinner className="h-3.5 w-3.5 text-indigo-500" />
+            <span className="font-medium">{agentBusy ? "Agent is working…" : "Thinking…"}</span>
+            <span className="ml-auto font-mono text-[0.6875rem] tabular-nums opacity-75">{elapsed}</span>
+          </div>
+        )}
         <div ref={end} />
       </div>
 
@@ -155,8 +163,16 @@ export function AiPanel({ studio }: { studio: Studio }) {
           placeholder={!studio.running ? "Start the app first" : mode === "agent" ? "A goal for the agent" : "Ask about this screen"}
         />
         {agentBusy ? (
-          <Button type="button" variant="destructive" onClick={studio.stopAgent}>
-            <Square className="h-3 w-3" /> Stop
+          <Button type="button" variant="destructive" disabled={studio.stoppingAgent} onClick={studio.stopAgent}>
+            {studio.stoppingAgent ? (
+              <>
+                <Spinner className="h-3 w-3" /> Stopping…
+              </>
+            ) : (
+              <>
+                <Square className="h-3 w-3" /> Stop
+              </>
+            )}
           </Button>
         ) : (
           <Button type="submit" disabled={!able || !input.trim()}>

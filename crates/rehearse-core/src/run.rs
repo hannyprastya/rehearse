@@ -168,7 +168,15 @@ pub(crate) async fn run_flow(
         run.slug = format!("{}-try{attempt}", run.slug);
     }
 
-    let (status, failure) = match run.prepare(&source.file).await {
+    let prepared = match opts.cancel.clone() {
+        Some(mut rx) => tokio::select! {
+            biased;
+            _ = rx.wait_for(|c| *c) => Err(fail(ErrorCode::Internal, "the run was stopped")),
+            r = run.prepare(&source.file) => r,
+        },
+        None => run.prepare(&source.file).await,
+    };
+    let (status, failure) = match prepared {
         Err(f) => (FlowStatus::Error, Some(f)),
         Ok(()) => {
             run.guide_start();
@@ -178,7 +186,7 @@ pub(crate) async fn run_flow(
                 Err(f) => status_of(f),
             };
             let mut failure = steps.err();
-            if !flow.teardown.is_empty() {
+            if !flow.teardown.is_empty() && !opts.cancelled() {
                 // Teardown runs pass or fail; it is numbered after the steps.
                 let teardown = run.run_steps_from(&flow.teardown, Vec::new(), flow.steps.len()).await;
                 if let (Err(f), FlowStatus::Passed) = (teardown, status) {

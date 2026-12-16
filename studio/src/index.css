@@ -172,7 +172,7 @@
 
 .cm-step-play[data-status="running"] {
   color: #6366f1;
-  animation: cm-step-pulse 1.2s ease-in-out infinite;
+  animation: cm-step-spin 0.9s linear infinite;
 }
 
 .cm-step-play[data-status="passed"] {
@@ -187,9 +187,24 @@
   color: #f59e0b;
 }
 
-@keyframes cm-step-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+@keyframes cm-step-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.cm-step-running-line {
+  background: color-mix(in oklab, #6366f1 12%, transparent) !important;
+  box-shadow: inset 2px 0 0 #6366f1;
+}
+
+.cm-step-running-badge {
+  margin-left: 8px;
+  color: #6366f1;
+  font-weight: 500;
+}
+
+.dark .cm-step-running-badge {
+  color: #818cf8;
 }
 
 .cm-step-meta {
@@ -291,4 +306,14 @@
 .resize-handle[data-resize-handle-state="drag"]::after {
   background: var(--ring);
   height: 44px;
+}
+
+/* Global & batch indeterminate activity bar */
+@keyframes activity-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(360%); }
+}
+
+.activity-indeterminate-bar {
+  animation: activity-slide 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }

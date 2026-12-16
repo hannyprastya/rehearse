@@ -19,8 +19,8 @@ import {
   Square,
   Sun,
   Wrench,
-  X,
 } from "lucide-react";
+import { Toaster } from "sonner";
 import {
   Panel,
   PanelGroup,
@@ -33,8 +33,10 @@ import { DeleteFlow, FilePath, LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhil
 import { FlowEditor } from "./components/FlowEditor";
 import { FlowMenu } from "./components/FlowMenu";
 import { FlowTree } from "./components/FlowTree";
-import { HistoryView } from "./components/HistoryView";
+import { HistoryView, RunsSidebar, useRuns } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
+import { RunControls } from "./components/RunFlows";
+import { Spinner, useElapsed } from "./components/ui/activity";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
@@ -45,7 +47,7 @@ import { SettingsView } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
 import { NONCE } from "./lib/nonce";
 import { cn } from "./lib/utils";
-import { useStudio, type Notice } from "./useStudio";
+import { useStudio } from "./useStudio";
 import { useWorkspace } from "./useWorkspace";
 
 if (NONCE) {
@@ -73,7 +75,10 @@ export function App() {
           </div>
         </div>
       ) : (
-        <div className="text-muted-foreground">Opening Studio…</div>
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <Spinner className="h-4 w-4 text-indigo-500" />
+          <span>Opening Studio…</span>
+        </div>
       )}
     </div>
   );
@@ -91,6 +96,7 @@ function Desk({ client }: { client: StudioClient }) {
   const [sidebar, setSidebar] = useState(true);
   const [view, setView] = useState<"studio" | "runs" | "settings">("studio");
   const workspace = useWorkspace(client, studio.refreshInfo);
+  const history = useRuns(client, view === "runs", studio.batch?.run);
   const [hovered, setHovered] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -179,71 +185,146 @@ function Desk({ client }: { client: StudioClient }) {
   );
   const other = session.state === "running" && path !== null && session.flow !== path ? session.flow : null;
 
+  // One clear status for the header pill and top progress line, regardless of which tab is open.
+  const runningStepIndex = Object.entries(studio.results).find(([, r]) => r.status === "running")?.[0];
+  const batchDone = studio.batch?.flows.filter((f) => f.status).length ?? 0;
+  const activity: { key: string; label: string; target?: "studio" | "runs" } | null = studio.stoppingBatch
+    ? { key: "stopping-batch", label: "Stopping flows", target: view !== "runs" ? "runs" : undefined }
+    : studio.batch?.running
+      ? {
+          key: `batch:${studio.batch.plan ?? "flows"}`,
+          label: `Running ${studio.batch.plan ? studio.batch.plan : "flows"}${
+            studio.batch.total ? ` (${batchDone}/${studio.batch.total})` : batchDone > 0 ? ` (${batchDone} done)` : ""
+          }`,
+          target: view !== "runs" ? "runs" : undefined,
+        }
+      : studio.stoppingSession
+        ? { key: "stopping-session", label: "Stopping app" }
+        : studio.stoppingRun
+          ? { key: "stopping-run", label: "Stopping run", target: view !== "studio" ? "studio" : undefined }
+          : studio.stoppingAgent
+            ? { key: "stopping-agent", label: "Stopping agent", target: view !== "studio" ? "studio" : undefined }
+            : studio.starting
+              ? { key: "starting", label: "Starting app", target: view !== "studio" ? "studio" : undefined }
+              : studio.agentBusy
+                ? { key: "agent", label: "Agent working", target: view !== "studio" ? "studio" : undefined }
+                : studio.runInProgress
+                  ? {
+                      key: "run",
+                      label:
+                        runningStepIndex !== undefined
+                          ? `Step ${Number(runningStepIndex) + 1}/${studio.steps.length}`
+                          : "Running step",
+                      target: view !== "studio" ? "studio" : undefined,
+                    }
+                  : studio.thinking
+                    ? { key: "thinking", label: "AI thinking", target: view !== "studio" ? "studio" : undefined }
+                    : null;
+  const elapsed = useElapsed(activity !== null, activity?.key);
+  const studioActive = studio.runInProgress || studio.starting || studio.agentBusy;
+
   return (
     <div className="flex h-full w-full overflow-hidden bg-background text-foreground">
       {sidebar && (
-        <aside className="flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+        <aside
+          className={cn(
+            "flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
+            view === "runs" ? "w-64" : "w-56",
+          )}
+        >
           <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-3.5 text-sm font-semibold">
             Rehearse Studio
           </div>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2.5">
             <div className="space-y-0.5">
               <Entry on={view === "studio"} onClick={() => setView("studio")}>
-                <Wrench className="h-3.5 w-3.5" /> Write a flow
+                <Wrench className="h-3.5 w-3.5" /> Flows
+                {studioActive && view !== "studio" && <Spinner className="ml-auto h-3 w-3 text-indigo-500" />}
               </Entry>
               <Entry on={view === "runs"} onClick={() => setView("runs")}>
                 <History className="h-3.5 w-3.5" /> Runs
+                {studio.batch?.running && <Spinner className="ml-auto h-3 w-3 text-indigo-500" />}
               </Entry>
               <Entry on={view === "settings"} onClick={() => setView("settings")}>
                 <Settings className="h-3.5 w-3.5" /> Settings
                 {workspace.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
               </Entry>
             </div>
-            <div className="space-y-0.5">
-              <div className="flex items-center justify-between pl-2 text-xs font-medium text-muted-foreground">
-                Flows
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6"
-                  title="New flow"
-                  disabled={path === null || studio.busy}
-                  onClick={() => leave(() => setCreating(true))}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              {studio.info && listed.length === 0 && (
-                <div className="px-2 py-1 text-xs text-muted-foreground">
-                  No flows in this workspace. Add one with a `name:`, an `app:` and a step, then load this page again.
+            {view === "runs" ? (
+              <RunsSidebar history={history} flows={flows} onOpenFlow={openFlow} />
+            ) : (
+              <>
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between pl-2 text-xs font-medium text-muted-foreground">
+                    Flows
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6"
+                      title="New flow"
+                      disabled={path === null || studio.busy}
+                      onClick={() => leave(() => setCreating(true))}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  {studio.info && listed.length === 0 && (
+                    <div className="px-2 py-1 text-xs text-muted-foreground">
+                      No flows in this workspace. Add one with a `name:`, an `app:` and a step, then load this page again.
+                    </div>
+                  )}
+                  {taken.length > 6 && (
+                    <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a flow" className="mb-1 h-7 text-xs" />
+                  )}
+                  <FlowTree paths={listed} plans={studio.plans} find={find} entry={entry} />
                 </div>
-              )}
-              {taken.length > 6 && (
-                <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a flow" className="mb-1 h-7 text-xs" />
-              )}
-              <FlowTree paths={listed} plans={studio.plans} find={find} entry={entry} />
-            </div>
-            {sharedListed.length > 0 && (
-              <div className="space-y-0.5">
-                <div className="pl-2 text-xs font-medium text-muted-foreground" title="Steps that flows call with a `flow:` step">
-                  Shared steps
-                </div>
-                <FlowTree paths={sharedListed} plans={[]} find={find} entry={entry} />
-              </div>
+                {sharedListed.length > 0 && (
+                  <div className="space-y-0.5">
+                    <div className="pl-2 text-xs font-medium text-muted-foreground" title="Steps that flows call with a `flow:` step">
+                      Shared steps
+                    </div>
+                    <FlowTree paths={sharedListed} plans={[]} find={find} entry={entry} />
+                  </div>
+                )}
+              </>
             )}
           </div>
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border px-3.5 py-2.5 text-xs">
-            <span className="truncate text-muted-foreground" title={"flow" in session ? session.flow : undefined}>
-              {session.state === "running"
-                ? `Running on ${session.environment ? `${session.environment}, ` : ""}${session.platform}`
-                : "App not running"}
+            <span
+              className="flex min-w-0 items-center gap-2 truncate text-muted-foreground"
+              title={"flow" in session ? session.flow : undefined}
+            >
+              {studio.stoppingSession ? (
+                <>
+                  <Spinner className="h-3 w-3 text-indigo-500" />
+                  <span className="truncate text-foreground">Stopping app…</span>
+                </>
+              ) : studio.starting ? (
+                <>
+                  <Spinner className="h-3 w-3 text-indigo-500" />
+                  <span className="truncate text-foreground">Starting app…</span>
+                </>
+              ) : session.state === "running" ? (
+                <>
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                  <span className="truncate">
+                    Running on {session.environment ? `${session.environment}, ` : ""}
+                    {session.platform}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-muted-foreground/40" />
+                  <span className="truncate">App not running</span>
+                </>
+              )}
             </span>
             {client.demo ? (
               <Badge variant="warning">Demo, not real</Badge>
             ) : (
               session.state === "running" && (
                 <Button variant="ghost" size="icon" className="h-6 w-6" title="Stop the app, and put the device back" disabled={studio.busy} onClick={studio.stopSession}>
-                  <Power className="h-3.5 w-3.5" />
+                  {studio.stoppingSession ? <Spinner className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
                 </Button>
               )
             )}
@@ -252,7 +333,7 @@ function Desk({ client }: { client: StudioClient }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3">
+        <header className="relative flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3">
           <div className="flex min-w-0 items-center gap-2">
             <Button variant="ghost" size="icon" onClick={() => setSidebar((s) => !s)} title="Show or hide the sidebar">
               <PanelLeft className="h-4 w-4" />
@@ -261,6 +342,14 @@ function Desk({ client }: { client: StudioClient }) {
             <span className="truncate font-mono text-sm font-medium">
               {view === "studio" ? (path ?? "No flow open") : view === "runs" ? "Runs" : "Settings"}
             </span>
+            {view === "runs" && history.passRate !== null && (
+              <span
+                className="hidden truncate text-xs text-muted-foreground sm:inline"
+                title={`${history.tests.length} run${history.tests.length === 1 ? "" : "s"}: ${history.passed} of ${history.all} flows passed (${history.passRate}%).`}
+              >
+                {history.tests.length} run{history.tests.length === 1 ? "" : "s"} · {history.passRate}% passed
+              </span>
+            )}
             {view === "studio" && path !== null && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild disabled={studio.busy}>
@@ -281,6 +370,22 @@ function Desk({ client }: { client: StudioClient }) {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {activity && (
+              <button
+                type="button"
+                disabled={!activity.target}
+                onClick={() => activity.target && setView(activity.target)}
+                title={activity.target ? `Jump to ${activity.target === "runs" ? "Runs" : "Flows"}` : activity.label}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300",
+                  activity.target ? "cursor-pointer hover:bg-indigo-500/20" : "cursor-default",
+                )}
+              >
+                <Spinner className="h-3 w-3 text-indigo-500" />
+                <span className="max-w-44 truncate">{activity.label}</span>
+                <span className="font-mono text-[0.6875rem] tabular-nums opacity-75">{elapsed}</span>
+              </button>
+            )}
             {environments.length > 0 && (
               <Select
                 value={chosen ?? ""}
@@ -314,8 +419,22 @@ function Desk({ client }: { client: StudioClient }) {
             {view === "studio" && (
               <>
                 {studio.runInProgress ? (
-                  <Button size="sm" variant="destructive" onClick={studio.stopRun} title="Stop after the step that is running">
-                    <Square className="h-3 w-3" /> Stop
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={studio.stoppingRun}
+                    onClick={studio.stopRun}
+                    title="Stop the running flow"
+                  >
+                    {studio.stoppingRun ? (
+                      <>
+                        <Spinner className="h-3 w-3" /> Stopping…
+                      </>
+                    ) : (
+                      <>
+                        <Square className="h-3 w-3" /> Stop
+                      </>
+                    )}
                   </Button>
                 ) : (
                   <Button
@@ -332,7 +451,15 @@ function Desk({ client }: { client: StudioClient }) {
                   </Button>
                 )}
                 <Button variant="outline" size="sm" disabled={studio.busy || path === null || studio.isShared} onClick={studio.start} title="Start the app afresh with this flow's setup, and run no steps: to try steps by hand">
-                  <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart app" : "Start app"}
+                  {studio.starting ? (
+                    <>
+                      <Spinner className="h-3 w-3" /> Starting…
+                    </>
+                  ) : (
+                    <>
+                      <RotateCcw className="h-3 w-3" /> {studio.running ? "Restart app" : "Start app"}
+                    </>
+                  )}
                 </Button>
                 <Button
                   variant="outline"
@@ -349,10 +476,21 @@ function Desk({ client }: { client: StudioClient }) {
                 <Separator orientation="vertical" className="mx-1 h-4" />
               </>
             )}
+            {view === "runs" && (
+              <>
+                <RunControls studio={studio} flows={flows} />
+                <Separator orientation="vertical" className="mx-1 h-4" />
+              </>
+            )}
             <Button variant="ghost" size="icon" onClick={() => setDark((d) => !d)} title={dark ? "Light" : "Dark"}>
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
           </div>
+          {activity && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-indigo-500/15">
+              <div className="activity-indeterminate-bar h-full w-1/3 bg-indigo-500" />
+            </div>
+          )}
         </header>
 
         {!studio.online && (
@@ -361,8 +499,6 @@ function Desk({ client }: { client: StudioClient }) {
             still here to copy.
           </div>
         )}
-        {studio.notice && <NoticeBar notice={studio.notice} onClose={studio.dismiss} />}
-        {view === "settings" && workspace.notice && <NoticeBar notice={workspace.notice} onClose={workspace.dismiss} />}
         {/* Only where it matters: flows that share their apps and setup share the app that runs. */}
         {other && view === "studio" && studio.sameSetup === false && (
           <div className="flex shrink-0 items-center gap-3 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
@@ -387,7 +523,7 @@ function Desk({ client }: { client: StudioClient }) {
             onNewEnvironment={() => setAddingEnvironment(true)}
           />
         ) : view === "runs" ? (
-          <HistoryView client={client} studio={studio} flows={flows} onOpenFlow={openFlow} />
+          <HistoryView client={client} studio={studio} history={history} flows={flows} onOpenFlow={openFlow} />
         ) : (
           <main className="flex min-h-0 flex-1 flex-col gap-2 p-3">
             <div className="flex min-h-0 flex-1 gap-2">
@@ -408,7 +544,6 @@ function Desk({ client }: { client: StudioClient }) {
                     recording={recording && studio.running}
                     onRecording={setRecording}
                     onSecretSetup={(name) => {
-                      studio.dismiss();
                       setView("settings");
                       workspace.secret(name);
                     }}
@@ -522,6 +657,7 @@ function Desk({ client }: { client: StudioClient }) {
           }}
         />
       )}
+      <Toaster theme={dark ? "dark" : "light"} position="bottom-right" richColors closeButton />
     </div>
   );
 }
@@ -555,29 +691,6 @@ function Entry({
     >
       {children}
     </Button>
-  );
-}
-
-function NoticeBar({ notice, onClose }: { notice: Notice; onClose: () => void }) {
-  return (
-    <div
-      role="alert"
-      className={cn(
-        // Over the page, so that nothing under the pointer moves as it comes and goes.
-        "fixed top-2 left-1/2 z-50 flex max-h-[50vh] w-[min(44rem,92vw)] -translate-x-1/2 items-start gap-3 overflow-y-auto rounded-lg border bg-popover px-3.5 py-2.5 text-xs shadow-xl",
-        notice.kind === "error" ? "border-rose-500/50 text-rose-800 dark:text-rose-200" : "border-indigo-500/50",
-      )}
-    >
-      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{notice.text}</span>
-      {notice.actions?.map((a) => (
-        <Button key={a.label} size="xs" variant="outline" onClick={a.run}>
-          {a.label}
-        </Button>
-      ))}
-      <Button variant="ghost" size="icon" onClick={onClose} title="Close" className="h-5 w-5 shrink-0">
-        <X className="h-3.5 w-3.5" />
-      </Button>
-    </div>
   );
 }
 

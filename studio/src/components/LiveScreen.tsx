@@ -7,6 +7,7 @@ import type { Studio } from "../useStudio";
 import { forApp } from "./AddStep";
 import { describe } from "./describe";
 import { ElementSteps } from "./ElementSteps";
+import { Spinner, useElapsed } from "./ui/activity";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
@@ -194,7 +195,7 @@ export function LiveScreen({
             {recording ? "Recording" : "Record"}
           </Button>
           <Button variant="ghost" size="icon" disabled={!studio.running} onClick={studio.look} title="Look again">
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={cn("h-3.5 w-3.5", studio.looking && "animate-spin")} />
           </Button>
           {onCollapse && (
             <Button variant="ghost" size="icon" onClick={onCollapse} title="Collapse">
@@ -233,7 +234,13 @@ export function LiveScreen({
           </Button>
         </div>
       )}
-      <div className="min-h-0 flex-1 bg-muted/40 p-3" onClick={() => onSelect(null)}>
+      <div className="relative min-h-0 flex-1 bg-muted/40 p-3" onClick={() => onSelect(null)}>
+        {screen && studio.busy && (
+          <div className="pointer-events-none absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-indigo-500/35 bg-background/90 px-3 py-1 text-xs font-medium text-indigo-700 shadow-md backdrop-blur dark:text-indigo-300">
+            <Spinner className="h-3 w-3 text-indigo-500" />
+            <span>{studio.starting ? "Starting app…" : studio.agentBusy ? "Agent working…" : "Running step…"}</span>
+          </div>
+        )}
         <div ref={room} className="flex h-full w-full items-start justify-center overflow-hidden">
           {screen && scale > 0 ? (
             <div
@@ -305,7 +312,9 @@ export function LiveScreen({
 
 /** In the screen's place, when there is none: why, and what to do. */
 function Waiting({ studio }: { studio: Studio }) {
-  const { session } = studio;
+  const { session, starting } = studio;
+  const waiting = starting || session.state === "running";
+  const elapsed = useElapsed(waiting, starting ? "starting" : session.state);
   const start = (
     <Button size="sm" disabled={studio.path === null || studio.busy} onClick={studio.start}>
       <Play className="h-3 w-3" /> Start the app
@@ -313,21 +322,35 @@ function Waiting({ studio }: { studio: Studio }) {
   );
   return (
     <div className="flex max-h-full max-w-sm flex-col items-center gap-3 overflow-y-auto pt-16 text-center text-xs text-muted-foreground">
-      {session.state === "starting" && <div>Starting the app: its setup, then itself. The log shows how far it is.</div>}
-      {session.state === "running" && <div>Looking at the screen…</div>}
-      {session.state === "none" && (
+      {starting ? (
+        <>
+          <Spinner className="h-5 w-5 text-indigo-500" />
+          <div className="font-medium text-foreground">
+            Starting the app… <span className="font-mono text-muted-foreground tabular-nums">{elapsed}</span>
+          </div>
+          <div>Running its setup, then launching it. Check the log for progress.</div>
+        </>
+      ) : session.state === "running" ? (
+        <>
+          <Spinner className="h-5 w-5 text-indigo-500" />
+          <div className="font-medium text-foreground">
+            Looking at the screen… <span className="font-mono text-muted-foreground tabular-nums">{elapsed}</span>
+          </div>
+        </>
+      ) : null}
+      {!starting && session.state === "none" && (
         <>
           <div>Start the app to see its screen here. It starts with the open flow's setup; none of its steps run.</div>
           {start}
         </>
       )}
-      {session.state === "ended" && (
+      {!starting && session.state === "ended" && (
         <>
           <div>The session was ended outside Studio, by `rehearse test` or `rehearse session stop`.</div>
           {start}
         </>
       )}
-      {session.state === "failed" && (
+      {!starting && session.state === "failed" && (
         <>
           <div className="w-full whitespace-pre-wrap rounded-md border border-rose-500/25 bg-rose-500/10 p-2.5 text-left text-rose-700 dark:text-rose-300">
             <strong>The app did not start.</strong> {session.failure.message}

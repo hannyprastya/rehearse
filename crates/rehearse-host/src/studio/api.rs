@@ -59,6 +59,12 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "session" if is(&Method::POST) => start(&studio, req).await,
         "session" if is(&Method::DELETE) => end(&studio).await,
         "step" if is(&Method::POST) => step(&studio, req).await,
+        "step" if is(&Method::DELETE) => {
+            if let Ok(session) = studio.session() {
+                session.cancel_step();
+            }
+            Ok(json!({}))
+        }
         "runs" if is(&Method::GET) => Ok(studio.bench.past_runs()),
         "runs/one" if is(&Method::GET) => query(&req, "run")
             .and_then(|r| studio.bench.past_run(&r))
@@ -73,6 +79,9 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "ai/agent" if is(&Method::POST) => set_goal(&studio, req).await,
         "ai/agent" if is(&Method::DELETE) => {
             studio.agent.stop();
+            if let Ok(session) = studio.session() {
+                session.cancel_step();
+            }
             Ok(json!({}))
         }
         _ => Err(problem(StatusCode::NOT_FOUND, "Studio has no such request")),
