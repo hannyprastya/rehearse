@@ -654,7 +654,7 @@ An agent uses Rehearse the way a person does, through the same steps, by one of 
 
 | Way in | For | What it gives |
 | --- | --- | --- |
-| The CLI | Agents with a shell | Sessions and every command above, with `--json`, the exit codes, no prompts |
+| The CLI | Agents with a shell | Sessions and every command above, with `--json`, the exit codes, no prompts. A reader that stops early (`rehearse tree --json \| head`) ends a command that only reads or asks there, quietly, with 141, as a program a closed pipe stops; `test`, `guide` and Studio go on to the end, what they would print dropped, so that they put back what they changed |
 | `rehearse mcp` | Agents that use tools | The same, as MCP tools, with the session held by the server |
 | The skill | Any agent that reads instructions | `skills/rehearse/SKILL.md`: the loop of exploring, saving, running and fixing a flow, command by command |
 

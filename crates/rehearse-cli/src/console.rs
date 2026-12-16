@@ -36,35 +36,35 @@ fn mark(s: StepStatus) -> &'static str {
 impl Sink for Console {
     fn event(&mut self, e: &Event) -> std::io::Result<()> {
         if self.json {
-            println!("{}", serde_json::to_string(e)?);
+            outln!("{}", serde_json::to_string(e)?);
             return Ok(());
         }
         match e {
             Event::RunStarted { environment, plan, .. } => {
                 if let Some(p) = plan {
-                    println!("{}plan: {p}", self.prefix);
+                    outln!("{}plan: {p}", self.prefix);
                 }
                 if let Some(e) = environment {
-                    println!("{}environment: {e}", self.prefix);
+                    outln!("{}environment: {e}", self.prefix);
                 }
             }
             Event::FlowStarted { name, file, attempt, .. } => {
                 self.attempt = *attempt;
                 if *attempt > 1 {
-                    println!("{}  => running it again from a fresh start: try {attempt}", self.prefix);
+                    outln!("{}  => running it again from a fresh start: try {attempt}", self.prefix);
                 } else {
-                    println!("\n{}{name}  ({file})", self.prefix);
+                    outln!("\n{}{name}  ({file})", self.prefix);
                 }
             }
-            Event::SetupFinished { failure: Some(f), .. } => println!("{}  setup failed: {}", self.prefix, f.message),
+            Event::SetupFinished { failure: Some(f), .. } => outln!("{}  setup failed: {}", self.prefix, f.message),
             Event::StepFinished { step, verb, status, duration_ms, unsettled, failure, .. } => {
                 let num: Vec<String> = step.iter().map(ToString::to_string).collect();
                 let moving = if *unsettled { "  (screen still moving)" } else { "" };
-                println!("{}  {} {:>6} {verb}  {}ms{moving}", self.prefix, mark(*status), num.join("."), duration_ms);
+                outln!("{}  {} {:>6} {verb}  {}ms{moving}", self.prefix, mark(*status), num.join("."), duration_ms);
                 if let Some(f) = failure {
-                    println!("{}         {}: {}", self.prefix, f.code, f.message);
+                    outln!("{}         {}: {}", self.prefix, f.code, f.message);
                     for n in &f.nearest {
-                        println!("{}         nearest: {n}", self.prefix);
+                        outln!("{}         nearest: {n}", self.prefix);
                     }
                 }
             }
@@ -77,16 +77,16 @@ impl Sink for Console {
                     FlowStatus::Error => "could not start",
                 };
                 match (status, self.attempt) {
-                    (FlowStatus::Passed, n) if n > 1 => println!("{}  => passed on try {n}: flaky", self.prefix),
-                    _ => println!("{}  => {word}", self.prefix),
+                    (FlowStatus::Passed, n) if n > 1 => outln!("{}  => passed on try {n}: flaky", self.prefix),
+                    _ => outln!("{}  => {word}", self.prefix),
                 }
                 if let (FlowStatus::Error, Some(f)) = (status, failure) {
-                    println!("{}     {}: {}", self.prefix, f.code, f.message);
+                    outln!("{}     {}: {}", self.prefix, f.code, f.message);
                 }
             }
             Event::RunFinished { passed, failed, duration_ms, flaky } => {
                 let flaky = if *flaky > 0 { format!(" ({flaky} flaky)") } else { String::new() };
-                println!(
+                outln!(
                     "\n{}{passed} passed{flaky}, {failed} failed, in {:.1}s",
                     self.prefix,
                     *duration_ms as f64 / 1000.0
