@@ -17,6 +17,7 @@ hyper-util.workspace = true
 rehearse-core.workspace = true
 rehearse-flow.workspace = true
 rehearse-ports.workspace = true
+rehearse-process.workspace = true
 rehearse-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true

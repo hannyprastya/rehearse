@@ -53,7 +53,7 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | --- | --- | --- |
 | `rehearse-protocol` | What crosses the socket to a driver in an app: messages, elements, abilities, error codes. Data only, no I/O. Its `vectors/` are the examples both languages test against | — |
 | `rehearse-flow` | What a person writes: flows, the workspace, selectors, the list of steps and each step's arguments. Reads YAML and validates. No I/O beyond the text it is given | — |
-| `rehearse-process` | Starting programs with no shell between, finding them as a flow names them, and ending them with everything they started | — |
+| `rehearse-process` | Starting programs with no shell between, finding them as a flow names them, and ending them with everything they started; on Windows, named pipes only their user may open | — |
 | `rehearse-ports` | The contracts: `Driver`, `Hub`, `Device`, `Sink`; the events; fakes of each for tests; and the suite every driver must pass | protocol, flow |
 | `rehearse-core` | The engine: a run's lifecycle, the step pipeline, matching selectors, waiting, variables, setup commands | ports, flow, protocol, process |
 | `rehearse-remote` | Adapter. The socket that drivers in apps dial, the JSON-RPC over it, and a `Driver` that stands for each connected app | ports, protocol |
@@ -61,7 +61,7 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | `rehearse-platform-android` | Adapter. An `adb` device as a `Device` (installing, clearing, permissions, starting with the run's settings, opening ports, its log, its animations off and back, its screen lock), what it changes written to disk first so a killed run can be put back (`undo.rs`); its users, for a flow of several people, and the lock screen between them (`people.rs`); and, in `system.rs`, UIAutomator as its outside `Driver` | ports, flow, protocol, process |
 | `rehearse-platform-ios` | Adapter. A booted iOS simulator as a `Device`, through `xcrun simctl` (installing, clearing, permissions, starting with the run's settings in its environment, its output, dark mode, its place, video), with what it changes written to disk first (`changes.rs`) | ports, flow, protocol, process |
 | `rehearse-results` | Adapter. `Sink`s that turn the core's events into `run.json`, `events.jsonl`, `junit.xml`, `report.html` and failure bundles; and past runs read back from them (`history.rs`) | ports, protocol |
-| `rehearse-host` | Client. The session host: a session served on a local socket only its user can open, the client that reaches it, and the `session.json` files that let commands find it. In `studio/`, Studio's server: the page, and what it may ask, over HTTP on this machine; the binary hands it a `Bench` (flow files, devices, past runs) | core, flow, ports, protocol |
+| `rehearse-host` | Client. The session host: a session served on a local socket only its user can open, the client that reaches it, and the `session.json` files that let commands find it. In `studio/`, Studio's server: the page, and what it may ask, over HTTP on this machine; the binary hands it a `Bench` (flow files, devices, past runs) | core, flow, ports, process, protocol |
 | `rehearse-mcp` | Client. The MCP server over stdio: its tools, each a call into a session or a run; the binary hands it a `Workbench` (flows, devices, sinks) | core, flow, ports, protocol |
 | `rehearse-cli` | The `rehearse` binary: reads the command, builds the core with its adapters, prints | everything |
 | `rehearse-fake-app` | For tests, never shipped: a program that reads its launch settings and dials in exactly as an app with the driver does, serving the contract app, and can crash, hang or speak another version on cue | protocol, ports |
@@ -372,7 +372,7 @@ Left out, on purpose:
 3. *The example's flows*, on this desktop and an Android emulator: few, slow, and the proof that the pieces meet.
 
 **Code.**
-- `unsafe` is denied everywhere by the workspace's lints. Code that must call the operating system directly allows it in one module, saying why at each use: today in `rehearse-process`: one call that stops Windows passing a caller's pipes to a session host it starts, and the few that find an app's window and resize it for the `window` step.
+- `unsafe` is denied everywhere by the workspace's lints. Code that must call the operating system directly allows it in one module, saying why at each use: today in `rehearse-process`: one call that stops Windows passing a caller's pipes to a session host it starts, the few that find an app's window and resize it for the `window` step, and those that make the session host's pipe with an access list naming only its user and the system.
 - Public items are few: a crate's `lib.rs` re-exports what it offers, and the rest is private. What is not public can be changed freely.
 - Formatting and lints are the workspace's, and warnings fail `cargo xtask check`.
 - Dependencies are added with care: each is code to audit and a licence to check. Their versions are named once, in the root `Cargo.toml`; `Cargo.lock` is committed.
@@ -384,7 +384,7 @@ Left out, on purpose:
 - *Secrets* are masked in one place: the bus, before any subscriber sees an event. A sink cannot forget to.
 - *The run's token* is made and compared in one place, `rehearse-remote`'s hub, in constant time.
 - *Whether a step may start a program* is one stage of the step pipeline, before the verb, reading `RunOptions::allow_commands`; `rehearse-mcp` sets it from `--allow-commands`, and refuses flows written in a call that would start one. No verb checks for itself.
-- *The host's socket* is made in one place per OS, `rehearse-host`'s `endpoint.rs`: on Unix inside a folder created with its permissions, never given them after.
+- *The host's socket* is made in one place per OS, `rehearse-host`'s `endpoint.rs`: on Unix inside a folder created with its permissions, never given them after; on Windows with an access list naming only its user and the system (`rehearse-process`'s `pipe.rs`), on every instance.
 
 **Changes.**
 - A change touches one crate where it can. A change to a contract (a port, the protocol, the flow format) is its own pull request, with the reason written down.

@@ -392,7 +392,10 @@ impl Studio {
         let opened = self.bench.open(path, text, self.feed.sink()).await?;
         let (session, results) = (opened.session, opened.results);
         // So `rehearse tree` and `do` reach it, and `rehearse test` ends it first, as any session.
-        let hosted = crate::host(session.clone(), &crate::new_id(), path.to_string(), &results, NO_IDLE).await;
+        let hosted = match crate::new_id() {
+            Ok(id) => crate::host(session.clone(), &id, path.to_string(), &results, NO_IDLE).await,
+            Err(e) => Err(e),
+        };
         if let Err(e) = hosted {
             session.stop().await;
             let why = format!("writing {} in {}: {e}", crate::SessionFile::NAME, results.display());

@@ -121,11 +121,12 @@ pub async fn host(
     Ok(serving)
 }
 
-/// A name for a session, unlike any other running.
-pub fn new_id() -> String {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let mixed = (nanos as u64) ^ (u64::from(std::process::id()) << 32);
-    format!("{:08x}", (mixed ^ (mixed >> 29)) as u32)
+/// A name for a session: 128 random bits in hex, so nobody can guess it and
+/// take its pipe or socket first.
+pub fn new_id() -> std::io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(format!("no randomness for a session's id: {e}")))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 async fn answer(session: &Session, req: Request) -> (Answer, bool) {

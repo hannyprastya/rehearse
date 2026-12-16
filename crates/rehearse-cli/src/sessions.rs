@@ -204,7 +204,10 @@ async fn start(a: StartArgs) -> ExitCode {
         Ok(r) => r,
         Err(e) => return bad(e),
     };
-    let id = rehearse_host::new_id();
+    let id = match rehearse_host::new_id() {
+        Ok(id) => id,
+        Err(e) => return bad(e),
+    };
     let mut args: Vec<String> = vec!["session-host".into(), a.flow.to_string_lossy().into()];
     args.extend(["--id".into(), id.clone(), "--results".into(), dir.to_string_lossy().into()]);
     if let Some(w) = &a.common.workspace {
