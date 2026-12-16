@@ -524,6 +524,29 @@ impl Bench for Desk {
         found.into_iter().map(|p| Found { path: p.file, plan: p.plan, line: p.line, message: p.message }).collect()
     }
 
+    /// What `rehearse test --watch` would watch for this run: its flows, the steps files they
+    /// call, and the workspace's file.
+    fn used_files(&self, what: &ToRun) -> Vec<PathBuf> {
+        let (ws, files) = match what {
+            ToRun::Flows(paths) if paths.is_empty() => {
+                let ws = self.ws();
+                let files = find::flow_files(&[], &ws, &self.base).unwrap_or_default();
+                (ws, files)
+            }
+            ToRun::Flows(paths) => (self.ws(), paths.iter().filter_map(|p| flow_file(&self.base, p).ok()).collect()),
+            ToRun::Plan(plan) => match self.planned(plan) {
+                Ok(ws) => {
+                    let files = find::flow_files(&[], &ws, &self.base).unwrap_or_default();
+                    (ws, files)
+                }
+                Err(_) => (self.ws(), Vec::new()),
+            },
+        };
+        let mut used = prep::used_files(&files, &ws, &self.base);
+        used.push(self.file.clone());
+        used
+    }
+
     fn write_workspace(&self, file: &str, text: &str) -> Result<(), String> {
         let (path, _) = self.workspace_path(file)?;
         if let Some(p) = self.faults(file, text).first() {
@@ -919,6 +942,31 @@ mod tests {
         assert_eq!(c[0].line, typed[0].line, "the line the editor marks for the same flow");
         assert!(found.iter().any(|f| f.plan.as_deref() == Some("smoke") && f.path.is_none()), "{found:?}");
         assert!(of("flows/sign-in.yaml").is_empty(), "the steps file itself is fine");
+    }
+
+    #[test]
+    fn a_run_uses_its_flows_the_steps_files_they_call_and_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = desk_in(dir.path(), "flows: [flows/*.yaml]\n");
+        desk.write("flows/a.yaml", "name: a\napp: { web: http://x }\nsteps:\n  - flow: flows/in.yaml\n").unwrap();
+        desk.write("flows/b.yaml", "name: b\napp: { web: http://x }\nsteps:\n  - tap: { id: b }\n").unwrap();
+        desk.write("flows/in.yaml", "name: sign in\nsteps:\n  - flow: flows/deeper.yaml\n").unwrap();
+        desk.write("flows/deeper.yaml", "name: deeper\nsteps:\n  - tap: { id: a }\n").unwrap();
+        let names = |what: ToRun| {
+            let mut n: Vec<String> = desk
+                .used_files(&what)
+                .iter()
+                .map(|p| p.strip_prefix(dir.path()).unwrap().to_string_lossy().replace('\\', "/"))
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(
+            names(ToRun::Flows(vec!["flows/a.yaml".into()])),
+            ["flows/a.yaml", "flows/deeper.yaml", "flows/in.yaml", "rehearse.yaml"],
+            "not flows/b.yaml, which the run doesn't read"
+        );
+        assert!(names(ToRun::Flows(Vec::new())).contains(&"flows/b.yaml".to_string()), "every flow");
     }
 
     #[test]

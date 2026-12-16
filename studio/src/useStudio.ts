@@ -649,6 +649,19 @@ export function useStudio(client: StudioClient) {
     [client, rearrange, refreshInfo, fail],
   );
 
+  /** Runs the last run again when a file it uses is saved, or stops doing so. */
+  const setRunAgain = useCallback(
+    async (on: boolean) => {
+      try {
+        await client.runAgain(on);
+        await refreshInfo();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [client, refreshInfo, fail],
+  );
+
   const runFlows = useCallback(
     async (paths: string[], choices?: RunChoices) => {
       setBatch({ running: true, flows: [], total: paths.length, guide: choices?.guide !== undefined });
@@ -900,6 +913,9 @@ export function useStudio(client: StudioClient) {
     /** What Check all found; null until it is first used. */
     found,
     checkAll,
+    /** Whether the last run starts again when a file it uses is saved. */
+    runAgain: info?.runAgain ?? false,
+    setRunAgain: (on: boolean) => void setRunAgain(on),
     goTo,
     goToLine,
     session,

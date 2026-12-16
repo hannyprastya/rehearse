@@ -9,6 +9,7 @@
 //! so `http.rs` lets in only Studio's own page: it must hold the run's token,
 //! name this address as its `Host`, and come from this `Origin`.
 
+mod again;
 mod agent;
 mod api;
 mod feed;
@@ -84,6 +85,11 @@ pub trait Bench: Send + Sync {
     /// What `rehearse check` finds in every flow, steps file and plan of the workspace, each
     /// problem with its file and line where it has them.
     fn check_all(&self) -> Vec<Found> {
+        Vec::new()
+    }
+    /// The files a run reads, for running it again when one is saved: its flows, the steps
+    /// files they call, the workspace's file. None when they can't be told.
+    fn used_files(&self, _what: &ToRun) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
     /// Writes one, and goes by it from then on. Refuses a text that can't be read.
@@ -298,6 +304,8 @@ struct Studio {
     agent: agent::Agent,
     /// Flows being run, and what stops them.
     running: std::sync::Mutex<Option<watch::Sender<bool>>>,
+    /// Run again on save: whether, and what.
+    again: std::sync::Mutex<again::Again>,
     token: String,
     /// `127.0.0.1:<port>`, as the page's requests name it.
     host: String,
@@ -353,6 +361,7 @@ impl Studio {
             *running = Some(stop);
             cancel
         };
+        self.remember_run(&what, &choices);
         let studio = self.clone();
         tokio::spawn(async move {
             let _one = studio.changing.lock().await;
@@ -441,6 +450,7 @@ impl Server {
             feed: Feed::new(),
             agent: agent::Agent::default(),
             running: Default::default(),
+            again: Default::default(),
             token: bytes.iter().map(|b| format!("{b:02x}")).collect(),
             host: listener.local_addr()?.to_string(),
         };
@@ -456,6 +466,7 @@ impl Server {
     /// `flow` is a flow file to start with: its session starts at once.
     pub async fn serve(self, flow: Option<String>, stop: impl Future<Output = ()>) {
         let Server { listener, studio } = self;
+        let watching = tokio::spawn(again::watch(studio.clone()));
         if let Some(path) = flow {
             let studio = studio.clone();
             tokio::spawn(async move {
@@ -475,6 +486,7 @@ impl Server {
                 }
             }
         }
+        watching.abort();
         studio.stop_run();
         // A session still starting is let start, so that ending it puts back what it changed.
         let _one = studio.changing.lock().await;

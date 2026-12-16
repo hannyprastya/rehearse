@@ -99,6 +99,8 @@ export interface StudioInfo {
   shared: string[];
   /** Several flows are being run. */
   running: boolean;
+  /** Whether the last run starts again when a file it uses is saved. */
+  runAgain?: boolean;
   environments: Environments;
   /** The workspace's plans, as `rehearse test --plan` runs them. */
   plans?: Plan[];

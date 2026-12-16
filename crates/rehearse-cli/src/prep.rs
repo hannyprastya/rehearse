@@ -258,6 +258,29 @@ fn read_flow_found(shown: &str, text: &str, ws: &Workspace, base: &Path) -> Resu
     if problems.is_empty() { Ok(FlowSource { file: shown.to_string(), flow }) } else { Err(problems) }
 }
 
+/// The files these flows read: themselves, and the steps files they call at any depth, each once.
+/// A file that can't be read is among them all the same: saving it is a change too.
+pub fn used_files(files: &[PathBuf], ws: &Workspace, base: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut todo: Vec<PathBuf> = files.to_vec();
+    while let Some(f) = todo.pop() {
+        if out.contains(&f) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let called = if StepsFile::is_steps_file(&text) {
+            StepsFile::from_yaml(&text).map(|s| files_called(&s.steps)).unwrap_or_default()
+        } else {
+            rehearse_flow::Flow::from_yaml_in(&text, ws)
+                .map(|flow| files_called(&flow.steps).into_iter().chain(files_called(&flow.teardown)).collect())
+                .unwrap_or_default()
+        };
+        out.push(f);
+        todo.extend(called.into_iter().map(|c| base.join(c)));
+    }
+    out
+}
+
 /// The problems with the steps files a flow calls.
 pub fn calls(shown: &str, flow: &rehearse_flow::Flow, base: &Path) -> Vec<String> {
     let mut called = files_called(&flow.steps);
