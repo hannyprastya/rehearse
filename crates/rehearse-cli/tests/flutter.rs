@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! `rehearse` driving a real Flutter app: the example in
-//! `packages/rehearse_driver/example`, built for this desktop with the Dart
+//! `packages/flutter_driver/example`, built for this desktop with the Dart
 //! driver in it. These need Flutter, so they are ignored by `cargo test`;
 //! `cargo xtask driver` builds the app and runs them.
 
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn example() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/rehearse_driver/example").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/flutter_driver/example").canonicalize().unwrap()
 }
 
 /// The example's build for this desktop, as the flows name it.

@@ -2,6 +2,8 @@
 
 Lets [Rehearse](../../README.md) drive a Flutter app through flows written in YAML. It goes into the app's test build only, from an entry point of its own, so release builds never carry it.
 
+In the Rehearse repository it lives in `packages/flutter_driver/`, as the driver that goes inside a Flutter app. It is not Flutter's own `flutter_driver` package, and needs nothing from it.
+
 ## Use
 
 Add it to the app. It is not published, so point at a copy of this repo:
@@ -9,7 +11,7 @@ Add it to the app. It is not published, so point at a copy of this repo:
 ```yaml
 dependencies:
   rehearse_driver:
-    path: ../rehearse/packages/rehearse_driver
+    path: ../rehearse/packages/flutter_driver
 ```
 
 Give the test build its own entry, beside `main.dart`:

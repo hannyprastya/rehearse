@@ -4,7 +4,7 @@
 # then `rehearse_driver` on pub.dev, the same version.
 #
 # The tag's version must be the workspace's (Cargo.toml) and the driver's
-# (packages/rehearse_driver/pubspec.yaml), and the driver must be publishable
+# (packages/flutter_driver/pubspec.yaml), and the driver must be publishable
 # (no `publish_to: none`). Signing runs only when its secrets are set:
 #   Windows  WINDOWS_CERTIFICATE (a base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
 #   macOS    APPLE_CERTIFICATE (a base64 .p12), APPLE_CERTIFICATE_PASSWORD,
@@ -37,13 +37,13 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME#v}"
           cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          driver=$(sed -n 's/^version: *//p' packages/rehearse_driver/pubspec.yaml)
+          driver=$(sed -n 's/^version: *//p' packages/flutter_driver/pubspec.yaml)
           echo "tag $tag, Cargo.toml $cargo, rehearse_driver $driver"
           if [ "$tag" != "$cargo" ] || [ "$tag" != "$driver" ]; then
             echo "::error::the tag, Cargo.toml and the driver's pubspec.yaml must give one version"; exit 1
           fi
-          if grep -q '^publish_to: *none' packages/rehearse_driver/pubspec.yaml; then
-            echo "::error::packages/rehearse_driver/pubspec.yaml has publish_to: none; remove it to release"; exit 1
+          if grep -q '^publish_to: *none' packages/flutter_driver/pubspec.yaml; then
+            echo "::error::packages/flutter_driver/pubspec.yaml has publish_to: none; remove it to release"; exit 1
           fi
           echo "version=$tag" >> "$GITHUB_OUTPUT"
 
@@ -160,4 +160,4 @@ jobs:
       id-token: write
     uses: dart-lang/setup-dart/.github/workflows/publish.yml@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
     with:
-      working-directory: packages/rehearse_driver
+      working-directory: packages/flutter_driver

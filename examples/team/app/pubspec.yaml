@@ -12,7 +12,7 @@ dependencies:
   material_ui: ^1.13.0
   # Only the test builds' entries (lib/*_rehearse.dart) use it.
   rehearse_driver:
-    path: ../../../packages/rehearse_driver
+    path: ../../../packages/flutter_driver
 
 dev_dependencies:
   flutter_lints: ^6.0.0

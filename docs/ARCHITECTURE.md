@@ -67,7 +67,7 @@ Flat under `crates/`, each named `rehearse-…`, each one job:
 | `rehearse-fake-app` | For tests, never shipped: a program that reads its launch settings and dials in exactly as an app with the driver does, serving the contract app, and can crash, hang or speak another version on cue | protocol, ports |
 | `xtask` | The repo's own chores, in Rust so they run the same on every OS: `cargo xtask check`, `deps`, `driver` and `studio` | — |
 
-Outside `crates/`, the Dart driver `packages/rehearse_driver` (see The Driver in the App).
+Outside `crates/`, the Dart driver `packages/flutter_driver` (see The Driver in the App).
 
 The "Depends on" column is `ALLOWED` in `xtask/src/main.rs`; `cargo xtask deps` fails when the code and that table disagree. New crates follow the same names: `rehearse-platform-<name>` for a platform, `rehearse-<client>` for a client.
 
@@ -84,7 +84,7 @@ rustfmt.toml, clippy.toml     # formatting, and test code's leave to unwrap
 crates/                       # as the table above
 xtask/
 packages/
-  rehearse_driver/            # the Dart driver (MPL-2.0)
+  flutter_driver/             # the Dart package rehearse_driver, inside a Flutter app (MPL-2.0)
     lib/rehearse_driver.dart  #   the one public library
     lib/src/                  #   see The Driver in the App
     android/                  #   its Android part (Kotlin)
@@ -293,7 +293,7 @@ That is the pattern (a step is a command object; the list is the registry). The 
 
 ## The Driver in the App
 
-`packages/rehearse_driver` mirrors the same ideas at a smaller size. It depends on Flutter's widgets layer and nothing else, Material included:
+`packages/flutter_driver` mirrors the same ideas at a smaller size. It depends on Flutter's widgets layer and nothing else, Material included:
 
 ```
 lib/rehearse_driver.dart      # the public library: RehearseDriver.run, RehearseDriver.network, and nothing else
@@ -400,7 +400,7 @@ Left out, on purpose:
 
 **An action a driver must perform** (a step needs something no existing action does).
 1. `rehearse-protocol`: the action, and a vector for it.
-2. `packages/rehearse_driver/lib/src/protocol.dart`: the action as a class of the sealed `Action`; the build then fails until `Surface.act` in `surface.dart` carries it out, with a test in `test/surface_test.dart`.
+2. `packages/flutter_driver/lib/src/protocol.dart`: the action as a class of the sealed `Action`; the build then fails until `Surface.act` in `surface.dart` carries it out, with a test in `test/surface_test.dart`.
 3. The same in each outside driver that can do it. Those that can't don't claim it, and the step is `unsupported` there.
 4. A case in the shared suite.
 

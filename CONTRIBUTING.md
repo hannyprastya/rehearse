@@ -6,4 +6,4 @@ Before you open a pull request, run `cargo xtask check`: formatting, the depende
 
 ## Licence of contributions
 
-By contributing, you agree that your contribution is licensed under the licence of the files it changes: AGPL-3.0 outside `packages/`, MPL-2.0 for `packages/rehearse_driver`. Only send work you wrote or have the right to submit. You keep the copyright to it.
+By contributing, you agree that your contribution is licensed under the licence of the files it changes: AGPL-3.0 outside `packages/`, MPL-2.0 for `packages/flutter_driver`. Only send work you wrote or have the right to submit. You keep the copyright to it.

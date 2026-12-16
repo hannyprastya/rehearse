@@ -1,6 +1,6 @@
 # Protocol vectors
 
-Each file is one example of something that crosses the socket. Both ends test against every file here: the Rust crates (`tests/vectors.rs`) and the Dart driver (`packages/rehearse_driver/test/vectors_test.dart`).
+Each file is one example of something that crosses the socket. Both ends test against every file here: the Rust crates (`tests/vectors.rs`) and the Dart driver (`packages/flutter_driver/test/vectors_test.dart`).
 
 ```json
 { "about": "what it shows", "type": "<type>", "json": { … } }
