@@ -566,3 +566,36 @@ fn check_finds_a_variable_one_environment_forgot_and_a_name_written_twice() {
     let o = ws.rehearse(&["check"]);
     assert!(text(&o).contains("`stg` is in both rehearse.yaml and rehearse.stg.yaml"), "{}", text(&o));
 }
+
+/// A program `rehearse` starts that leaves a server behind (adb, finding no
+/// server running) must not hold `rehearse`'s own output: whoever reads it to
+/// its end (a test's `.output()`, a shell's `| grep`) would wait for the server.
+/// An adb server of the test's own, on a port of its own, so the machine's is left alone.
+#[test]
+fn a_server_a_run_starts_does_not_hold_its_output() {
+    let Some(adb) = rehearse_platform_android::Adb::find() else {
+        eprintln!("note: no adb here, so a server left behind was not tried");
+        return;
+    };
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rehearse"))
+        .arg("devices")
+        .env("ANDROID_ADB_SERVER_PORT", &port)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut out, &mut text);
+        let _ = tx.send(text);
+    });
+    let ended = rx.recv_timeout(std::time::Duration::from_secs(60));
+    let _ = child.wait();
+    // The server the run started, put away.
+    let _ = Command::new(adb.program()).args(["-P", &port, "kill-server"]).output();
+    assert!(ended.is_ok(), "`rehearse devices` ended, but its output stayed open while its adb server ran");
+}

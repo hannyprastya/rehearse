@@ -83,6 +83,11 @@ impl Adb {
         Self { program }
     }
 
+    /// Where the program is.
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
     /// `adb` from the Android SDK: `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, the
     /// SDK's usual place for this OS, else the PATH.
     pub fn find() -> Option<Self> {

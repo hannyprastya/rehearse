@@ -5,6 +5,23 @@ use std::fs::File;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+/// Keeps this process's standard input, output and error to itself: a program
+/// it starts gets them only where it is handed them (Rust's `Stdio::inherit`
+/// gives the child copies of its own), never as stray handles.
+///
+/// On Windows a process's standard handles are inheritable whenever its
+/// caller passed them in as pipes, and every program it starts inherits every
+/// inheritable handle. One that leaves a server behind (adb, finding none
+/// running) would then hold this process's output open for as long as the
+/// server runs, and whoever reads that output to its end (a shell's `| grep`,
+/// a test's `.output()`, a CI step) would wait for it. Called first thing by
+/// the `rehearse` binary. Nothing to do elsewhere: a child's standard streams
+/// are its own, and Rust opens every other descriptor close-on-exec.
+pub fn keep_standard_handles() {
+    #[cfg(windows)]
+    windows::keep_standard_handles();
+}
+
 /// Starts `program` in the background, its input empty and its output into
 /// `log`, in a process group of its own, and out of the caller's job where
 /// Windows allows it, so closing the caller's shell doesn't end it.
