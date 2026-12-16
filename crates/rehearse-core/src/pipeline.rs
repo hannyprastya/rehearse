@@ -432,18 +432,25 @@ impl FlowRun<'_> {
         want: Want,
         timeout: Duration,
     ) -> Result<Option<Element>, Failure> {
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
         if let Some(r) = &sel.reference {
             return self.wait_for_ref(app, r, want, deadline).await;
         }
         let sel = self.resolve_selector(sel)?;
         let (texts, locale) = self.match_cx(app);
         let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
+        let mut checked = Instant::now();
         loop {
             if self.opts.cancelled() {
                 return Err(fail(ErrorCode::Internal, "the run was stopped"));
             }
             let tree = self.tree(app).await?;
+            // While part of the driver starts, what it will see isn't there yet: that time isn't the step's.
+            let now = Instant::now();
+            if self.driver(app).is_ok_and(|d| d.starting()) {
+                deadline += now - checked;
+            }
+            checked = now;
             let shown = select::find(&tree, &sel, cx, false).map_err(|e| fail(ErrorCode::BadFlow, e.0))?;
             match want {
                 Want::Any if !shown.is_empty() => return Ok(shown.first().map(|e| (*e).clone())),

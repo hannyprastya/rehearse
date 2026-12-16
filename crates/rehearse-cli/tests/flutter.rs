@@ -231,7 +231,8 @@ fn ios_the_example_flows_pass_and_the_simulator_is_put_back() {
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(&example(), &["test", "--platform", "ios", "flows/ios", "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("1 passed, 0 failed"), "{}", text(&o));
+    // The device's flow, then the system's alert and the web view, through the outside driver.
+    assert!(text(&o).contains("3 passed, 0 failed"), "{}", text(&o));
     let video = std::fs::read(only_run(out.path()).join("01-a-simulator-darkened-and-moved-and-the-a/video.mp4"));
     assert_eq!(&video.unwrap()[4..8], b"ftyp", "an MP4");
     // Nothing is left to put back: the flow itself saw that it started out light.
@@ -241,6 +242,11 @@ fn ios_the_example_flows_pass_and_the_simulator_is_put_back() {
         .flatten()
         .any(|e| e.path().extension().is_some_and(|x| x == "simulator"));
     assert!(!left, "no record left");
+    // The runner ended with its flows, and xcodebuild with it.
+    let runner = std::process::Command::new("pgrep")
+        .args(["-f", "xctestrun.*RehearseRunner|RehearseRunner.*xctestrun"])
+        .output();
+    assert!(!runner.unwrap().status.success(), "no runner left running");
 }
 
 #[cfg(windows)]

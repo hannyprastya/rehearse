@@ -9,7 +9,7 @@
 # `flows/android/` holds flows only Android can run, since they answer the
 # system's own screens: `rehearse test --platform android flows/android`.
 #
-# `flows/ios/` holds what only a simulator does:
+# `flows/ios/` holds what only a simulator does, the system's alert among it:
 # `rehearse test --platform ios flows/ios`.
 #
 # `flows/web/` holds what only the web does: `rehearse test --platform web flows/web`.

@@ -5,7 +5,8 @@
 // app's backend, a shortcut). The backend is a small server the app starts
 // on this machine, so going offline has something real to cut off. On
 // Android, two buttons make the system show its own screens over the app:
-// the camera permission's dialog, and the prompt for the device's PIN.
+// the camera permission's dialog, and the prompt for the device's PIN; on
+// iOS, one asks for the microphone.
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/foundation.dart';
@@ -253,21 +254,37 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                 ),
-              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              // Phones: the system's own prompts, which `system:` steps answer, and a web view.
+              if (!kIsWeb &&
+                  (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Wrap(
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Semantics(
-                        identifier: 'askCamera',
-                        child: OutlinedButton(onPressed: () => ask('camera', 'camera'), child: const Text('Camera')),
-                      ),
-                      Semantics(
-                        identifier: 'approve',
-                        child: OutlinedButton(onPressed: () => ask('confirm', 'request'), child: const Text('Approve')),
-                      ),
+                      if (defaultTargetPlatform == TargetPlatform.android) ...[
+                        Semantics(
+                          identifier: 'askCamera',
+                          child: OutlinedButton(onPressed: () => ask('camera', 'camera'), child: const Text('Camera')),
+                        ),
+                        Semantics(
+                          identifier: 'approve',
+                          child: OutlinedButton(
+                            onPressed: () => ask('confirm', 'request'),
+                            child: const Text('Approve'),
+                          ),
+                        ),
+                      ],
+                      // A simulator has no camera: its microphone asks as a camera would.
+                      if (defaultTargetPlatform == TargetPlatform.iOS)
+                        Semantics(
+                          identifier: 'askMicrophone',
+                          child: OutlinedButton(
+                            onPressed: () => ask('microphone', 'microphone'),
+                            child: const Text('Microphone'),
+                          ),
+                        ),
                       if (deviceState != null) Semantics(identifier: 'deviceState', child: Text(deviceState!)),
                       Semantics(
                         identifier: 'openWeb',

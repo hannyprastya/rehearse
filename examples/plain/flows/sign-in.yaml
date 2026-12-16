@@ -1,10 +1,12 @@
-# The same flow on a plain Win32 app and a plain Android app, neither with
-# anything of Rehearse inside: the platform's accessibility reads them, and
-# the steps find the PIN field by its role (the first) and the rest by their words.
+# The same flow on a plain Win32 app, a plain Android app and a plain SwiftUI
+# app, none with anything of Rehearse inside: the platform's accessibility
+# reads them, and the steps find the PIN field by its role (the first) and
+# the rest by their words.
 name: a plain app signs in, driven from outside
 app:
   windows: ../../target/debug/plain-windows.exe
   android: { apk: android/app/build/outputs/apk/debug/app-debug.apk, package: dev.rehearse.examples.plain }
+  ios: { app: ios/build/Plain.app, bundle: dev.rehearse.examples.plain }
   driver: outside
 steps:
   - setText: { role: textField, index: 0, to: "0000" }
@@ -14,7 +16,8 @@ steps:
   - tap: { text: Sign in, role: button }
   - see: { text: Welcome back }
   - notSee: { text: Wrong PIN }
-  # Android, through its helper on the device: a real double tap, and typing in any language.
+  # Android, through its helper on the device, and iOS, through XCUITest: a
+  # real double tap, and typing in any language.
   - doubleTap: { text: Double-tap to wave }
     when: { platform: android }
   - see: { text: Waved }
@@ -23,3 +26,11 @@ steps:
     when: { platform: android }
   - see: { text: "Hello, Zoë 日本" }
     when: { platform: android }
+  - doubleTap: { text: Double-tap to wave }
+    when: { platform: ios }
+  - see: { text: Waved }
+    when: { platform: ios }
+  - setText: { id: name, to: "Zoë 日本" }
+    when: { platform: ios }
+  - see: { text: "Hello, Zoë 日本" }
+    when: { platform: ios }

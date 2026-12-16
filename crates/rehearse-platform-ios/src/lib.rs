@@ -9,7 +9,7 @@
 //! `simctl` is Apple's and comes with Xcode, so there are simulators only on
 //! a Mac: elsewhere [`Simulator::booted`] finds none.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
@@ -17,12 +17,14 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use rehearse_flow::steps::Place;
 use rehearse_flow::{AppDriver, AppSpec, IosBuild, Permission};
-use rehearse_ports::{Device, DeviceError, DeviceStep, Launch, Recording, Running};
+use rehearse_ports::{Device, DeviceError, DeviceStep, Driver, Launch, Recording, Running};
 use rehearse_protocol::launch;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Child;
 
 mod changes;
+mod runner;
+mod system;
 
 use changes::Changes;
 
@@ -144,13 +146,15 @@ pub struct Simulator {
     name: String,
     /// The builds installed by this run, by bundle, with when they were made: a changed build is installed again.
     installed: Mutex<BTreeMap<String, Option<SystemTime>>>,
+    /// The apps this run started, by bundle: the outside driver reads those in front.
+    launched: Arc<Mutex<BTreeSet<String>>>,
     changes: Changes,
 }
 
 impl Simulator {
     pub fn new(found: Booted) -> Self {
         let changes = Changes::new(&found.udid);
-        Self { udid: found.udid, name: found.name, installed: Mutex::default(), changes }
+        Self { udid: found.udid, name: found.name, installed: Mutex::default(), launched: Arc::default(), changes }
     }
 
     /// Every simulator booted, or only the one [`CHOSEN`] names. None on a machine that has no simulators.
@@ -173,6 +177,12 @@ impl Simulator {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The outside driver, through Rehearse's runner on the simulator.
+    async fn outside(&self) -> Result<system::SystemDriver, DeviceError> {
+        let runner = runner::Runner::get(&self.udid, &self.changes).await.map_err(DeviceError)?;
+        system::SystemDriver::new(runner, self.launched.clone()).await.map_err(|e| DeviceError(e.message))
     }
 
     fn build(app: &AppSpec) -> Result<&IosBuild, DeviceError> {
@@ -233,8 +243,7 @@ impl Device for Simulator {
     }
 
     fn can_run(&self, app: &AppSpec) -> bool {
-        // Nothing reads an app from outside on iOS yet.
-        app.ios.is_some() && app.driver != AppDriver::Outside
+        app.ios.is_some()
     }
 
     fn device_steps(&self) -> &[DeviceStep] {
@@ -278,6 +287,7 @@ impl Device for Simulator {
         }
         let mut child =
             command.spawn().map_err(|e| DeviceError(format!("can't run xcrun, which comes with Xcode: {e}")))?;
+        lock(&self.launched).insert(build.bundle.clone());
         let output: Arc<Mutex<VecDeque<String>>> = Arc::default();
         let pid: Arc<Mutex<Option<u32>>> = Arc::default();
         if let Some(out) = child.stdout.take() {
@@ -286,13 +296,28 @@ impl Device for Simulator {
         if let Some(err) = child.stderr.take() {
             follow(err, output.clone(), None);
         }
-        Ok(Box::new(SimulatorRunning {
+        let running = Box::new(SimulatorRunning {
             udid: self.udid.clone(),
             bundle: build.bundle.clone(),
             pid,
             child: Mutex::new(Some(child)),
             output,
-        }))
+        });
+        if app.driver != AppDriver::Outside {
+            return Ok(running);
+        }
+        // No driver inside: XCUITest reads the app in front.
+        match self.outside().await {
+            Ok(d) => Ok(Box::new(rehearse_ports::WithDriver { running, driver: Arc::new(d) })),
+            Err(e) => {
+                let _ = running.stop().await;
+                Err(DeviceError(format!("the outside driver: {}", e.0)))
+            }
+        }
+    }
+
+    async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
+        Ok(Arc::new(self.outside().await?))
     }
 
     async fn set_dark_mode(&self, on: bool) -> Result<(), DeviceError> {
