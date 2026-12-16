@@ -49,6 +49,11 @@ class _TestAppState extends State<TestApp> {
         child: Focus(
           autofocus: true,
           child: Scaffold(
+            // An icon button named only by its tooltip, as an app bar's back button is.
+            appBar: AppBar(
+              leading: IconButton(icon: const Icon(Icons.arrow_back), tooltip: 'Back', onPressed: () => hear('back')),
+              title: const Text('Home'),
+            ),
             body: Column(
               children: [
                 Semantics(
@@ -192,6 +197,15 @@ void main() {
       if (e.parent != null) expect(seen, contains(e.parent));
       seen.add(e.node);
     }
+  });
+
+  check('a button named only by its tooltip is found by it', (tester) async {
+    await start(tester);
+    final back = byLabel('Back');
+    expect(back.role, 'button');
+    expect(back.actions, contains('tap'));
+    await surface.act(p.Tap(node: back.node));
+    expect(heard.events, ['back']);
   });
 
   check('tap: a pointer tap at the centre of the node', (tester) async {

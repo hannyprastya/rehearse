@@ -135,7 +135,9 @@ final class Surface {
       if (f.isTextField && !f.isReadOnly) 'setText',
       if (scrolls) 'scroll',
     ];
-    final label = text(data.label);
+    // A control named only by its tooltip (an icon button, an app bar's back button): Flutter
+    // gives the tooltip to semantics apart from the label, and a person reads it as its name.
+    final label = text(data.label) ?? text(data.tooltip);
     return p.Element(
       node: node,
       parent: parent,
