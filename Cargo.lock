@@ -1576,7 +1576,6 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "futures-util",
  "png",
  "rehearse-flow",
  "rehearse-ports",
@@ -1587,7 +1586,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tokio-tungstenite",
  "uiautomation",
 ]
 
@@ -1622,6 +1620,8 @@ dependencies = [
 name = "rehearse-process"
 version = "0.0.1"
 dependencies = [
+ "libc",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -1667,14 +1667,13 @@ name = "rehearse-video"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
- "futures-util",
  "jpeg-decoder",
  "muxide",
  "openh264",
+ "rehearse-process",
  "serde_json",
  "tempfile",
  "tokio",
- "tokio-tungstenite",
 ]
 
 [[package]]
