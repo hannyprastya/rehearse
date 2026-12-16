@@ -14,6 +14,9 @@ const QUESTIONS = ["What should I check on this screen?", "Suggest the next step
 export function AiPanel({ studio }: { studio: Studio }) {
   const [mode, setMode] = useState<"chat" | "agent">("chat");
   const [input, setInput] = useState("");
+  // The suggestions already in the flow, by message and place: each is added once.
+  const [added, setAdded] = useState<Record<string, "ran" | "added">>({});
+  const mark = (key: string, how: "ran" | "added") => setAdded((a) => ({ ...a, [key]: how }));
   const end = useRef<HTMLDivElement | null>(null);
   const { messages, thinking, agentBusy } = studio;
   const ai = studio.info?.ai;
@@ -110,14 +113,31 @@ export function AiPanel({ studio }: { studio: Studio }) {
                 </code>
                 <div className="mt-0.5 text-muted-foreground">{p.why}</div>
                 {p.problem && <div className="mt-0.5 text-rose-600 dark:text-rose-400">{p.problem}</div>}
-                {p.written && (
+                {p.written && added[`${m.id}:${i}`] && (
+                  <div className="mt-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                    {added[`${m.id}:${i}`] === "ran" ? "Ran, passed and added to the flow" : "Added to the flow"}
+                  </div>
+                )}
+                {p.written && !added[`${m.id}:${i}`] && (
                   <div className="mt-2 flex items-center gap-1.5">
                     {p.runs && (
-                      <Button size="xs" disabled={!able} onClick={() => p.written && studio.runAndAdd(p.written)}>
+                      <Button
+                        size="xs"
+                        disabled={!able}
+                        onClick={() => {
+                          const step = p.written;
+                          if (step)
+                            void studio.runAndAdd(step).then((ok) => ok && mark(`${m.id}:${i}`, "ran"));
+                        }}
+                      >
                         <Play className="h-2.5 w-2.5" /> Run and add
                       </Button>
                     )}
-                    <Button variant="outline" size="xs" onClick={() => p.written && studio.add(p.written)}>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => p.written && studio.add(p.written) && mark(`${m.id}:${i}`, "added")}
+                    >
                       <Plus className="h-2.5 w-2.5" /> Only add
                     </Button>
                     {!p.runs && (
