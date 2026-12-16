@@ -697,6 +697,8 @@ fn within(root: &Path, path: &str) -> Option<PathBuf> {
 }
 
 pub async fn studio(a: StudioArgs) -> ExitCode {
+    // Studio runs flows, which put back what they change: it goes on if its output's reader goes.
+    crate::PUTS_BACK.store(true, std::sync::atomic::Ordering::SeqCst);
     let desk = match desk(&a) {
         Ok(d) => Arc::new(d),
         Err(e) => return bad(e),
@@ -713,8 +715,8 @@ pub async fn studio(a: StudioArgs) -> ExitCode {
         }
     };
     let url = server.url();
-    println!("Studio is at {url}");
-    println!("The link lets whoever has it drive the app: keep it to yourself. Ctrl-C ends Studio.");
+    outln!("Studio is at {url}");
+    outln!("The link lets whoever has it drive the app: keep it to yourself. Ctrl-C ends Studio.");
     if !a.no_open {
         open(&url).await;
     }

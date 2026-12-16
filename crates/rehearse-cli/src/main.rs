@@ -1,6 +1,16 @@
 //! `rehearse`: the composition root. The one place that knows every
 //! adapter, and hands them to the core.
 
+/// A line to standard output, as `println!`, but never a panic when the reader has gone: see [`write_out`].
+macro_rules! outln {
+    () => {
+        $crate::write_out(format_args!(""))
+    };
+    ($($t:tt)*) => {
+        $crate::write_out(format_args!($($t)*))
+    };
+}
+
 mod bench;
 mod console;
 mod dotenv;
@@ -259,13 +269,13 @@ fn check(a: CheckArgs) -> ExitCode {
     let errors: Vec<String> = found.iter().map(ToString::to_string).collect();
     if a.common.json {
         let out = serde_json::json!({ "ok": errors.is_empty(), "flows": flows.iter().map(|f| &f.file).collect::<Vec<_>>(), "errors": errors });
-        println!("{out}");
+        outln!("{out}");
     } else {
         for e in &errors {
             eprintln!("{e}");
         }
         if errors.is_empty() {
-            println!("{} flow{} checked: no problems.", flows.len(), if flows.len() == 1 { "" } else { "s" });
+            outln!("{} flow{} checked: no problems.", flows.len(), if flows.len() == 1 { "" } else { "s" });
         }
     }
     if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(exit::BAD_INPUT) }
@@ -289,6 +299,7 @@ pub fn on_ctrl_c() -> watch::Receiver<bool> {
 }
 
 async fn test(a: TestArgs) -> ExitCode {
+    PUTS_BACK.store(true, std::sync::atomic::Ordering::SeqCst);
     let cancel = on_ctrl_c();
     if !a.watch {
         return run_tests(&a, cancel, None).await;
@@ -298,11 +309,11 @@ async fn test(a: TestArgs) -> ExitCode {
         if *cancel.borrow() {
             return code;
         }
-        println!("\nwatching the flows for changes (Ctrl-C to stop)");
+        outln!("\nwatching the flows for changes (Ctrl-C to stop)");
         if !watching::changed(&a.paths, a.common.workspace.as_deref(), cancel.clone()).await {
             return code;
         }
-        println!("\na flow changed: running again");
+        outln!("\na flow changed: running again");
     }
 }
 
@@ -407,7 +418,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         eprintln!("writing results: {e}");
     }
     if !a.common.json {
-        println!("Results: {}", dir.join("report.html").display());
+        outln!("Results: {}", dir.join("report.html").display());
     }
     ExitCode::from(summary.exit_code() as u8)
 }
@@ -470,7 +481,7 @@ async fn sharded(
         worst = worst.max(done.unwrap_or(exit::MACHINE as i32));
     }
     if !a.common.json {
-        println!("Results: {}", dir.display());
+        outln!("Results: {}", dir.display());
     }
     ExitCode::from(worst as u8)
 }
@@ -503,13 +514,13 @@ async fn devices(a: DevicesArgs) -> ExitCode {
     match a.action.as_deref() {
         Some("restore") => {
             if let Some(line) = rehearse_platform_desktop::restore_left() {
-                println!("{line}");
+                outln!("{line}");
             }
             for line in rehearse_platform_ios::restore_left().await {
-                println!("{line}");
+                outln!("{line}");
             }
             for line in rehearse_platform_android::restore_left().await {
-                println!("{line}");
+                outln!("{line}");
             }
             ExitCode::SUCCESS
         }
@@ -522,7 +533,7 @@ async fn devices(a: DevicesArgs) -> ExitCode {
                 .await
             {
                 Ok(serial) => {
-                    println!("{serial}");
+                    outln!("{serial}");
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
@@ -533,15 +544,15 @@ async fn devices(a: DevicesArgs) -> ExitCode {
         }
         Some(other) => bad(format!("`rehearse devices {other}`: `start` or `restore`")),
         None => {
-            println!("{}  this machine", std::env::consts::OS);
+            outln!("{}  this machine", std::env::consts::OS);
             for d in rehearse_platform_android::AndroidDevice::connected().await {
-                println!("android  {}", d.serial());
+                outln!("android  {}", d.serial());
             }
             for s in rehearse_platform_ios::Simulator::booted().await {
-                println!("ios  {}  {}", s.udid(), s.name());
+                outln!("ios  {}  {}", s.udid(), s.name());
             }
             for (serial, lines, _) in rehearse_platform_android::pending(&rehearse_platform_android::state_dir()) {
-                println!(
+                outln!(
                     "note: a run that was killed left {} change{} on {serial}: `rehearse devices restore` puts {} back",
                     lines.len(),
                     if lines.len() == 1 { "" } else { "s" },
@@ -582,7 +593,7 @@ fn check_release(build: &std::path::Path) -> ExitCode {
         }
     }
     if carrying.is_empty() {
-        println!("{}: no driver in {} file{}.", build.display(), files.len(), if files.len() == 1 { "" } else { "s" });
+        outln!("{}: no driver in {} file{}.", build.display(), files.len(), if files.len() == 1 { "" } else { "s" });
         ExitCode::SUCCESS
     } else {
         eprintln!(
@@ -623,14 +634,26 @@ fn schema(a: SchemaArgs) -> ExitCode {
 
 /// Long output, written so that a reader that stops early (`| head`) ends it quietly.
 pub fn out(text: &str) {
+    write_out(format_args!("{text}"));
+}
+
+/// Whether a run is under way that has devices and apps to put back: it goes on when its
+/// output's reader has gone, rather than end before it has put them back.
+pub(crate) static PUTS_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What `rehearse` writes to standard output, a line at a time. A reader that stops early
+/// (`| head`) closes it: a command that only reads or asks then ends there, quietly, as a
+/// program a closed pipe stops does (141), not with a panic; a run (`test`, `guide`) goes on,
+/// what it would print dropped, so that it still puts back what it changed.
+pub fn write_out(line: std::fmt::Arguments) {
     use std::io::Write;
     let mut o = std::io::stdout().lock();
-    let _ = o.write_all(text.as_bytes()).and_then(|()| {
-        o.write_all(
-            b"
-",
-        )
-    });
+    let written = o.write_fmt(format_args!("{line}\n")).and_then(|()| o.flush());
+    if let Err(e) = written {
+        if e.kind() == std::io::ErrorKind::BrokenPipe && !PUTS_BACK.load(std::sync::atomic::Ordering::SeqCst) {
+            std::process::exit(141);
+        }
+    }
 }
 
 /// A command and its options as JSON, from the same definitions the parser uses.
@@ -709,6 +732,7 @@ struct GuideRun {
 }
 
 async fn guide(a: GuideArgs) -> ExitCode {
+    PUTS_BACK.store(true, std::sync::atomic::Ordering::SeqCst);
     let kind = match guides::Kind::parse(&a.format) {
         Ok(k) => k,
         Err(e) => return bad(e),
@@ -732,13 +756,11 @@ async fn guide(a: GuideArgs) -> ExitCode {
     let root = prep::load_workspace(a.test.common.workspace.as_deref()).map(|(_, base)| base.join(&a.guides));
     if let Ok(root) = root {
         let made = guides::finish(&root, started, kind, &mut |line, problem| {
-            if problem { eprintln!("{line}") } else { println!("{line}") }
+            if problem { eprintln!("{line}") } else { outln!("{line}") }
         })
         .await;
         if made.is_empty() && !a.test.common.json {
-            println!(
-                "No guide written: a flow writes one when it passes and has steps with `say:` (or use --all-steps)"
-            );
+            outln!("No guide written: a flow writes one when it passes and has steps with `say:` (or use --all-steps)");
         }
     }
     code

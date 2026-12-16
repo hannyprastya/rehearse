@@ -132,7 +132,7 @@ pub async fn session(c: SessionCommand) -> ExitCode {
             Err(code) => code,
             Ok(s) => {
                 stop_one(&s).await;
-                println!("Session {} stopped. Its results: {}", s.id, s.results.join("report.html").display());
+                outln!("Session {} stopped. Its results: {}", s.id, s.results.join("report.html").display());
                 ExitCode::SUCCESS
             }
         },
@@ -140,12 +140,12 @@ pub async fn session(c: SessionCommand) -> ExitCode {
             let Ok(output) = output_of(&w.common, w.output.as_deref()) else { return bad("no workspace") };
             let all = rehearse_host::find(&output).await;
             if w.common.json {
-                println!("{}", serde_json::to_string(&all).unwrap_or_default());
+                outln!("{}", serde_json::to_string(&all).unwrap_or_default());
             } else if all.is_empty() {
-                println!("No session is running.");
+                outln!("No session is running.");
             } else {
                 for s in all {
-                    println!("{}  {}  {}  {}", s.id, s.platform, s.apps.join(","), s.flow);
+                    outln!("{}  {}  {}  {}", s.id, s.platform, s.apps.join(","), s.flow);
                 }
             }
             ExitCode::SUCCESS
@@ -235,11 +235,11 @@ async fn start(a: StartArgs) -> ExitCode {
     loop {
         if let Some(s) = SessionFile::read(&ready) {
             if a.common.json {
-                println!("{}", serde_json::to_string(&s).unwrap_or_default());
+                outln!("{}", serde_json::to_string(&s).unwrap_or_default());
             } else {
-                println!("Session {} started on {}: {}.", s.id, s.platform, s.apps.join(", "));
-                println!("See the screen with `rehearse tree`, take a step with `rehearse do '<step>'`,");
-                println!("and end it with `rehearse session stop`. Results: {}", s.results.display());
+                outln!("Session {} started on {}: {}.", s.id, s.platform, s.apps.join(", "));
+                outln!("See the screen with `rehearse tree`, take a step with `rehearse do '<step>'`,");
+                outln!("and end it with `rehearse session stop`. Results: {}", s.results.display());
             }
             return ExitCode::SUCCESS;
         }
@@ -377,7 +377,7 @@ pub async fn do_step(a: DoArgs) -> ExitCode {
     };
     let Reply::Step(report) = reply else { return bad("an answer that is not a step's") };
     if a.which.common.json {
-        println!("{report}");
+        outln!("{report}");
     } else {
         print_report(&report);
     }
@@ -390,13 +390,13 @@ fn print_report(r: &serde_json::Value) {
     if let Some(e) = r["element"].as_str() {
         line.push_str(&format!("  on {e}"));
     }
-    println!("{line}");
+    outln!("{line}");
     if let Ok(f) = serde_json::from_value::<Failure>(r["failure"].clone()) {
-        println!("{}", failure_text(&f));
+        outln!("{}", failure_text(&f));
     }
     if let Some(changes) = r["changes"].as_array() {
         for c in changes {
-            println!("{}", c.as_str().unwrap_or_default());
+            outln!("{}", c.as_str().unwrap_or_default());
         }
     }
 }
@@ -405,7 +405,7 @@ pub async fn tree(a: TreeArgs) -> ExitCode {
     match ask(&a.which, Request::Tree { app: a.app }, STEP_LIMIT).await {
         Ok((_, Reply::Tree(lines))) => {
             if a.which.common.json {
-                println!("{}", serde_json::to_string(&lines).unwrap_or_default());
+                outln!("{}", serde_json::to_string(&lines).unwrap_or_default());
             } else {
                 crate::out(&lines.join(
                     "
@@ -437,7 +437,7 @@ pub async fn screenshot(a: ShotArgs) -> ExitCode {
     let req = Request::Screenshot { app: a.app, device: a.device, out: out.to_string_lossy().into() };
     match call_with(&s.endpoint(), &req, STEP_LIMIT).await {
         Ok(Reply::Saved(p)) => {
-            println!("{p}");
+            outln!("{p}");
             ExitCode::SUCCESS
         }
         Ok(Reply::Failed(f)) => {
@@ -457,7 +457,7 @@ pub async fn steps(a: StepsArgs) -> ExitCode {
         Ok((_, Reply::Flow(yaml))) => match a.out {
             Some(p) => match std::fs::write(&p, yaml) {
                 Ok(()) => {
-                    println!("{}", p.display());
+                    outln!("{}", p.display());
                     ExitCode::SUCCESS
                 }
                 Err(e) => bad(format!("{}: {e}", p.display())),
@@ -607,7 +607,7 @@ pub async fn inspect(a: InspectArgs) -> ExitCode {
         }
     };
     for l in &last {
-        println!("{l}");
+        outln!("{l}");
     }
     eprintln!("(watching: use the app, and what changes is printed; Ctrl-C ends it)");
     loop {
@@ -617,9 +617,9 @@ pub async fn inspect(a: InspectArgs) -> ExitCode {
                 let Ok(now) = session.tree(a.app.clone()).await else { break };
                 let changed = rehearse_core::view::changes(&last, &now);
                 if !changed.is_empty() {
-                    println!("---");
+                    outln!("---");
                     for c in changed {
-                        println!("{c}");
+                        outln!("{c}");
                     }
                     last = now;
                 }

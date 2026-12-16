@@ -599,3 +599,20 @@ fn a_server_a_run_starts_does_not_hold_its_output() {
     let _ = Command::new(adb.program()).args(["-P", &port, "kill-server"]).output();
     assert!(ended.is_ok(), "`rehearse devices` ended, but its output stayed open while its adb server ran");
 }
+
+#[test]
+fn a_reader_that_stops_early_ends_the_output_quietly() {
+    // More than a pipe holds, so the writer meets the closed end whenever the reader leaves.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rehearse"))
+        .args(["schema"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let o = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+    assert!(err.trim().is_empty(), "nothing said: {err}");
+    assert_eq!(o.status.code(), Some(141), "as a program a closed pipe ends");
+}
