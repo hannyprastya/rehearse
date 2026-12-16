@@ -116,7 +116,7 @@ The Windows outside driver reads UI Automation, as a screen reader does: the vis
 | --- | --- | --- |
 | `id` | `Semantics(identifier:)` | `resource-id` |
 | `role` | the semantics flags and actions | `class` |
-| `label` | the semantics label | `text`, else `content-desc` (a field's: `content-desc`, else `hint`) |
+| `label` | the semantics label, else its tooltip (an icon button named only by `tooltip:`, an app bar's back button) | `text`, else `content-desc` (a field's: `content-desc`, else `hint`) |
 | `value`, `hint` | semantics value, hint | a field's `text` (none for a password), `hint` |
 | states | enabled, checked, focused, selected, and obscured for a field that hides its text | the same |
 | `rect` | on screen, in the screen's pixels | the same |
