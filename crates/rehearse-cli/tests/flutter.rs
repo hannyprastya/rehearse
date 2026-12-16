@@ -545,3 +545,27 @@ fn a_secret_is_found_as_text_and_not_as_a_duration() {
     assert!(!holds_text("took 2580 ms", "2580"));
     assert!(!holds_text("125801", "2580"));
 }
+
+#[test]
+#[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
+fn web_a_platform_views_page_is_read_tapped_and_drawn() {
+    let _desktop = desktop();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the web's platform view was not tried");
+        return;
+    }
+    assert!(example().join("build/web/index.html").is_file(), "the web build is missing: run `cargo xtask driver`");
+    let out = tempfile::tempdir().unwrap();
+    let o = rehearse(&example(), &["test", "--platform", "web", "flows/web", "--output", out.path().to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let run_dir = only_run(out.path());
+    // The button inside was the page's own, found through the browser: its `id` is the element's.
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(events.contains(r#"button \"Press inside\" id=inside"#), "the page's button, joined under the view");
+    // The step's picture shows the view's page (white), where Flutter drew nothing (the app's dark background).
+    let png = std::fs::read(run_dir.join("01-a-button-inside-a-platform-view-pressed/steps/005.png")).unwrap();
+    let p = rehearse_core::picture::Picture::from_png(&png).unwrap();
+    let at = |x: u32, y: u32| p.rgba[((y * p.width + x) * 4) as usize];
+    assert!(at(p.width / 2, p.height * 3 / 4) > 200, "the view's page is in the picture");
+    assert!(at(p.width / 2, 2) < 100, "and the app's own bar around it");
+}
