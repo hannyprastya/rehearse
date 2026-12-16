@@ -661,17 +661,23 @@ impl BrowserDriver {
         if let Some(d) = self.open_dialog() {
             return Err(format!("{} is open: answer it before going to a link", d.describe()));
         }
+        // A link of no scheme of its own stays on the page's site: resolved as the browser
+        // resolves it (`\host` and `/\host` name another host there), its origin must be the page's.
+        let base = json!(lock(&self.home).clone().unwrap_or_default());
+        let js = format!(
+            "(() => {{ const base = /^https?:/.test(location.href) ? location.href : {base}; \
+             const u = new URL({link}, base); \
+             if (!URL.canParse({link}) && u.origin !== new URL(base).origin) return null; \
+             return u.href; }})()",
+            link = json!(link)
+        );
         let url = self
             .cdp
-            .eval(&format!(
-                "new URL({}, /^https?:/.test(location.href) ? location.href : {}).href",
-                json!(link),
-                json!(lock(&self.home).clone().unwrap_or_default())
-            ))
+            .eval(&js)
             .await?
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| format!("`{link}` is not a link"))?;
+            .ok_or_else(|| format!("`{link}` leads off the app's site: give the whole address"))?;
         let r = self.cdp.call("Page.navigate", json!({ "url": url })).await?;
         match r.get("errorText").and_then(Value::as_str) {
             Some(e) if !e.is_empty() => Err(format!("{url}: {e}")),
