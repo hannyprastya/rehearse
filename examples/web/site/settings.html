@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Settings</title></head>
+<body>
+  <h1 data-i18n="settings.title">Settings</h1>
+
+  <label for="language">Language</label>
+  <select id="language" data-testid="language">
+    <option value="en">English</option>
+    <option value="de">Deutsch</option>
+    <option value="id">Bahasa Indonesia</option>
+  </select>
+  <p data-testid="chosen">Language: en</p>
+
+  <label for="note">Note</label>
+  <input id="note" data-testid="note" placeholder="Paste a note">
+  <p data-testid="pasted">Nothing pasted</p>
+
+  <!-- A frame of the same site, and a card whose words are in shadow roots two deep. -->
+  <iframe src="frame.html" title="Help" width="320" height="120"></iframe>
+  <help-card></help-card>
+
+  <script>
+    const chosen = document.querySelector('[data-testid=chosen]');
+    document.getElementById('language').addEventListener('change', (e) => {
+      chosen.textContent = 'Language: ' + e.target.value;
+      console.log('language ' + e.target.value);
+    });
+    document.getElementById('note').addEventListener('paste', (e) => {
+      const text = e.clipboardData.getData('text/plain');
+      document.querySelector('[data-testid=pasted]').textContent = 'Pasted ' + text.length + ' characters';
+    });
+
+    class HelpTip extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: 'open' }).innerHTML = '<button data-testid="tip">Show a tip</button><p data-testid="tipText" hidden>Tips appear here</p>';
+        const shown = this.shadowRoot.querySelector('[data-testid=tipText]');
+        this.shadowRoot.querySelector('button').addEventListener('click', () => { shown.hidden = false; });
+      }
+    }
+    class HelpCard extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: 'open' }).innerHTML = '<h2>Help</h2><help-tip></help-tip>';
+      }
+    }
+    customElements.define('help-tip', HelpTip);
+    customElements.define('help-card', HelpCard);
+  </script>
+</body>
+</html>

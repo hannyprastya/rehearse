@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Help</title></head>
+<body>
+  <p data-testid="frameText">Need a hand?</p>
+  <button data-testid="contact">Contact us</button>
+  <p data-testid="contacted" hidden>We will write soon</p>
+  <script>
+    document.querySelector('[data-testid=contact]').addEventListener('click', () => {
+      document.querySelector('[data-testid=contacted]').hidden = false;
+    });
+  </script>
+</body>
+</html>

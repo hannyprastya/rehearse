@@ -1,0 +1,27 @@
+# What a page has beyond plain controls: words from its translation files
+# (`t:`), a `<select>` whose option is chosen by its words, the clipboard,
+# a frame of the same site, and controls inside shadow roots two deep.
+name: settings, through a select, the clipboard, a frame and shadow roots
+app:
+  web: site
+  driver: outside
+  texts: site/locales/*.json
+steps:
+  - setText: { id: pin, to: "1234" }
+  - key: enter
+  - see: { t: home.welcome }
+  - tap: { text: Settings, role: link }
+  - see: { t: settings.title }
+  - tap: { text: Deutsch }
+  - see: { id: chosen, text: "Language: de" }
+  - see: { id: language, value: Deutsch }
+  - tap: { id: note }
+  - clipboard: "a note to keep"
+  - paste:
+  - see: { id: note, value: a note to keep }
+  - see: { id: pasted, text: Pasted 14 characters }
+  - see: { id: frameText, text: Need a hand? }
+  - tap: { id: contact }
+  - see: { text: We will write soon }
+  - tap: { text: Show a tip }
+  - see: { id: tipText, text: Tips appear here }
