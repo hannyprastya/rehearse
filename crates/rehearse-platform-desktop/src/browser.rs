@@ -21,9 +21,10 @@ use rehearse_protocol::{
     Ability, Action, Direction, DriverEvent, Element, ErrorCode, Hello, LogLevel, NodeId, PROTOCOL, Point, Size, Tree,
 };
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::cdp::{Cdp, Where, value_of};
+use crate::dialog::{self, Dialog};
 use crate::lock;
 
 /// How long the DOM and the network must be quiet for the page to have settled.
@@ -92,17 +93,45 @@ const TREE_FN: &str = r#"(...closed) => {
     if (t === 'LI') return 'listItem';
     return null;
   };
+  // An element's words as a person reads them: a line break around each block (a flex or grid
+  // item is one), and a space beside a box set apart inline (a badge, a chip: an inline-block or
+  // inline-flex, or one with a margin, padding or border at its side), where `innerText` puts nothing.
+  const APART = ['marginLeft', 'marginRight', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'];
+  const cased = (t, how) => how === 'uppercase' ? t.toUpperCase() : how === 'lowercase' ? t.toLowerCase()
+    : how === 'capitalize' ? t.replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase()) : t;
+  const textOf = root => {
+    let out = '';
+    const walk = (n, s) => {
+      const items = /flex|grid/.test(s.display);
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) { if (s.visibility !== 'hidden') out += cased(c.textContent, s.textTransform); continue; }
+        if (c.nodeType !== 1) continue;
+        if (c.tagName === 'BR') { out += '\n'; continue; }
+        if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(c.tagName)) continue;
+        if (c.getAttribute('aria-hidden') === 'true') continue;
+        const cs = c.ownerDocument.defaultView.getComputedStyle(c);
+        if (cs.display === 'none') continue;
+        if (cs.display === 'contents') { walk(c, Object.assign({}, cs, { display: s.display })); continue; }
+        const inline = !items && cs.display.startsWith('inline');
+        const apart = cs.display !== 'inline' || APART.some(k => parseFloat(cs[k]) > 0);
+        const gap = !inline ? '\n' : apart ? ' ' : '';
+        out += gap; walk(c, cs); out += gap;
+      }
+    };
+    walk(root, root.ownerDocument.defaultView.getComputedStyle(root));
+    return out;
+  };
   const INLINE = ['B', 'I', 'EM', 'STRONG', 'SPAN', 'SMALL', 'CODE', 'BR', 'SUB', 'SUP', 'MARK', 'ABBR', 'TIME', 'Q', 'S', 'U'];
   const ownText = el => clean(Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' '));
   const inlineOnly = el => Array.from(el.children).every(c => INLINE.includes(c.tagName) && !roleOf(c));
   const nameOf = (el, role) => {
     let l = el.getAttribute('aria-label');
     const by = el.getAttribute('aria-labelledby');
-    if (!l && by) l = by.split(/\s+/).map(id => (el.ownerDocument.getElementById(id) || {}).innerText || '').join(' ');
-    if (!l && el.labels && el.labels.length) l = Array.from(el.labels).map(x => x.innerText).join(' ');
+    if (!l && by) l = by.split(/\s+/).map(id => { const x = el.ownerDocument.getElementById(id); return x ? textOf(x) : ''; }).join(' ');
+    if (!l && el.labels && el.labels.length) l = Array.from(el.labels).map(textOf).join(' ');
     if (!l && el.tagName === 'IMG') l = el.alt;
     if (!l && el.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) l = el.value;
-    if (!l && !['textField', 'comboBox', 'list'].includes(role)) l = el.innerText;
+    if (!l && !['textField', 'comboBox', 'list'].includes(role)) l = textOf(el);
     if (!l) l = el.getAttribute('title');
     return clean(l);
   };
@@ -119,7 +148,8 @@ const TREE_FN: &str = r#"(...closed) => {
     let role = roleOf(el);
     const own = ownText(el);
     const whole = (role === null || role === 'header') && inlineOnly(el);
-    if (!role && (own || whole && clean(el.innerText))) role = 'text';
+    const words = whole || role === 'header' ? clean(textOf(el)) : undefined;
+    if (!role && (own || words)) role = 'text';
     let me = parent;
     if (role) {
       // An option is drawn by its list, not where it is: it is where its list is.
@@ -128,7 +158,7 @@ const TREE_FN: &str = r#"(...closed) => {
       const secret = el.tagName === 'INPUT' && el.type === 'password';
       // A list's value is the words of what is chosen, as a person reads it.
       const shown = el.tagName === 'SELECT' ? (el.selectedOptions[0] || {}).text
-        : el.value !== undefined ? el.value : el.innerText;
+        : el.value !== undefined ? el.value : textOf(el);
       const value = field ? (secret ? undefined : clean(shown))
         : role === 'slider' ? clean(el.value) : undefined;
       const tappable = TAPS.includes(role) || el.hasAttribute('onclick') || el.hasAttribute('tabindex');
@@ -142,7 +172,7 @@ const TREE_FN: &str = r#"(...closed) => {
         node, parent: parent || undefined,
         id: clean(el.getAttribute('data-testid')) || clean(el.id),
         role,
-        label: role === 'text' ? (whole ? clean(el.innerText) : own) : role === 'header' ? clean(el.innerText) : nameOf(el, role),
+        label: role === 'text' ? (whole ? words : own) : role === 'header' ? words : nameOf(el, role),
         value,
         hint: clean(el.getAttribute('placeholder')),
         states: {
@@ -216,6 +246,38 @@ fn centre_js(node: u64) -> String {
         i = node.wrapping_sub(1)
     )
 }
+
+/// Scrolls a page by most of what shows of it: the element given, else the nearest of its
+/// containers that scrolls that way; with none, the page itself when it scrolls, else what scrolls
+/// under the middle of the window, else the largest thing on the page that scrolls (a console
+/// whose page stays still and whose content scrolls in a box of its own).
+const SCROLL_FN: &str = r#"(start, dx, dy) => {
+  const doc = document.scrollingElement || document.documentElement;
+  const room = el => dy ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1;
+  const scrolls = el => {
+    if (!el || el.nodeType !== 1 || el === doc || el === document.body) return false;
+    const s = getComputedStyle(el);
+    return /(auto|scroll|overlay)/.test(dy ? s.overflowY : s.overflowX) && room(el);
+  };
+  const up = el => {
+    while (el && !scrolls(el)) el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+    return el;
+  };
+  const middle = () => up(document.elementFromPoint(innerWidth / 2, innerHeight / 2));
+  const largest = () => {
+    let best = null, area = 0;
+    for (const el of document.querySelectorAll('*')) {
+      if (!scrolls(el)) continue;
+      const r = el.getBoundingClientRect();
+      const a = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      if (a > area) { best = el; area = a; }
+    }
+    return best;
+  };
+  const t = up(start) || (room(doc) ? doc : middle() || largest()) || doc;
+  t.scrollBy({ left: dx * t.clientWidth * 0.8, top: dy * t.clientHeight * 0.8, behavior: 'instant' });
+  return true;
+}"#;
 
 /// When a node is one of a list's options: chooses it, as a person picking
 /// it from the list would, and says so; else false. A list draws its options
@@ -299,6 +361,12 @@ pub(crate) struct BrowserDriver {
     frames: Mutex<Vec<Frame>>,
     /// Where each such frame's scripts run, by its frame id: a session, or a world of ours.
     places: tokio::sync::Mutex<HashMap<String, Where>>,
+    /// The dialog the page has open (`alert`, `confirm`, `prompt`), which holds up all its scripts.
+    dialog: Arc<watch::Sender<Option<Dialog>>>,
+    /// The page's last picture: what a picture taken while a dialog is open shows.
+    last_shot: Mutex<Option<Vec<u8>>>,
+    /// The address the app was opened at: what a link is relative to before a page has loaded.
+    home: Mutex<Option<String>>,
 }
 
 /// A frame read apart from the page: of another origin, whose document the page's world
@@ -332,11 +400,12 @@ impl BrowserDriver {
     pub(crate) async fn new(cdp: Cdp) -> Result<Self, String> {
         let cdp = Arc::new(cdp);
         let (events, _) = broadcast::channel(256);
+        let dialog = Arc::new(watch::Sender::new(None::<Dialog>));
         let network: Arc<Mutex<(HashMap<String, Instant>, Instant)>> =
             Arc::new(Mutex::new((HashMap::new(), Instant::now())));
         let mut heard = cdp.events();
         let task = {
-            let (events, network) = (events.clone(), network.clone());
+            let (events, network, dialog) = (events.clone(), network.clone(), dialog.clone());
             tokio::spawn(async move {
                 loop {
                     let (method, p) = match heard.recv().await {
@@ -391,6 +460,14 @@ impl BrowserDriver {
                             let _ = events.send(DriverEvent::Error { message, stack: None });
                         }
                         "Page.loadEventFired" | "Page.frameNavigated" => {
+                            let _ = events.send(DriverEvent::Changed);
+                        }
+                        "Page.javascriptDialogOpening" => {
+                            dialog.send_replace(Some(Dialog::opening(&p)));
+                            let _ = events.send(DriverEvent::Changed);
+                        }
+                        "Page.javascriptDialogClosed" => {
+                            dialog.send_replace(None);
                             let _ = events.send(DriverEvent::Changed);
                         }
                         _ => {}
@@ -453,6 +530,9 @@ impl BrowserDriver {
             scale: 1.0,
             frames: Mutex::default(),
             places: tokio::sync::Mutex::default(),
+            dialog,
+            last_shot: Mutex::default(),
+            home: Mutex::default(),
         })
     }
 
@@ -485,7 +565,118 @@ impl BrowserDriver {
     }
 
     async fn eval_at(&self, place: &Where, js: &str) -> Result<Value, DriverError> {
-        self.cdp.eval_where(place, js, false).await.map_err(failed)
+        self.unless_dialog(async { self.cdp.eval_where(place, js, false).await.map_err(failed) }).await
+    }
+
+    /// The dialog the page has open, if any.
+    fn open_dialog(&self) -> Option<Dialog> {
+        self.dialog.borrow().clone()
+    }
+
+    /// What a step on the page is told while a dialog holds it up.
+    fn dialog_in_the_way(d: &Dialog) -> DriverError {
+        DriverError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "{} is open, and the page does nothing until it is answered: tap its OK or Cancel \
+                 (`tap: {{ id: dialog.ok }}`, `tap: {{ id: dialog.cancel }}`)",
+                d.describe()
+            ),
+        )
+    }
+
+    /// Something done in the page, given up when the page opens a dialog meanwhile: the page
+    /// would not answer until the dialog is.
+    async fn unless_dialog<T>(
+        &self,
+        work: impl std::future::Future<Output = Result<T, DriverError>>,
+    ) -> Result<T, DriverError> {
+        let mut opened = self.dialog.subscribe();
+        tokio::select! {
+            biased;
+            d = opened.wait_for(Option::is_some) => {
+                let d = d.ok().and_then(|d| d.clone());
+                Err(d.as_ref().map_or_else(|| failed("the page closed".into()), Self::dialog_in_the_way))
+            }
+            r = work => r,
+        }
+    }
+
+    /// Answers the open dialog: OK (with what its field holds, for a prompt) or Cancel.
+    async fn answer(&self, d: &Dialog, accept: bool) -> Result<(), DriverError> {
+        let mut params = json!({ "accept": accept });
+        if accept && d.kind == "prompt" {
+            params["promptText"] = json!(d.text);
+        }
+        self.cdp.call("Page.handleJavaScriptDialog", params).await.map_err(failed)?;
+        self.dialog.send_replace(None);
+        Ok(())
+    }
+
+    /// A step while a dialog is open: its buttons and its field are the page's only elements.
+    async fn act_on_dialog(&self, d: Dialog, action: Action) -> Result<(), DriverError> {
+        let edit = |f: &dyn Fn(&mut String)| {
+            self.dialog.send_modify(|o| {
+                if let Some(o) = o {
+                    f(&mut o.text);
+                }
+            })
+        };
+        match action {
+            Action::Tap { node: Some(n), point: None } if n == dialog::OK => self.answer(&d, true).await,
+            Action::Tap { node: Some(n), point: None } if n == dialog::CANCEL => self.answer(&d, false).await,
+            Action::Tap { node: Some(n), point: None } if n == dialog::FIELD => Ok(()),
+            Action::Key { key } if key.eq_ignore_ascii_case("enter") => self.answer(&d, true).await,
+            Action::Key { key } if key.eq_ignore_ascii_case("escape") || key.eq_ignore_ascii_case("esc") => {
+                self.answer(&d, d.kind == "alert").await
+            }
+            Action::SetText { node, text } if node == dialog::FIELD => {
+                edit(&|t| *t = text.clone());
+                Ok(())
+            }
+            Action::Type { text } if d.kind == "prompt" => {
+                edit(&|t| t.push_str(&text));
+                Ok(())
+            }
+            Action::Erase { count } if d.kind == "prompt" => {
+                edit(&|t| {
+                    for _ in 0..count.clamp(1, 500) {
+                        t.pop();
+                    }
+                });
+                Ok(())
+            }
+            Action::HideKeyboard => Ok(()),
+            _ => Err(Self::dialog_in_the_way(&d)),
+        }
+    }
+
+    /// The address the app was opened at.
+    pub(crate) fn opened_at(&self, address: &str) {
+        *lock(&self.home) = Some(address.to_string());
+    }
+
+    /// Goes to a link: an address, or one relative to the page's (`/orders/42`, `#settings`).
+    pub(crate) async fn navigate(&self, link: &str) -> Result<(), String> {
+        if let Some(d) = self.open_dialog() {
+            return Err(format!("{} is open: answer it before going to a link", d.describe()));
+        }
+        let url = self
+            .cdp
+            .eval(&format!(
+                "new URL({}, /^https?:/.test(location.href) ? location.href : {}).href",
+                json!(link),
+                json!(lock(&self.home).clone().unwrap_or_default())
+            ))
+            .await?
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("`{link}` is not a link"))?;
+        let r = self.cdp.call("Page.navigate", json!({ "url": url })).await?;
+        match r.get("errorText").and_then(Value::as_str) {
+            Some(e) if !e.is_empty() => Err(format!("{url}: {e}")),
+            _ => Ok(()),
+        }
     }
 
     /// The page's closed shadow roots, as objects to hand the tree script: closed to the page's
@@ -688,7 +879,18 @@ impl Driver for BrowserDriver {
             serde_json::from_value(v)
                 .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's elements: {e}")))
         };
-        let mut elements = read(self.page_elements().await?)?;
+        if let Some(d) = self.open_dialog() {
+            let s = &self.hello.screen;
+            return Ok(Tree { elements: d.elements(s.width, s.height, self.scale), settled: true, origin: None });
+        }
+        let mut elements = match self.unless_dialog(self.page_elements()).await {
+            Ok(v) => read(v)?,
+            // It opened while the page was read: the dialog is what shows.
+            Err(e) => match self.open_dialog() {
+                Some(_) => return Box::pin(self.tree()).await,
+                None => return Err(e),
+            },
+        };
         // Each frame of another origin read where its scripts run, its nodes numbered apart and
         // placed where it is on the page. One that can't be read now (it is loading) is left out.
         let mut kept = Vec::new();
@@ -722,6 +924,20 @@ impl Driver for BrowserDriver {
     }
 
     async fn act(&self, action: Action) -> Result<(), DriverError> {
+        if let Some(d) = self.open_dialog() {
+            return self.act_on_dialog(d, action).await;
+        }
+        let node = match &action {
+            Action::Tap { node, .. }
+            | Action::DoubleTap { node, .. }
+            | Action::LongPress { node, .. }
+            | Action::Scroll { node, .. } => *node,
+            Action::SetText { node, .. } => Some(*node),
+            _ => None,
+        };
+        if node.is_some_and(dialog::is_dialog_node) {
+            return Err(DriverError::new(ErrorCode::StaleRef, "the dialog has been answered: it is no longer there"));
+        }
         match action {
             Action::Tap { node, point } => {
                 if let (Some(n), None) = (node, point) {
@@ -744,42 +960,75 @@ impl Driver for BrowserDriver {
                 tokio::time::sleep(Duration::from_millis(duration_ms.unwrap_or(1000))).await;
                 self.mouse("mouseReleased", p, 1, 0).await
             }
+            // A finger's swipe, as on a phone: what is under it scrolls (a page, a list inside
+            // it), and the page's touch and pointer handlers see it. A mouse dragged would
+            // select the words it passes over instead.
             Action::Swipe { from, to, duration_ms } => {
                 let (from, to) = (self.page_point(from), self.page_point(to));
-                self.mouse("mouseMoved", from, 0, 0).await?;
-                self.mouse("mousePressed", from, 1, 0).await?;
+                let touch = |kind: &'static str, at: Option<Point>| {
+                    let points: Vec<Value> = at.map(|p| json!({ "x": p.x, "y": p.y })).into_iter().collect();
+                    self.cdp.input("Input.dispatchTouchEvent", json!({ "type": kind, "touchPoints": points }))
+                };
+                touch("touchStart", Some(from)).await.map_err(failed)?;
                 let steps: u32 = 10;
                 for i in 1..=steps {
                     let f = f64::from(i) / f64::from(steps);
                     let at = Point { x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f };
                     tokio::time::sleep(Duration::from_millis(duration_ms / u64::from(steps))).await;
-                    self.cdp
-                        .input(
-                            "Input.dispatchMouseEvent",
-                            json!({ "type": "mouseMoved", "x": at.x, "y": at.y, "button": "left", "buttons": 1 }),
-                        )
-                        .await
-                        .map_err(failed)?;
+                    touch("touchMove", Some(at)).await.map_err(failed)?;
                 }
-                self.mouse("mouseReleased", to, 1, 0).await
+                touch("touchEnd", None).await.map_err(failed)
             }
             Action::SetText { node, text } => {
                 // Focused and its whole content selected, so what is typed replaces it.
                 let (place, _, own) = self.place_of(node)?;
+                let el = format!("(window.__rehearseNodes || [])[{}]", own.wrapping_sub(1));
                 let js = format!(
-                    "(() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return false; \
+                    "(() => {{ const el = {el}; if (!el || !el.isConnected) return false; \
+                     if (el.readOnly || el.getAttribute('aria-readonly') === 'true') return 'readOnly'; \
                      el.scrollIntoView({{ block: 'center' }}); el.focus(); \
                      if (typeof el.select === 'function') el.select(); else getSelection().selectAllChildren(el); \
-                     return true; }})()",
-                    i = own.wrapping_sub(1)
+                     return true; }})()"
                 );
-                if self.eval_at(&place, &js).await? != Value::Bool(true) {
-                    return Err(DriverError::new(
-                        ErrorCode::StaleRef,
-                        "that element is no longer on the page: the page changed",
-                    ));
+                match self.eval_at(&place, &js).await? {
+                    Value::Bool(true) => {}
+                    Value::String(s) if s == "readOnly" => {
+                        return Err(DriverError::new(
+                            ErrorCode::Unsupported,
+                            "that field is read-only: the page sets it some other way (a date field's calendar, \
+                             a picker): tap it and choose, as a person would",
+                        ));
+                    }
+                    _ => {
+                        return Err(DriverError::new(
+                            ErrorCode::StaleRef,
+                            "that element is no longer on the page: the page changed",
+                        ));
+                    }
                 }
-                if text.is_empty() { self.key("delete").await } else { self.insert(&text).await }
+                let before = self
+                    .eval_at(&place, &format!("(() => {{ const el = {el}; return el ? el.value : null; }})()"))
+                    .await?;
+                if text.is_empty() {
+                    self.key("delete").await?
+                } else {
+                    self.insert(&text).await?
+                }
+                // A field whose page puts back what it had (a date picker's, one that takes only
+                // what its picker gives) has refused the typing: said, not left to a later step.
+                let after = self
+                    .eval_at(&place, &format!("(() => {{ const el = {el}; return el ? el.value : null; }})()"))
+                    .await;
+                match (before.as_str(), after.ok().as_ref().and_then(Value::as_str)) {
+                    (Some(b), Some(a)) if a == b && a != text => Err(DriverError::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "the field kept \"{a}\": the page refused what was typed. A field filled by its own \
+                             picker (a date's calendar) is set by tapping in the picker, as a person would"
+                        ),
+                    )),
+                    _ => Ok(()),
+                }
             }
             Action::Type { text } => self.insert(&text).await,
             Action::Erase { count } => {
@@ -805,13 +1054,7 @@ impl Driver for BrowserDriver {
                     }
                     None => (Where::Page, "null".to_string()),
                 };
-                let js = format!(
-                    "(() => {{ let el = {start}; \
-                     while (el && el !== document.body && !(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) el = el.parentElement; \
-                     const t = el && el !== document.body ? el : (document.scrollingElement || document.documentElement); \
-                     t.scrollBy({{ left: {dx} * t.clientWidth * 0.8, top: {dy} * t.clientHeight * 0.8, behavior: 'instant' }}); \
-                     return true; }})()"
-                );
+                let js = format!("({SCROLL_FN})({start}, {dx}, {dy})");
                 self.eval_at(&place, &js).await.map(|_| ())
             }
             // A page on a desktop has no on-screen keyboard: nothing to hide.
@@ -841,7 +1084,11 @@ impl Driver for BrowserDriver {
     async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
         let deadline = Instant::now() + budget;
         loop {
-            let dom = self.cdp.eval("window.__rehearseQuiet ? window.__rehearseQuiet() : 1e9").await;
+            // A dialog holds the page still: nothing happens behind it until it is answered.
+            if self.open_dialog().is_some() {
+                return Ok(true);
+            }
+            let dom = self.eval_at(&Where::Page, "window.__rehearseQuiet ? window.__rehearseQuiet() : 1e9").await;
             let dom_quiet = dom.ok().and_then(|v| v.as_f64()).is_some_and(|ms| ms >= QUIET.as_millis() as f64);
             let net_quiet = {
                 let n = lock(&self.network);
@@ -859,6 +1106,16 @@ impl Driver for BrowserDriver {
     }
 
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
+        // The browser draws nothing while a dialog is open: the page as it was last pictured.
+        if self.open_dialog().is_some() {
+            if let Some(shot) = lock(&self.last_shot).clone() {
+                return Ok(shot);
+            }
+            return Err(DriverError::new(
+                ErrorCode::Unsupported,
+                "the page can't be pictured while its dialog is open",
+            ));
+        }
         // Asked while the page navigates, the old page never answers: the new one does, asked again.
         let mut shot = Err(String::new());
         for _ in 0..3 {
@@ -872,9 +1129,11 @@ impl Driver for BrowserDriver {
         }
         let shot = shot.map_err(failed)?;
         let data = shot.get("data").and_then(Value::as_str).unwrap_or_default();
-        base64::engine::general_purpose::STANDARD
+        let png = base64::engine::general_purpose::STANDARD
             .decode(data)
-            .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's picture: {e}")))
+            .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's picture: {e}")))?;
+        *lock(&self.last_shot) = Some(png.clone());
+        Ok(png)
     }
 
     /// The browser's own network emulation: every request of the page fails while offline.
@@ -890,7 +1149,14 @@ impl Driver for BrowserDriver {
     }
 
     async fn ping(&self) -> Result<(), DriverError> {
-        self.cdp.eval("1").await.map(|_| ()).map_err(failed)
+        // A page held up by its dialog is still there, waiting on an answer.
+        if self.open_dialog().is_some() {
+            return Ok(());
+        }
+        match self.eval_at(&Where::Page, "1").await {
+            Err(_) if self.open_dialog().is_some() => Ok(()),
+            r => r.map(|_| ()),
+        }
     }
 
     fn events(&self) -> broadcast::Receiver<DriverEvent> {

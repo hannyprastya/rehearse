@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Console</title>
+  <!-- A console laid out as many are: the page itself never scrolls; its content scrolls in a box of its own. -->
+  <style>
+    html, body { height: 100%; margin: 0; overflow: hidden; font-family: sans-serif; }
+    .app { display: flex; height: 100vh; }
+    nav { width: 180px; padding: 16px; border-right: 1px solid #ddd; }
+    main { flex: 1; overflow-y: auto; padding: 16px; }
+    .badge { display: inline-flex; margin-left: 6px; padding: 0 8px; border-radius: 6px; background: #c33; color: white; }
+    .bill { height: 56px; border-bottom: 1px solid #eee; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <nav><a href="home.html">Home</a></nav>
+    <main>
+      <h1>December</h1>
+      <table><tr><td data-testid="students"><span>84 students<span class="badge">12 overdue</span></span></td></tr></table>
+      <label for="due">Due date</label>
+      <input id="due" data-testid="due" readonly placeholder="Pick a date">
+      <button data-testid="pick" onclick="document.getElementById('due').value = '2026-12-31'">31 December</button>
+      <button data-testid="close">Close the month</button>
+      <button data-testid="note">Add a note</button>
+      <p data-testid="state">The month is open</p>
+      <div id="bills"></div>
+      <p data-testid="last">The last bill</p>
+    </main>
+  </div>
+  <script>
+    for (let i = 1; i <= 40; i++) {
+      const b = document.createElement('div');
+      b.className = 'bill';
+      b.textContent = 'Bill ' + i;
+      document.getElementById('bills').appendChild(b);
+    }
+    const state = document.querySelector('[data-testid=state]');
+    document.querySelector('[data-testid=close]').addEventListener('click', () => {
+      state.textContent = confirm('Close December?') ? 'The month is closed' : 'The month is still open';
+    });
+    document.querySelector('[data-testid=note]').addEventListener('click', () => {
+      const note = prompt('A note for December?', '');
+      state.textContent = note ? 'Noted: ' + note : 'No note';
+    });
+  </script>
+</body>
+</html>
