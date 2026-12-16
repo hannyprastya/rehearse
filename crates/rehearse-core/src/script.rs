@@ -23,6 +23,30 @@ var console = { log: function () {
   __log(parts.join(' '));
 } };
 function json(text) { return JSON.parse(text); }
+// Numbers in a locale's way (CLDR's separators and digits, as browsers write them): the engine has
+// no Intl of its own. Numbers only: no currency, percent or dates.
+var Intl = {
+  NumberFormat: function NumberFormat(locales, options) {
+    if (!(this instanceof NumberFormat)) return new NumberFormat(locales, options);
+    var o = options || {};
+    var style = o.style || 'decimal';
+    if (style !== 'decimal') {
+      throw new RangeError("Intl.NumberFormat's style '" + style + "' is not in a flow's scripts, only numbers: " +
+        "format the number and put the currency's sign or the % beside it");
+    }
+    var locale = Array.isArray(locales) ? locales[0] : locales;
+    this.__locale = locale === undefined || locale === null ? 'en-US' : String(locale);
+    this.__options = JSON.stringify({ min: o.minimumFractionDigits, max: o.maximumFractionDigits,
+      grouping: o.useGrouping !== false && o.useGrouping !== 'false' });
+  }
+};
+Intl.NumberFormat.prototype.format = function (n) {
+  var a = JSON.parse(__number(Number(n), this.__locale, this.__options));
+  if (a.error) throw new RangeError(a.error);
+  return a.text;
+};
+Intl.NumberFormat.prototype.resolvedOptions = function () { return { locale: this.__locale, numberingSystem: 'latn' }; };
+Number.prototype.toLocaleString = function (locales, options) { return new Intl.NumberFormat(locales, options).format(this); };
 var http = {
   request: function (url, o) {
     o = o || {};
@@ -228,6 +252,17 @@ impl Js {
             )
             .map_err(|e| e.to_string())?;
             g.set("__http", http).map_err(|e| e.to_string())?;
+            let number = Function::new(ctx.clone(), |n: f64, locale: String, options: String| {
+                let o: Value = serde_json::from_str(&options).unwrap_or_default();
+                let digits = |k: &str| o.get(k).and_then(Value::as_u64).map(|d| d.min(100) as u8);
+                let grouping = o.get("grouping").and_then(Value::as_bool).unwrap_or(true);
+                match locale_number(n, &locale, digits("min"), digits("max"), grouping) {
+                    Ok(text) => serde_json::json!({ "text": text }).to_string(),
+                    Err(e) => serde_json::json!({ "error": e }).to_string(),
+                }
+            })
+            .map_err(|e| e.to_string())?;
+            g.set("__number", number).map_err(|e| e.to_string())?;
             ctx.eval::<(), _>(PRELUDE).map_err(|e| caught(&ctx, e))?;
             ctx.eval::<(), _>(RANDOM).map_err(|e| caught(&ctx, e))?;
             for (name, value) in globals {
@@ -254,6 +289,36 @@ impl Js {
         out.logs = logs.lock().map(|l| l.clone()).unwrap_or_default();
         Ok(out)
     }
+}
+
+/// A number as `toLocaleString` and `Intl.NumberFormat` write it in `locale`: CLDR's grouping,
+/// decimal sign and digits, from `min` to `max` (by default 0 to 3) digits after the decimal sign,
+/// rounded half away from zero, as JavaScript rounds them.
+fn locale_number(n: f64, locale: &str, min: Option<u8>, max: Option<u8>, grouping: bool) -> Result<String, String> {
+    use icu_decimal::input::Decimal;
+    use icu_decimal::options::GroupingStrategy;
+    if n.is_nan() {
+        return Ok("NaN".into());
+    }
+    if n.is_infinite() {
+        return Ok(if n > 0.0 { "∞" } else { "-∞" }.into());
+    }
+    let loc: icu_locale_core::Locale = locale.parse().map_err(|_| format!("`{locale}` is not a locale"))?;
+    let strategy = if grouping { GroupingStrategy::Auto } else { GroupingStrategy::Never };
+    let f = icu_decimal::DecimalFormatter::try_new((&loc).into(), strategy.into())
+        .map_err(|e| format!("no number format for `{locale}`: {e}"))?;
+    let min = min.unwrap_or(0);
+    let max = max.unwrap_or(3).max(min);
+    if min > 20 || max > 20 {
+        return Err("fraction digits go from 0 to 20".into());
+    }
+    // Rust writes a float as the shortest text that reads back as it, never with an exponent.
+    let mut d = Decimal::try_from_str(&format!("{n}")).map_err(|e| format!("{n}: {e:?}"))?;
+    let half_away = fixed_decimal::SignedRoundingMode::Unsigned(fixed_decimal::UnsignedRoundingMode::HalfExpand);
+    d.round_with_mode(-i16::from(max), half_away);
+    d.absolute.trim_end();
+    d.absolute.pad_end(-i16::from(min));
+    Ok(f.format(&d).to_string())
 }
 
 /// A JavaScript value as JSON: `undefined` and functions are null.
@@ -418,6 +483,42 @@ mod tests {
         assert_eq!(o.value, serde_json::json!({ "who": "Ann", "n": 3 }), "an object literal is an expression");
         let o = js.run("missing || 'guest'", &g, Duration::from_secs(1), false, None);
         assert!(o.unwrap_err().contains("ReferenceError"), "a name nobody set is an error, not undefined");
+    }
+
+    #[test]
+    fn numbers_are_written_in_a_locale_as_a_browser_writes_them() {
+        let js = Js::new().unwrap();
+        let g = Map::new();
+        let run = |code: &str| js.run(code, &g, Duration::from_secs(1), false, None).unwrap().value;
+        // Each as Node (full ICU) writes it.
+        for (code, want) in [
+            ("(175000).toLocaleString('id-ID')", "175.000"),
+            ("(1234.5).toLocaleString('en-US')", "1,234.5"),
+            ("(1234.5).toLocaleString('de-DE', { minimumFractionDigits: 2 })", "1.234,50"),
+            ("(0.125).toLocaleString('en-US', { maximumFractionDigits: 2 })", "0.13"),
+            ("(1234567.891).toLocaleString('fr-FR')", "1\u{202f}234\u{202f}567,891"),
+            ("(1234567).toLocaleString('en-IN')", "12,34,567"),
+            ("(-5.5).toLocaleString('id-ID')", "-5,5"),
+            ("(175000).toLocaleString('id-ID', { useGrouping: false })", "175000"),
+            ("(1.0005).toLocaleString('en-US')", "1.001"),
+            ("(2.5).toLocaleString('en-US', { maximumFractionDigits: 0 })", "3"),
+            ("(1234).toLocaleString('ar-EG')", "١٬٢٣٤"),
+            ("(1234.5).toLocaleString()", "1,234.5"),
+            ("new Intl.NumberFormat('id-ID').format(2500000)", "2.500.000"),
+            ("Intl.NumberFormat(['id-ID', 'en'], { maximumFractionDigits: 0 }).format('99.5')", "100"),
+        ] {
+            assert_eq!(run(code), Value::String(want.into()), "{code}");
+        }
+        let e = js.run(
+            "(5).toLocaleString('id-ID', { style: 'currency', currency: 'IDR' })",
+            &g,
+            Duration::from_secs(1),
+            false,
+            None,
+        );
+        assert!(e.unwrap_err().contains("only numbers"), "a currency is said to be missing, not written wrong");
+        let e = js.run("(5).toLocaleString('not a locale!')", &g, Duration::from_secs(1), false, None);
+        assert!(e.unwrap_err().contains("is not a locale"));
     }
 
     #[test]
