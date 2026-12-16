@@ -442,7 +442,7 @@ impl Studio {
         let (session, results) = (opened.session, opened.results);
         // So `rehearse tree` and `do` reach it, and `rehearse test` ends it first, as any session.
         let hosted = match crate::new_id() {
-            Ok(id) => crate::host(session.clone(), &id, path.to_string(), &results, NO_IDLE).await,
+            Ok(id) => crate::host(session.clone(), &id, path.to_string(), &results, None, NO_IDLE).await,
             Err(e) => Err(e),
         };
         if let Err(e) = hosted {

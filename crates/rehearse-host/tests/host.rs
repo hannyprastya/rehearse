@@ -40,6 +40,7 @@ async fn a_host_takes_requests_until_it_is_stopped() {
         flow: "flow.yaml".into(),
         results: dir.path().into(),
         ended: false,
+        workspace: None,
     };
     file.write(dir.path()).unwrap();
     let path = dir.path().join(SessionFile::NAME);

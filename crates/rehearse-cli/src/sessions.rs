@@ -137,8 +137,8 @@ pub async fn session(c: SessionCommand) -> ExitCode {
             }
         },
         SessionCommand::List(w) => {
-            let Ok(output) = output_of(&w.common, w.output.as_deref()) else { return bad("no workspace") };
-            let all = rehearse_host::find(&output).await;
+            let Ok((output, base)) = output_of(&w.common, w.output.as_deref()) else { return bad("no workspace") };
+            let all = rehearse_host::find_for(&output, &base).await;
             if w.common.json {
                 outln!("{}", serde_json::to_string(&all).unwrap_or_default());
             } else if all.is_empty() {
@@ -153,16 +153,18 @@ pub async fn session(c: SessionCommand) -> ExitCode {
     }
 }
 
-fn output_of(common: &Common, given: Option<&Path>) -> Result<PathBuf, String> {
+/// The workspace's results folder (or the one given), and the workspace's own folder.
+fn output_of(common: &Common, given: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
     let (ws, base) = prep::load_workspace(common.workspace.as_deref())?;
-    Ok(prep::output(given, &ws, &base))
+    Ok((prep::output(given, &ws, &base), base))
 }
 
 /// The session a command means: by id, else `REHEARSE_SESSION`, else the only one running.
 async fn find(w: &Which) -> Result<SessionFile, ExitCode> {
-    let output = output_of(&w.common, w.output.as_deref()).map_err(bad)?;
+    let (output, base) = output_of(&w.common, w.output.as_deref()).map_err(bad)?;
     let wanted = w.session.clone().or_else(|| std::env::var("REHEARSE_SESSION").ok());
-    let all = rehearse_host::find(&output).await;
+    // Whatever folder each writes its results to: `--output` names one more to look in.
+    let all = rehearse_host::find_for(&output, &base).await;
     match wanted {
         Some(id) => all.into_iter().find(|s| s.id == id).ok_or_else(|| {
             bad(format!("no session `{id}` is running here: `rehearse session list` shows those that are"))
@@ -285,7 +287,7 @@ async fn open_session(
     platform: Option<&str>,
     vars: &[String],
     results: &Path,
-) -> Result<(rehearse_core::Session, String), Failure> {
+) -> Result<(rehearse_core::Session, String, PathBuf), Failure> {
     let setup =
         |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
     let (ws, base) = prep::load_workspace(workspace).map_err(setup)?;
@@ -302,10 +304,10 @@ async fn open_session(
     let engine = prep::engine(devices).await.map_err(setup)?;
     let sinks = prep::result_sinks(results).map_err(setup)?;
     let run = results.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let options = prep::options(ws, base, platform, vars, run);
+    let options = prep::options(ws, base.clone(), platform, vars, run);
     let flow_file = source.file.clone();
     let session = engine.start_session(source, options, Bus::new(sinks)).await?;
-    Ok((session, flow_file))
+    Ok((session, flow_file, base))
 }
 
 pub async fn host(a: HostArgs) -> ExitCode {
@@ -316,7 +318,7 @@ pub async fn host(a: HostArgs) -> ExitCode {
     };
     let setup =
         |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
-    let (session, flow_file) = match open_session(
+    let (session, flow_file, base) = match open_session(
         &a.flow,
         a.workspace.as_deref(),
         a.environment.as_deref(),
@@ -329,7 +331,8 @@ pub async fn host(a: HostArgs) -> ExitCode {
         Ok(s) => s,
         Err(f) => return fail_with(f),
     };
-    let hosted = rehearse_host::host(session.clone(), &a.id, flow_file, &a.results, rehearse_host::IDLE).await;
+    let hosted =
+        rehearse_host::host(session.clone(), &a.id, flow_file, &a.results, Some(&base), rehearse_host::IDLE).await;
     let serving = match hosted {
         Ok(s) => s,
         Err(e) => {
@@ -575,14 +578,14 @@ pub struct InspectArgs {
 /// people writing a flow by hand, using the app as they go.
 pub async fn inspect(a: InspectArgs) -> ExitCode {
     let output = match output_of(&a.common, a.output.as_deref()) {
-        Ok(o) => o,
+        Ok((o, _)) => o,
         Err(e) => return bad(e),
     };
     let (_, dir) = match prep::run_folder(&output) {
         Ok(r) => r,
         Err(e) => return bad(e),
     };
-    let (session, _) = match open_session(
+    let (session, _, _) = match open_session(
         &a.flow,
         a.common.workspace.as_deref(),
         a.environment.as_deref(),
