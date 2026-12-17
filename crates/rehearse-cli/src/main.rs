@@ -577,6 +577,9 @@ async fn devices(a: DevicesArgs) -> ExitCode {
             for s in rehearse_platform_ios::Simulator::booted().await {
                 outln!("ios  {}  {}", s.udid(), s.name());
             }
+            for p in rehearse_platform_ios::Iphone::wired().await {
+                outln!("ios  {}  {} (a real iPhone, on the cable)", p.udid(), p.name());
+            }
             for (serial, lines, _) in rehearse_platform_android::pending(&rehearse_platform_android::state_dir()) {
                 outln!(
                     "note: a run that was killed left {} change{} on {serial}: `rehearse devices restore` puts {} back",

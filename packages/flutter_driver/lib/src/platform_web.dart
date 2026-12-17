@@ -26,3 +26,6 @@ String get platformName => 'web';
 
 /// Keeps the app at full speed while it is driven: the browser is started so that it does.
 void stayAwake() {}
+
+/// A web page has no cable: it dials only its own machine.
+Future<bool> cablePeer(String host) async => false;

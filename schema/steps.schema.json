@@ -103,6 +103,10 @@
             "bundle": {
               "description": "Its bundle identifier",
               "type": "string"
+            },
+            "device": {
+              "description": "The .app folder built for real iPhones (build/ios/iphoneos/Runner.app), signed by Xcode for the one on this Mac's cable",
+              "type": "string"
             }
           },
           "required": [

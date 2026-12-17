@@ -423,6 +423,11 @@ pub async fn devices_for(flows: &[FlowSource]) -> Vec<Arc<dyn Device>> {
             devices.push(Arc::new(s));
         }
     }
+    if flows.iter().any(|f| f.flow.all_apps().values().any(|a| a.ios.as_ref().is_some_and(|b| b.device.is_some()))) {
+        for p in rehearse_platform_ios::Iphone::wired().await {
+            devices.push(Arc::new(p));
+        }
+    }
     if flows.iter().any(|f| f.flow.all_apps().values().any(|a| a.web.is_some())) {
         if let Some(browser) = rehearse_platform_desktop::web::find_browser() {
             devices.push(Arc::new(rehearse_platform_desktop::web::Web::new(browser)));

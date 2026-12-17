@@ -71,6 +71,17 @@ void main() {
       }
     });
 
+    test("on a real iPhone, the Mac at the other end of its cable: checked before it is dialled", () {
+      final read = readLaunch({...env, 'REHEARSE_URL': 'ws://[fd18:f6e4:b0c0::2]:61000/'}, []);
+      expect(read.settings, isNotNull);
+      expect(read.settings!.overCable, isTrue, reason: 'dialled only once the cable is found to lead there');
+      expect(read.settings!.dialUri.host, 'fd18:f6e4:b0c0::2');
+      expect(readLaunch(env, []).settings!.overCable, isFalse);
+      for (final url in ['ws://[fe80::1]:1/', 'ws://[2001:db8::1]:1/', 'ws://fd.example.com:1/']) {
+        expect(readLaunch({...env, 'REHEARSE_URL': url}, []).problem, contains('dials only this machine'), reason: url);
+      }
+    });
+
     test('an address that is not a WebSocket with a port is refused', () {
       for (final url in ['http://127.0.0.1:1/', 'ws://127.0.0.1/', 'not a url at all']) {
         expect(readLaunch({...env, 'REHEARSE_URL': url}, []).problem, contains('must be ws://'), reason: url);
