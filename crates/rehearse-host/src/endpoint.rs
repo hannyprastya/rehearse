@@ -161,7 +161,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_hosts_pipe_grants_nothing_to_others_on_any_instance() {
-        let mut want = vec![rehearse_process::current_user_sid().unwrap(), "SY".to_string()];
+        let mut want = vec![rehearse_process::current_user_sid().unwrap(), "S-1-5-18".to_string()];
         want.sort();
         let endpoint = Endpoint::for_session(&format!("acl-{}", std::process::id()));
         let mut l = endpoint.listen().unwrap();
