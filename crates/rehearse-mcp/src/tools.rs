@@ -12,7 +12,8 @@ use tokio::sync::Mutex;
 
 use crate::Workbench;
 
-pub(crate) const INSTRUCTIONS: &str = "Rehearse drives a Flutter app built with its driver, and the system's own screens on Android. \
+pub(crate) const INSTRUCTIONS: &str = "Rehearse drives an app on Windows, macOS, Android, iOS or the web from outside, with `driver: outside` in its block; \
+a Flutter app's test build through the driver inside it, Linux included; and the system's own screens with `system:` steps. \
 To explore: `start_app` with a flow whose app and setup to use, `tree` to see what is on screen (each element has a ref such as e12), \
 `step` to take any flow step (`tap: { ref: e12 }`, `setText: { id: pin, to: \"1234\" }`, `see: { text: Welcome }`), and `screenshot` when the picture matters. \
 `steps_so_far` gives what passed as a flow, with refs written as selectors; save it as a file and `run_flow` it from a fresh start. \

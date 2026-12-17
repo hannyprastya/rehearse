@@ -437,7 +437,7 @@ impl Device for Desktop {
         {
             let _ = running.stop().await;
             Err(DeviceError(format!(
-                "`driver: outside` on {} comes later; today on Windows, macOS, Android, iOS simulators and the web",
+                "`driver: outside` on {} comes later; today on Windows, macOS, Android, iOS (simulators and wired iPhones) and the web",
                 self.platform
             )))
         }

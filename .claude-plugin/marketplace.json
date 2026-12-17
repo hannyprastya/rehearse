@@ -8,7 +8,7 @@
     {
       "name": "rehearse",
       "source": ".",
-      "description": "Teaches Claude to explore a Flutter app with Rehearse, save what worked as a YAML flow, run it from a fresh start, and fix it from a failure's bundle."
+      "description": "Teaches Claude to explore an app with Rehearse (native Windows, macOS, Android or iOS, a web page, or Flutter), save what worked as a YAML flow, run it from a fresh start, and fix it from a failure's bundle."
     }
   ]
 }

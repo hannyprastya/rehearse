@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  UI tests for Flutter apps, in YAML, on desktops and phones, that an AI agent can write by using the app.
+  UI tests in YAML for desktop, mobile and web apps, that an AI agent can write by using the app.
 </p>
 
 <p align="center">
@@ -55,11 +55,18 @@ Results: rehearse-results/2026-12-13_03-20-20/report.html
 
 Every step waits for the screen to settle and for its element, so a flow needs no sleeps. A failed step leaves a bundle (the error with the nearest matches, the screen's tree, a screenshot, the app's log) that a person or an agent can read to fix the flow or report the bug.
 
+**Any app, two ways in.** The flows, steps and selectors are the same either way:
+
+- **From outside, for any app.** A native Windows, macOS, Android or iOS app, or any web page (React, plain HTML, anything a browser shows), is driven as it is installed, release build included, through what the platform gives a screen reader: UI Automation, the Mac's accessibility API, UIAutomator, XCUITest, the browser's DevTools. The app carries nothing of Rehearse: `driver: outside` in its block.
+- **From inside, for Flutter.** A Flutter app's test build carries Rehearse's driver, which sees what Flutter knows: when a frame is drawn, its translation keys, its own HTTP and log. Steps wait on the app itself, never on a guess.
+
+What the system draws over an app (a permission dialog, the PIN prompt, a file dialog, an alert) is driven from outside beside either, with `system:` steps.
+
 <!-- ## See it: a short recording of Claude Code exploring an app over MCP and saving the flow goes here. -->
 
 ## Install
 
-Rehearse has two parts: the `rehearse` command, and a Dart package your app's test build includes.
+Rehearse is the `rehearse` command. A Flutter app also takes a Dart package into its test build; any other app needs nothing.
 
 **The command.** Until there are releases, build it from a clone, with Rust installed:
 
@@ -67,7 +74,21 @@ Rehearse has two parts: the `rehearse` command, and a Dart package your app's te
 cargo install --path crates/rehearse-cli
 ```
 
-**The driver, in your app.** Add the package, then give the test build an entry of its own, beside `main.dart`:
+**Any app, from outside.** Name its build in the flow's `app:` and add `driver: outside`. The same flow can name it on each platform:
+
+```yaml
+app:
+  windows: build/my_app.exe
+  macos: build/MyApp.app/Contents/MacOS/MyApp
+  android: { apk: build/app-release.apk, package: com.example.myapp }
+  ios: { app: build/MyApp.app, bundle: com.example.myapp }   # a simulator's build; `device:` beside it for a wired iPhone
+  web: https://localhost:3000                                # or a folder of static files
+  driver: outside
+```
+
+Give the elements flows need an identifier where the toolkit has one: an `AutomationId` on Windows, `.accessibilityIdentifier` on macOS and iOS, a `resource-id` on Android, `data-testid` on the web. Words and roles (`tap: { text: Sign in, role: button }`) find the same control on every platform where ids differ. On a Mac, the terminal that runs `rehearse` needs Accessibility and Screen Recording allowed; Android needs `adb`, iOS Xcode, the web Chrome or Edge.
+
+**The driver, in a Flutter app.** Add the package, then give the test build an entry of its own, beside `main.dart`:
 
 ```yaml
 # pubspec.yaml
@@ -103,7 +124,7 @@ cargo xtask driver
 
 It checks and tests the driver, builds the example for this desktop with the driver in it, and runs its flows end to end; with an Android emulator or device attached, the Android flows too. To run them yourself, `cd packages/flutter_driver/example` and `rehearse test`.
 
-For a product with a server, see [examples/](examples): a shop's till that sells offline and syncs, checked through its server's API, and a team's two apps on one phone, a code passed between them and a leave approved with the device's PIN. `cargo xtask examples` builds and runs both.
+For apps without Flutter, and products with a server, see [examples/](examples): one flow on a plain Win32 app, a plain Java Android app and plain SwiftUI apps for iOS and macOS, none with anything of Rehearse inside; a plain HTML page signed in to and synced offline; a shop's till that sells offline and syncs, checked through its server's API; and a team's two apps on one phone, a code passed between them and a leave approved with the device's PIN. `cargo xtask examples` builds and runs them.
 
 ## With an AI agent
 
@@ -141,7 +162,7 @@ UI tests are Rehearse flows in flows/. Before writing or running one, read https
 
 An agent that has only Rehearse's MCP tools can't start programs (a `run` step, a `setup:` or an app's build it writes itself) or send requests beyond this machine and the hosts your files name, unless the server is started with `--allow-commands`: an app's screen can hold text written to steer it.
 
-## Next to Flutter's `integration_test`
+## For a Flutter app, next to `integration_test`
 
 The same check in each: sign in, and see the welcome.
 
@@ -188,7 +209,7 @@ testWidgets('sign in', (tester) async {
 | The backend started, and what it recorded checked, in the same file | ✅ | ⚠️ in Dart, by hand |
 | A results folder: JUnit, an HTML report, a bundle per failure | ✅ | ⚠️ the test's output |
 
-What it costs: the app is built with the driver in it, so Rehearse tests a test build. A tool that drives apps from outside tests any installed app, a release build included, and apps not built with Flutter, which Rehearse doesn't yet.
+What it costs: with the driver inside, Rehearse tests a test build. A release build, or an app that isn't Flutter, runs with `driver: outside` instead: the same flows, with fewer abilities (no translation keys unless its block names the files, no app's own HTTP, and waiting for the screen to settle only where the platform can say).
 
 ## Features
 
@@ -198,8 +219,8 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 - [Offline](docs/DESIGN.md#the-flutter-driver): the app's own connections cut, or the whole device's.
 - [JavaScript](docs/DESIGN.md#variables-and-scripting): `${…}` holds any expression; `script`, `eval` and `check` run scripts with the flow's variables, `output` and `http`, under a time and a memory limit.
 - [The backend](docs/DESIGN.md#steps): `setup:` starts it and waits until it is ready; `http` checks what it recorded, signed in as a test account, asked again until it holds.
-- [The system's own screens](docs/DESIGN.md#the-systems-own-screens): on Android, permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys; on Windows, a file dialog answered.
-- Apps without the driver (`driver: outside`): [any web page](docs/DESIGN.md#any-web-page), and native Windows and Android apps, driven from outside through the platform's accessibility with the same flows and selectors.
+- [The system's own screens](docs/DESIGN.md#the-systems-own-screens): on Android, permission dialogs answered (or answered up front), the device's PIN set, typed at the lock screen and taken off again, device keys; on Windows, a file dialog answered; on macOS and iOS, an alert or a permission answered.
+- [Apps without the driver](docs/DESIGN.md#drivers) (`driver: outside`): native Windows, macOS, Android and iOS apps, and [any web page](docs/DESIGN.md#any-web-page), driven from outside through the platform's accessibility (UI Automation, the Mac's accessibility API, UIAutomator, XCUITest, the browser's DevTools) with the same flows and selectors. Release builds included.
 - [Steps a model judges](docs/DESIGN.md#steps-a-model-judges): `ai: { see: … }`, `ai: { noDefects: true }`, `ai: { read: …, as: … }` for what no selector can say, with your own provider: Anthropic, OpenAI, or any OpenAI-compatible server, a local one included; `--no-ai` skips them.
 - [Several apps](docs/DESIGN.md#several-apps-several-people) in one flow, each brought forward on a phone, a value passed from one to the other.
 - [Environments](docs/DESIGN.md#environments): the same flows on dev, staging and production, with `rehearse test -e stg`.
@@ -214,9 +235,11 @@ What it costs: the app is built with the driver in it, so Rehearse tests a test 
 
 | | Windows | Linux | Android | Web | macOS | iOS |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Flows on the app | ✅ | ✅ | ✅ | ✅ Chrome, Edge | ✅ | ✅ simulators |
-| The system's own screens | ✅ | – | ✅ | – | – | planned |
-| Apps without the driver (`driver: outside`) | ✅ | – | ✅ | ✅ any page | – | planned |
+| Any app, from outside (`driver: outside`) | ✅ | – | ✅ | ✅ any page, Chrome or Edge | ✅ | ✅ simulators, a wired iPhone |
+| A Flutter app, with the driver inside | ✅ | ✅ | ✅ | ✅ Chrome, Edge | ✅ | ✅ simulators, a wired iPhone |
+| The system's own screens (`system:`) | ✅ | – | ✅ | – | ✅ | ✅ |
+
+On Linux, only Flutter apps for now: an outside driver there comes later.
 
 `cargo xtask driver` runs the example's flows end to end on this desktop (Windows, Linux or macOS), in headless Chrome, on an Android emulator (API 35), and on a Mac's booted iOS simulator; CI does the same for every change, all but iOS.
 
