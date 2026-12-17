@@ -1,6 +1,9 @@
-<!-- A logo goes here, centered, with a dark-mode version. -->
-
-<h1 align="center">Rehearse</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
+    <img src="assets/logo/logo-light.svg" alt="Rehearse" width="240">
+  </picture>
+</h1>
 
 <p align="center">
   UI tests for Flutter apps, in YAML, on desktops and phones, that an AI agent can write by using the app.

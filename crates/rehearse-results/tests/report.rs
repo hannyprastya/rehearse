@@ -207,6 +207,10 @@ fn the_html_report_runs_nothing_from_the_app() {
     assert!(h.contains("Sale &lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(h.contains("Content-Security-Policy"));
     assert!(h.contains("default-src 'none'"));
+    assert!(
+        h.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,"),
+        "Rehearse's mark on the tab"
+    );
     assert!(h.contains("<img src=\"01-sale/steps/001.png\""));
     assert!(h.contains("sale 41 &lt;queued&gt;"));
     assert!(!h.contains("http://") && !h.contains("https://"), "nothing loaded from elsewhere");
