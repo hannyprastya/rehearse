@@ -723,7 +723,8 @@ fn web_a_platform_views_page_is_read_tapped_and_drawn() {
     // The button inside was the page's own, found through the browser: its `id` is the element's.
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
     assert!(events.contains(r#"button \"Press inside\" id=inside"#), "the page's button, joined under the view");
-    // The step's picture shows the view's page (white), where Flutter drew nothing (the app's dark background).
+    // The step's picture shows the view's page (white), where Flutter drew nothing, inside the app's
+    // own bar, which the example draws dark in either theme (a runner's is light, a Mac's often dark).
     let png = std::fs::read(run_dir.join("01-a-button-inside-a-platform-view-pressed/steps/005.png")).unwrap();
     let p = rehearse_core::picture::Picture::from_png(&png).unwrap();
     let at = |x: u32, y: u32| p.rgba[((y * p.width + x) * 4) as usize];

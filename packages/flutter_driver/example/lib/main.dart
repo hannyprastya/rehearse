@@ -374,7 +374,12 @@ class _WebScreenState extends State<WebScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Web view')),
+      // Dark in either theme: a test tells Flutter's bar from the page's white by it.
+      appBar: AppBar(
+        title: const Text('Web view'),
+        backgroundColor: Colors.teal.shade900,
+        foregroundColor: Colors.white,
+      ),
       body: Column(
         children: [
           Padding(
