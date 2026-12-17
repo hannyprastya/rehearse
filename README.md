@@ -26,6 +26,8 @@
 
 ---
 
+https://github.com/user-attachments/assets/d26a4d4c-a850-418b-b6a9-fa34f7868fdc
+
 A flow is the steps a person takes, written down. Rehearse starts the app, takes them, and checks what it shows:
 
 ```yaml
@@ -62,8 +64,6 @@ Every step waits for the screen to settle and for its element, so a flow needs n
 - **From inside, for Flutter.** A Flutter app's test build carries Rehearse's driver, which sees what Flutter knows: when a frame is drawn, its translation keys, its own HTTP and log. Steps wait on the app itself, never on a guess.
 
 What the system draws over an app (a permission dialog, the PIN prompt, a file dialog, an alert) is driven from outside beside either, with `system:` steps.
-
-<!-- ## See it: a short recording of Claude Code exploring an app over MCP and saving the flow goes here. -->
 
 ## Install
 
