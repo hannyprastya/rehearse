@@ -45,6 +45,17 @@ impl Changes {
         self.save(&back);
     }
 
+    /// The commands that put these back, if an earlier run left them changed, and their record
+    /// cleared: to be run before this run changes them again.
+    pub(crate) fn left(&self, what: &[&str]) -> Vec<Vec<String>> {
+        let mut back = lock(&self.back);
+        let out: Vec<Vec<String>> = what.iter().filter_map(|w| back.remove(*w)).collect();
+        if !out.is_empty() {
+            self.save(&back);
+        }
+        out
+    }
+
     /// Every command, and the record cleared.
     pub(crate) fn take_all(&self) -> Vec<Vec<String>> {
         let mut back = lock(&self.back);
