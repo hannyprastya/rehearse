@@ -1,6 +1,6 @@
 [package]
 name = "rehearse-platform-ios"
-description = "An iOS simulator, through simctl, as a Rehearse device: installing, clearing and starting apps with the run's settings."
+description = "An iOS simulator, through simctl, or a wired iPhone, through devicectl, as a Rehearse device: installing, clearing and starting apps with the run's settings."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

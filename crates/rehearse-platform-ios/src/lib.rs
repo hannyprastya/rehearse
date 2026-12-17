@@ -25,9 +25,11 @@ use tokio::process::Child;
 mod changes;
 mod iphone;
 mod runner;
+mod screen;
 mod system;
+mod usbmux;
 
-pub use iphone::{Iphone, Wired, mac_side, over_cable, parse_wired};
+pub use iphone::{Iphone, Wired, askable, mac_side, over_cable, parse_wired, team_of};
 
 use changes::Changes;
 
@@ -184,7 +186,8 @@ impl Simulator {
 
     /// The outside driver, through Rehearse's runner on the simulator.
     async fn outside(&self) -> Result<system::SystemDriver, DeviceError> {
-        let runner = runner::Runner::get(&self.udid, &self.changes).await.map_err(DeviceError)?;
+        let target = runner::Target::Simulator(self.udid.clone());
+        let runner = runner::Runner::get(&target, &self.changes).await.map_err(DeviceError)?;
         system::SystemDriver::new(runner, self.launched.clone()).await.map_err(|e| DeviceError(e.message))
     }
 
@@ -562,18 +565,25 @@ impl Recording for SimulatorRecording {
 }
 
 /// Puts back what runs that were killed left changed on the simulators booted
-/// now. Says what it did, a line each; nothing when there is nothing to do.
+/// now, and on this Mac for the iPhones (what a run leaves of an iPhone's is on
+/// this Mac: its runner's xcodebuild, its video). Says what it did, a line each;
+/// nothing when there is nothing to do.
 pub async fn restore_left() -> Vec<String> {
     let left = changes::pending(&rehearse_process::state_dir());
     if left.is_empty() {
         return Vec::new();
     }
     let booted = parse_booted(&simctl(&["list", "devices", "booted", "--json"]).await.unwrap_or_default());
+    let all = simctl(&["list", "devices", "--json"]).await.unwrap_or_default();
     let mut out = Vec::new();
     for udid in left {
-        let Some(sim) = booted.iter().find(|b| b.udid == udid) else {
-            out.push(format!("simulator {udid}: not booted; boot it and run this again"));
-            continue;
+        let name = match booted.iter().find(|b| b.udid == udid) {
+            Some(sim) => sim.name.clone(),
+            None if all.contains(&udid) => {
+                out.push(format!("simulator {udid}: not booted; boot it and run this again"));
+                continue;
+            }
+            None => format!("iPhone {udid}"),
         };
         let changes = Changes::new(&udid);
         let mut failed = Vec::new();
@@ -583,9 +593,9 @@ pub async fn restore_left() -> Vec<String> {
             }
         }
         out.push(if failed.is_empty() {
-            format!("{}: put back what a run left changed", sim.name)
+            format!("{name}: put back what a run left changed")
         } else {
-            format!("{}: could not put everything back: {}", sim.name, failed.join("; "))
+            format!("{name}: could not put everything back: {}", failed.join("; "))
         });
     }
     out

@@ -2,7 +2,7 @@
 # step, through XCUITest. iOS's alert has no ids, so its words find it.
 name: the app asks for the microphone, and the person allows it
 app:
-  ios: { app: build/ios/iphonesimulator/Runner.app, bundle: dev.rehearse.rehearseExample }
+  ios: { app: build/ios/iphonesimulator/Runner.app, device: build/ios/iphoneos/Runner.app, bundle: dev.rehearse.rehearseExample }
   permissions: { microphone: ask }
 steps:
   - flow: flows/shared/sign-in.yaml

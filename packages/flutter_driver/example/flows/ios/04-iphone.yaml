@@ -1,0 +1,20 @@
+# What a real iPhone can be changed by, as a simulator can, and put back at the
+# end: dark mode and where it says it is, through XCUITest; and the permission
+# asked again, the one answer an iPhone can be given ahead. With a video of the
+# whole flow, the iPhone's screen as QuickTime takes it.
+name: an iPhone darkened and moved, with its video
+video: true
+app:
+  ios: { app: build/ios/iphonesimulator/Runner.app, device: build/ios/iphoneos/Runner.app, bundle: dev.rehearse.rehearseExample }
+  permissions: { microphone: ask }
+steps:
+  - darkMode: false
+  - see: { id: theme, text: Light }
+  - darkMode: true
+  - see: { id: theme, text: Dark }
+  - check: ${rehearse.darkMode}
+  - location: "52.37,4.89"
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: askMicrophone }
+  - system: { tap: { text: "Don’t Allow", role: button } }
+  - see: { id: deviceState, text: "microphone: denied" }

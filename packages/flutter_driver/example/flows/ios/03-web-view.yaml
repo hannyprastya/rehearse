@@ -3,7 +3,7 @@
 # it; the press reaches the page, which tells the app.
 name: a button inside a web view, pressed
 app:
-  ios: { app: build/ios/iphonesimulator/Runner.app, bundle: dev.rehearse.rehearseExample }
+  ios: { app: build/ios/iphonesimulator/Runner.app, device: build/ios/iphoneos/Runner.app, bundle: dev.rehearse.rehearseExample }
 steps:
   - flow: flows/shared/sign-in.yaml
   - tap: { id: openWeb }

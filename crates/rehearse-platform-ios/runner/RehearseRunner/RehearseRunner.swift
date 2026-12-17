@@ -1,16 +1,18 @@
-// Rehearse's runner on an iOS simulator: the screen's tree, touches and
-// typing through XCUITest, for what an app's own driver can't reach (the
-// system's alerts, an app with no driver in it, a web view's page).
+// Rehearse's runner on an iOS simulator or a wired iPhone: the screen's tree,
+// touches and typing through XCUITest, for what an app's own driver can't
+// reach (the system's alerts, an app with no driver in it, a web view's page).
 //
 // One test that serves until it is told to stop, or ended: it listens on
-// this machine's loopback (a simulator shares it) at the port it is given,
-// and answers one JSON line per request after the first line, the run's
-// token. Both come in its environment, never its arguments:
+// its device's loopback at the port it is given, and answers one JSON line
+// per request after the first line, the run's token. A simulator shares the
+// Mac's loopback; an iPhone's is reached over the cable, through the Mac's
+// usbmuxd. The port and the token come in its environment, never its arguments:
 // xcodebuild hands it `TEST_RUNNER_REHEARSE_PORT` as `REHEARSE_PORT`.
 //
 // Rectangles and points are in the screen's pixels, as Rehearse's drivers
 // give them; XCUITest's are in points.
 
+import CoreLocation
 import Foundation
 import UIKit
 import XCTest
@@ -184,6 +186,26 @@ final class Server {
             try focused().typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
         case "key":
             try key(req["key"] as? String ?? "")
+        case "resetPermission":
+            // The app asks again, as it did first: on an iPhone, the one answer that can be set ahead.
+            guard let bundle = req["bundle"] as? String else { throw Failure(message: "no bundle") }
+            XCUIApplication(bundleIdentifier: bundle).resetAuthorizationStatus(for: try resource(req["name"] as? String ?? ""))
+        case "appearance":
+            if let dark = req["dark"] as? Bool {
+                XCUIDevice.shared.appearance = dark ? .dark : .light
+            }
+            switch XCUIDevice.shared.appearance {
+            case .dark: res["dark"] = true
+            case .light: res["dark"] = false
+            default: break
+            }
+        case "location":
+            if let lat = req["latitude"] as? NSNumber, let lon = req["longitude"] as? NSNumber {
+                XCUIDevice.shared.location = XCUILocation(
+                    location: CLLocation(latitude: lat.doubleValue, longitude: lon.doubleValue))
+            } else {
+                XCUIDevice.shared.location = nil
+            }
         case "screenshot":
             res["png"] = XCUIScreen.main.screenshot().pngRepresentation.base64EncodedString()
         default:
@@ -209,6 +231,22 @@ final class Server {
             if found.exists { return found }
         }
         throw Failure(message: "no field has the focus")
+    }
+
+    private func resource(_ name: String) throws -> XCUIProtectedResource {
+        switch name {
+        case "microphone": return .microphone
+        case "camera": return .camera
+        case "location", "backgroundLocation": return .location
+        case "contacts": return .contacts
+        case "calendar": return .calendar
+        case "reminders": return .reminders
+        case "photos": return .photos
+        case "media-library": return .mediaLibrary
+        case "bluetooth": return .bluetooth
+        case "homeKit": return .homeKit
+        default: throw Failure(message: "no permission \(name)")
+        }
     }
 
     private func key(_ name: String) throws {
