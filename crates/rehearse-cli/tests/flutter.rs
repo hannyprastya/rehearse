@@ -146,6 +146,10 @@ fn web_a_page_built_without_flutter_passes_through_the_outside_driver() {
 /// runs alone, and the other desktop tests side by side.
 static DESKTOP: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
+/// The simulator's and the iPhone's runs one at a time: each looks for records and runners left
+/// over, which the other's would be.
+static IOS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn desktop() -> std::sync::RwLockReadGuard<'static, ()> {
     DESKTOP.read().unwrap_or_else(|e| e.into_inner())
 }
@@ -299,6 +303,7 @@ fn android_a_web_view_in_split_screen_is_joined_where_it_is() {
 fn ios_the_example_flows_pass_and_the_simulator_is_put_back() {
     // Its own clipboard, but the Simulator app keeps it and this machine's the same.
     let _clipboard = clipboard();
+    let _alone = IOS.lock().unwrap_or_else(|e| e.into_inner());
     let app = example().join("build/ios/iphonesimulator/Runner.app");
     assert!(app.is_dir(), "{} is not built: run `cargo xtask driver` with a simulator booted", app.display());
     the_example_flows_pass_on("ios");
@@ -338,11 +343,13 @@ fn wired_iphone() -> Option<String> {
 }
 
 /// On a real iPhone: the example's flows, then those of iOS a real iPhone runs, through the
-/// outside driver (the system's alert, the web view, dark mode and a place), with its video.
+/// outside driver (the system's alert, the web view, dark mode and a place), with its video,
+/// and the camera, which only a real iPhone has.
 #[test]
 #[ignore = "needs a wired iPhone, unlocked, and the example built for it: \
             FLUTTER_XCODE_DEVELOPMENT_TEAM=… flutter build ios --release -t lib/main_rehearse.dart"]
 fn iphone_the_example_flows_pass_and_the_outside_driver_with_them() {
+    let _alone = IOS.lock().unwrap_or_else(|e| e.into_inner());
     let iphone = wired_iphone().expect("a wired iPhone, paired, with Developer Mode on");
     let app = example().join("build/ios/iphoneos/Runner.app");
     assert!(app.is_dir(), "{} is not built for an iPhone", app.display());
@@ -357,6 +364,7 @@ fn iphone_the_example_flows_pass_and_the_outside_driver_with_them() {
         "flows/ios/02-permission-asked.yaml",
         "flows/ios/03-web-view.yaml",
         "flows/ios/04-iphone.yaml",
+        "flows/iphone/01-camera.yaml",
     ];
     let o = Command::new(env!("CARGO_BIN_EXE_rehearse"))
         .args(["test", "--platform", "ios", "--output", out.path().to_str().unwrap()])
@@ -366,7 +374,7 @@ fn iphone_the_example_flows_pass_and_the_outside_driver_with_them() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("9 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("10 passed, 0 failed"), "{}", text(&o));
     let video = std::fs::read(only_run(out.path()).join("09-an-iphone-darkened-and-moved-with-its-vi/video.mp4"));
     assert_eq!(&video.unwrap()[4..8], b"ftyp", "an MP4");
     // The runner ended with its flows, and xcodebuild with it; the recorder too.

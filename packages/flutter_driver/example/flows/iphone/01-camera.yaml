@@ -1,0 +1,16 @@
+# A real iPhone's camera, which a simulator lacks: the app asks for it again
+# (`ask`, the one answer an iPhone can be given ahead), the person allows it
+# in the system's alert, and the app opens the camera and gets a picture, as a
+# scanner of barcodes would. Only on an iPhone: a simulator says so.
+name: the app asks for the camera, and the person allows it
+app:
+  ios: { app: build/ios/iphonesimulator/Runner.app, device: build/ios/iphoneos/Runner.app, bundle: dev.rehearse.rehearseExample }
+  permissions: { camera: ask }
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: askCamera }
+  - system: { see: { text: Allow, role: button } }
+  - system: { screenshot: camera-alert }
+  - system: { tap: { text: Allow, role: button } }
+  - see: { id: deviceState, text: "camera: allowed" }
+    timeout: 10s
