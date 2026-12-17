@@ -263,11 +263,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      // A real iPhone's camera too; a simulator has none.
+                      Semantics(
+                        identifier: 'askCamera',
+                        child: OutlinedButton(onPressed: () => ask('camera', 'camera'), child: const Text('Camera')),
+                      ),
                       if (defaultTargetPlatform == TargetPlatform.android) ...[
-                        Semantics(
-                          identifier: 'askCamera',
-                          child: OutlinedButton(onPressed: () => ask('camera', 'camera'), child: const Text('Camera')),
-                        ),
                         Semantics(
                           identifier: 'approve',
                           child: OutlinedButton(

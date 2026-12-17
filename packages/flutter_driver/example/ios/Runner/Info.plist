@@ -66,6 +66,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Rehearse's flows ask for the camera to answer the system's prompt, and open it once.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Rehearse's flows ask for the microphone to answer the system's prompt.</string>
 </dict>
