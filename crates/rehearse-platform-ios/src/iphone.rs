@@ -112,7 +112,8 @@ pub struct Iphone {
     /// The builds installed by this run, by bundle, with when they were made.
     installed: Mutex<BTreeMap<String, Option<SystemTime>>>,
     /// The cable's ends for each of the run's ports on this machine, by that port: the task that
-    /// passes connections on, and the port it listens on.
+    /// passes the iPhone's connections on, and the port it listens on. They end with the run, when
+    /// it lets go of the device.
     cables: Mutex<BTreeMap<u16, (u16, tokio::task::JoinHandle<()>)>>,
 }
 
@@ -207,7 +208,7 @@ impl Iphone {
             .rsplit_once(':')
             .and_then(|(_, p)| p.trim_end_matches('/').split('/').next()?.parse::<u16>().ok())
             .ok_or_else(|| DeviceError(format!("the run's address `{url}` has no port")))?;
-        let (_, mac) = self.cable().await?;
+        let (iphone, mac) = self.cable().await?;
         if let Some((listening, _)) = lock(&self.cables).get(&port) {
             return Ok(over_cable(url, mac, *listening));
         }
@@ -216,7 +217,12 @@ impl Iphone {
             .map_err(|e| DeviceError(format!("can't listen on the cable's network ({mac}): {e}")))?;
         let listening = listener.local_addr().map_err(|e| DeviceError(e.to_string()))?.port();
         let task = tokio::spawn(async move {
-            while let Ok((from_iphone, _)) = listener.accept().await {
+            while let Ok((from_iphone, from)) = listener.accept().await {
+                // Only the iPhone, from its end of the cable: no other address is on that network,
+                // and anything else is refused unheard.
+                if from.ip() != std::net::IpAddr::V6(iphone) {
+                    continue;
+                }
                 tokio::spawn(async move {
                     let Ok(to_run) = TcpStream::connect(("127.0.0.1", port)).await else { return };
                     let (mut a, mut b) = (from_iphone, to_run);

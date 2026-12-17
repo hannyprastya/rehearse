@@ -245,10 +245,30 @@ fn centre_js(node: u64) -> String {
     format!(
         "{WATCH_JS}; (() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return null; \
          el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = window.__rehearseRect(el); \
-         return [r.left + r.width / 2, r.top + r.height / 2]; }})()",
+         return [r.left + r.width / 2, r.top + r.height / 2, ({COVERED_FN})(el)]; }})()",
         i = node.wrapping_sub(1)
     )
 }
+
+/// What covers an element's middle, so a click there would land on it instead (a toast, an
+/// overlay), in a few words; null when the element itself, or what is inside it, is there.
+const COVERED_FN: &str = r#"(el) => {
+  const b = el.getBoundingClientRect();
+  // Asked of the element's own root: inside a shadow root, the document would answer with its host.
+  const root = el.getRootNode();
+  const at = (root.elementFromPoint ? root : el.ownerDocument).elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+  if (!at) return null;
+  // Up from what is there, through shadow roots: the element, or one inside it, is no cover.
+  for (let n = at; n; n = n.parentNode || n.host) if (n === el) return null;
+  // Nor is a label of the element, which passes the click on to it.
+  if (at.closest && at.closest('label') && at.closest('label').control === el) return null;
+  const words = (at.getAttribute('aria-label') || at.innerText || at.textContent || '').replace(/\s+/g, ' ').trim();
+  const name = at.tagName.toLowerCase() + (at.id ? '#' + at.id : '');
+  return words ? `${name} "${words.slice(0, 60)}"` : name;
+}"#;
+
+/// How long a tap waits for what covers its element to go (a toast fading, an overlay closing).
+const UNCOVERED: Duration = Duration::from_secs(5);
 
 /// Scrolls a page by most of what shows of it: the element given, else the nearest of its
 /// containers that scrolls that way; with none, the page itself when it scrolls, else what scrolls
@@ -821,12 +841,33 @@ impl BrowserDriver {
     }
 
     /// Where a node is now, brought into view; `stale_ref` once it has gone.
+    /// Where a node is now, brought into view and not covered: a click at its middle lands on
+    /// it, as a person's would, or the tap waits a moment for what covers it to go, then fails
+    /// naming it, rather than click what is on top.
     async fn centre(&self, node: NodeId) -> Result<Point, DriverError> {
         let (place, (dx, dy), own) = self.place_of(node)?;
-        let v = self.eval_at(&place, &centre_js(own)).await?;
-        match (v.get(0).and_then(Value::as_f64), v.get(1).and_then(Value::as_f64)) {
-            (Some(x), Some(y)) => Ok(Point { x: x + dx, y: y + dy }),
-            _ => Err(DriverError::new(ErrorCode::StaleRef, "that element is no longer on the page: the page changed")),
+        let until = Instant::now() + UNCOVERED;
+        loop {
+            let v = self.eval_at(&place, &centre_js(own)).await?;
+            let (Some(x), Some(y)) = (v.get(0).and_then(Value::as_f64), v.get(1).and_then(Value::as_f64)) else {
+                return Err(DriverError::new(
+                    ErrorCode::StaleRef,
+                    "that element is no longer on the page: the page changed",
+                ));
+            };
+            match v.get(2).and_then(Value::as_str) {
+                None => return Ok(Point { x: x + dx, y: y + dy }),
+                Some(cover) if Instant::now() >= until => {
+                    return Err(DriverError::new(
+                        ErrorCode::NoMatch,
+                        format!(
+                            "it is covered by {cover} at its middle, which would take the click: nothing was \
+                             tapped. Close or wait for what covers it, or scroll it clear"
+                        ),
+                    ));
+                }
+                Some(_) => tokio::time::sleep(Duration::from_millis(150)).await,
+            }
         }
     }
 
@@ -995,12 +1036,47 @@ impl Driver for BrowserDriver {
                 let js = format!(
                     "(() => {{ const el = {el}; if (!el || !el.isConnected) return false; \
                      if (el.readOnly || el.getAttribute('aria-readonly') === 'true') return 'readOnly'; \
+                     if (el.tagName === 'INPUT' && ['date', 'month', 'week', 'time', 'datetime-local'].includes(el.type)) \
+                       return 'parts:' + el.type; \
                      el.scrollIntoView({{ block: 'center' }}); el.focus(); \
                      if (typeof el.select === 'function') el.select(); else getSelection().selectAllChildren(el); \
                      return true; }})()"
                 );
                 match self.eval_at(&place, &js).await? {
                     Value::Bool(true) => {}
+                    // A date, month, week or time field is drawn in parts that take no typed text: its value
+                    // is set as its own picker sets it, and the page hears `input` and `change`.
+                    Value::String(s) if s.starts_with("parts:") => {
+                        let kind = s.trim_start_matches("parts:").to_string();
+                        let set = format!(
+                            "(() => {{ const el = {el}; if (!el) return null; el.focus(); \
+                             const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; \
+                             const was = el.value; setter.call(el, {text}); \
+                             if (el.value !== {text}) {{ setter.call(el, was); return was; }} \
+                             el.dispatchEvent(new Event('input', {{ bubbles: true }})); \
+                             el.dispatchEvent(new Event('change', {{ bubbles: true }})); return el.value; }})()",
+                            text = json!(text)
+                        );
+                        let now = self.eval_at(&place, &set).await?;
+                        if now.as_str() == Some(text.as_str()) {
+                            return Ok(());
+                        }
+                        let form = match kind.as_str() {
+                            "date" => "2027-01-31",
+                            "month" => "2027-01",
+                            "week" => "2027-W05",
+                            "time" => "09:30",
+                            _ => "2027-01-31T09:30",
+                        };
+                        return Err(DriverError::new(
+                            ErrorCode::Unsupported,
+                            format!(
+                                "a {kind} field takes its value as `{form}`, and `{text}` is not one: it keeps \
+                                 \"{}\"",
+                                now.as_str().unwrap_or("")
+                            ),
+                        ));
+                    }
                     Value::String(s) if s == "readOnly" => {
                         return Err(DriverError::new(
                             ErrorCode::Unsupported,

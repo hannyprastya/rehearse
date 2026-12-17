@@ -253,7 +253,7 @@ pub fn describe(e: &Element) -> String {
         parts.push(format!("id={id}"));
     }
     if e.hidden {
-        parts.push("(hidden)".into());
+        parts.push("(hidden or off screen)".into());
     }
     if parts.is_empty() { format!("node {}", e.node.0) } else { parts.join(" ") }
 }

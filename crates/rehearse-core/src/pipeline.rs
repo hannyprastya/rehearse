@@ -493,9 +493,21 @@ impl FlowRun<'_> {
                     },
                     _ => Failure {
                         code: ErrorCode::NoMatch,
-                        message: match select::found_inside(&tree, &sel) {
-                            Some(hint) => format!("nothing matches `{}` after {waited}: {hint}", sel.describe()),
-                            None => format!("nothing matches `{}` after {waited}", sel.describe()),
+                        message: {
+                            // One that matches is there, only not shown: off screen, as a long page's
+                            // lower part, or hidden.
+                            let unseen = select::find(&tree, &sel, cx, true).is_ok_and(|f| !f.is_empty());
+                            match (unseen, select::found_inside(&tree, &sel)) {
+                                (true, _) => format!(
+                                    "nothing shown matches `{}` after {waited}: one is there but off screen or \
+                                     hidden. `scroll: {{ until: … }}` brings one that is off screen into view",
+                                    sel.describe()
+                                ),
+                                (false, Some(hint)) => {
+                                    format!("nothing matches `{}` after {waited}: {hint}", sel.describe())
+                                }
+                                (false, None) => format!("nothing matches `{}` after {waited}", sel.describe()),
+                            }
                         },
                         nearest: select::nearest(&tree, &sel, cx),
                     },
