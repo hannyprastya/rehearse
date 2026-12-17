@@ -1,6 +1,6 @@
 # Rehearse: architecture
 
-[DESIGN.md](DESIGN.md) says what Rehearse does. This says how its code is shaped, so that what is added goes in one place and breaks nothing else. What is planned is tracked in [the roadmap](https://github.com/hannyprastya/rehearse/issues/1); a planned feature's issue says where it goes in this shape.
+[DESIGN.md](DESIGN.md) says what Rehearse does. This says how its code is shaped, so that what is added goes in one place and breaks nothing else. What is planned is tracked in [the issues](https://github.com/hannyprastya/rehearse/issues); a planned feature's issue says where it goes in this shape.
 
 ## What Grows, and Where
 

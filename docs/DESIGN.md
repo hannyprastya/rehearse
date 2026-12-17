@@ -2,7 +2,7 @@
 
 Rehearse runs an app through flows, steps written in YAML, and checks what it shows, on Windows, macOS, Linux, Android, iOS and the web. It drives any app from outside, through what the platform gives a screen reader (UI Automation, the Mac's accessibility API, UIAutomator, XCUITest, the browser's DevTools), with nothing of Rehearse inside it; a Flutter app's test build can also carry a driver inside, which sees what Flutter knows. What the system shows over an app (a permission dialog, the PIN prompt, a file dialog) goes through the outside driver either way. A flow replays the same way each time, with no person in the loop, in CI or on a laptop.
 
-This document describes Rehearse as it is built. What is planned, with each feature's design notes, is tracked in [the roadmap](https://github.com/hannyprastya/rehearse/issues/1). Licence: AGPL-3.0 for the runner and CLI; MPL-2.0 for the Dart driver (see the README).
+This document describes Rehearse as it is built. What is planned, with each feature's design notes, is tracked in [the issues](https://github.com/hannyprastya/rehearse/issues). Licence: AGPL-3.0 for the runner and CLI; MPL-2.0 for the Dart driver (see the README).
 
 ## Why
 

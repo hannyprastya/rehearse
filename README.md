@@ -13,7 +13,7 @@
   <a href="docs/DESIGN.md">Design</a> ·
   <a href="#try-it">Try it</a> ·
   <a href="skills/rehearse/SKILL.md">The skill for agents</a> ·
-  <a href="https://github.com/hannyprastya/rehearse/issues/1">Roadmap</a>
+  <a href="https://github.com/hannyprastya/rehearse/issues">What's next</a>
 </p>
 
 <p align="center">
