@@ -4,10 +4,15 @@
 //!
 //! `usbmuxd` speaks property lists behind a 16-byte header: `ListDevices` names each device
 //! with a number, and `Connect` makes the socket it is sent on a pipe to a port on that device.
+//!
+//! `usbmuxd` is a Unix socket, on a Mac; elsewhere [`connect`] says so, and the rest is unused
+//! but for its tests.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 
 const SOCKET: &str = "/var/run/usbmuxd";
@@ -76,7 +81,7 @@ pub fn device_id(list: &str, udid: &str) -> Option<u64> {
     None
 }
 
-async fn send(s: &mut UnixStream, plist: &str) -> std::io::Result<()> {
+async fn send(s: &mut (impl AsyncWriteExt + Unpin), plist: &str) -> std::io::Result<()> {
     let body = plist.as_bytes();
     let mut message = Vec::with_capacity(16 + body.len());
     for word in [16 + body.len() as u32, VERSION, PLIST, 1] {
@@ -86,7 +91,7 @@ async fn send(s: &mut UnixStream, plist: &str) -> std::io::Result<()> {
     s.write_all(&message).await
 }
 
-async fn receive(s: &mut UnixStream) -> std::io::Result<String> {
+async fn receive(s: &mut (impl AsyncReadExt + Unpin)) -> std::io::Result<String> {
     let mut header = [0u8; 16];
     s.read_exact(&mut header).await?;
     let length = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
@@ -107,6 +112,7 @@ fn client<'a>(kind: &'a str) -> Vec<(&'a str, Entry<'a>)> {
 }
 
 /// A connection to `port` on the iPhone's own loopback; an error when nothing listens there yet.
+#[cfg(unix)]
 pub async fn connect(udid: &str, port: u16) -> Result<UnixStream, String> {
     let exchange = async {
         let mut list = UnixStream::connect(SOCKET).await.map_err(|e| format!("can't reach usbmuxd: {e}"))?;
@@ -126,6 +132,12 @@ pub async fn connect(udid: &str, port: u16) -> Result<UnixStream, String> {
         }
     };
     tokio::time::timeout(LIMIT, exchange).await.map_err(|_| "usbmuxd did not answer".to_string())?
+}
+
+/// Off a Mac there is no `usbmuxd`, and no iPhone on the cable.
+#[cfg(not(unix))]
+pub async fn connect(udid: &str, _port: u16) -> Result<tokio::net::TcpStream, String> {
+    Err(format!("{udid}: an iPhone on the cable is reached from a Mac"))
 }
 
 #[cfg(test)]
