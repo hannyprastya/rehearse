@@ -20,7 +20,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/runner-AGPL--3.0-blue" alt="Runner: AGPL-3.0"></a>
   <a href="packages/flutter_driver/LICENSE"><img src="https://img.shields.io/badge/driver-MPL--2.0-blue" alt="Driver: MPL-2.0"></a>
   <img src="https://img.shields.io/badge/flutter-3.50%2B-02569B" alt="Flutter 3.50+">
-  <img src="https://img.shields.io/badge/status-pre--1.0-orange" alt="Pre-1.0">
+  <a href="https://github.com/hannyprastya/rehearse/releases/latest"><img src="https://img.shields.io/github/v/release/hannyprastya/rehearse" alt="Latest release"></a>
 </p>
 
 ---
@@ -68,7 +68,9 @@ What the system draws over an app (a permission dialog, the PIN prompt, a file d
 
 Rehearse is the `rehearse` command. A Flutter app also takes a Dart package into its test build; any other app needs nothing.
 
-**The command.** Until there are releases, build it from a clone, with Rust installed:
+**The command.** Download it for your machine from [the latest release](https://github.com/hannyprastya/rehearse/releases/latest): Windows (x64), macOS (Apple silicon and Intel) and Linux (x64 and arm64). Unpack it and put `rehearse` on your PATH, then check it with `rehearse --version`. Each download can be checked against `SHA256SUMS`, and how it was built with `gh attestation verify <file> --repo hannyprastya/rehearse`.
+
+Or build it from a clone, with Rust installed:
 
 ```sh
 cargo install --path crates/rehearse-cli
@@ -94,7 +96,10 @@ Give the elements flows need an identifier where the toolkit has one: an `Automa
 # pubspec.yaml
 dependencies:
   rehearse_driver:
-    path: ../rehearse/packages/flutter_driver   # until it is on pub.dev
+    git:                                        # until it is on pub.dev
+      url: https://github.com/hannyprastya/rehearse
+      ref: v1.0.0                               # the release your `rehearse` is
+      path: packages/flutter_driver
 ```
 
 ```dart

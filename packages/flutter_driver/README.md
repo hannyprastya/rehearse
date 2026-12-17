@@ -6,13 +6,18 @@ In the Rehearse repository it lives in `packages/flutter_driver/`, as the driver
 
 ## Use
 
-Add it to the app. It is not published, so point at a copy of this repo:
+Add it to the app. Until it is on pub.dev, take it from the release your `rehearse` is:
 
 ```yaml
 dependencies:
   rehearse_driver:
-    path: ../rehearse/packages/flutter_driver
+    git:
+      url: https://github.com/hannyprastya/rehearse
+      ref: v1.0.0
+      path: packages/flutter_driver
 ```
+
+Or point at a clone of this repo: `path: ../rehearse/packages/flutter_driver`.
 
 Give the test build its own entry, beside `main.dart`:
 
