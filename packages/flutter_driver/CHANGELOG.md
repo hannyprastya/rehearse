@@ -1,0 +1,7 @@
+# Changelog
+
+## 1.0.0
+
+- First release on pub.dev, with Rehearse 1.0.0: the driver a Flutter app's test build carries, so
+  `rehearse` can drive it through flows written in YAML on Windows, macOS, Linux, Android, iOS and
+  the web.

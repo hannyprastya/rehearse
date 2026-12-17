@@ -6,15 +6,11 @@ In the Rehearse repository it lives in `packages/flutter_driver/`, as the driver
 
 ## Use
 
-Add it to the app. Until it is on pub.dev, take it from the release your `rehearse` is:
+Add it to the app, at the version of your `rehearse` (`flutter pub add rehearse_driver`):
 
 ```yaml
 dependencies:
-  rehearse_driver:
-    git:
-      url: https://github.com/hannyprastya/rehearse
-      ref: v1.0.0
-      path: packages/flutter_driver
+  rehearse_driver: ^1.0.0
 ```
 
 Or point at a clone of this repo: `path: ../rehearse/packages/flutter_driver`.

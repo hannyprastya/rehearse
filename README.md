@@ -21,6 +21,7 @@
   <a href="packages/flutter_driver/LICENSE"><img src="https://img.shields.io/badge/driver-MPL--2.0-blue" alt="Driver: MPL-2.0"></a>
   <img src="https://img.shields.io/badge/flutter-3.50%2B-02569B" alt="Flutter 3.50+">
   <a href="https://github.com/hannyprastya/rehearse/releases/latest"><img src="https://img.shields.io/github/v/release/hannyprastya/rehearse" alt="Latest release"></a>
+  <a href="https://pub.dev/packages/rehearse_driver"><img src="https://img.shields.io/pub/v/rehearse_driver" alt="rehearse_driver on pub.dev"></a>
 </p>
 
 ---
@@ -95,11 +96,7 @@ Give the elements flows need an identifier where the toolkit has one: an `Automa
 ```yaml
 # pubspec.yaml
 dependencies:
-  rehearse_driver:
-    git:                                        # until it is on pub.dev
-      url: https://github.com/hannyprastya/rehearse
-      ref: v1.0.0                               # the release your `rehearse` is
-      path: packages/flutter_driver
+  rehearse_driver: ^1.0.0                      # from pub.dev, the version your `rehearse` is
 ```
 
 ```dart
