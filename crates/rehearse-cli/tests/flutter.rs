@@ -306,8 +306,9 @@ fn ios_the_example_flows_pass_and_the_simulator_is_put_back() {
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(&example(), &["test", "--platform", "ios", "flows/ios", "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    // The device's flow, then the system's alert and the web view, through the outside driver.
-    assert!(text(&o).contains("3 passed, 0 failed"), "{}", text(&o));
+    // The device's flow, then the system's alert and the web view through the outside driver, then
+    // the flow a real iPhone runs too.
+    assert!(text(&o).contains("4 passed, 0 failed"), "{}", text(&o));
     let video = std::fs::read(only_run(out.path()).join("01-a-simulator-darkened-and-moved-and-the-a/video.mp4"));
     assert_eq!(&video.unwrap()[4..8], b"ftyp", "an MP4");
     // Nothing is left to put back: the flow itself saw that it started out light.
@@ -322,6 +323,55 @@ fn ios_the_example_flows_pass_and_the_simulator_is_put_back() {
         .args(["-f", "xctestrun.*RehearseRunner|RehearseRunner.*xctestrun"])
         .output();
     assert!(!runner.unwrap().status.success(), "no runner left running");
+}
+
+/// The first wired iPhone, if this is a Mac with one.
+fn wired_iphone() -> Option<String> {
+    let file = tempfile::NamedTempFile::new().ok()?;
+    Command::new("xcrun")
+        .args(["devicectl", "list", "devices", "--quiet", "--json-output"])
+        .arg(file.path())
+        .output()
+        .ok()?;
+    let json = std::fs::read_to_string(file.path()).ok()?;
+    rehearse_platform_ios::parse_wired(&json).into_iter().next().map(|w| w.udid)
+}
+
+/// On a real iPhone: the example's flows, then those of iOS a real iPhone runs, through the
+/// outside driver (the system's alert, the web view, dark mode and a place), with its video.
+#[test]
+#[ignore = "needs a wired iPhone, unlocked, and the example built for it: \
+            FLUTTER_XCODE_DEVELOPMENT_TEAM=… flutter build ios --release -t lib/main_rehearse.dart"]
+fn iphone_the_example_flows_pass_and_the_outside_driver_with_them() {
+    let iphone = wired_iphone().expect("a wired iPhone, paired, with Developer Mode on");
+    let app = example().join("build/ios/iphoneos/Runner.app");
+    assert!(app.is_dir(), "{} is not built for an iPhone", app.display());
+    let out = tempfile::tempdir().unwrap();
+    let flows = [
+        "flows/01-sign-in.yaml",
+        "flows/02-keyboard.yaml",
+        "flows/03-gestures.yaml",
+        "flows/04-offline.yaml",
+        "flows/05-app-error.yaml",
+        "flows/06-device.yaml",
+        "flows/ios/02-permission-asked.yaml",
+        "flows/ios/03-web-view.yaml",
+        "flows/ios/04-iphone.yaml",
+    ];
+    let o = Command::new(env!("CARGO_BIN_EXE_rehearse"))
+        .args(["test", "--platform", "ios", "--output", out.path().to_str().unwrap()])
+        .args(flows)
+        .current_dir(example())
+        .env("REHEARSE_SIMULATOR", &iphone)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("9 passed, 0 failed"), "{}", text(&o));
+    let video = std::fs::read(only_run(out.path()).join("09-an-iphone-darkened-and-moved-with-its-vi/video.mp4"));
+    assert_eq!(&video.unwrap()[4..8], b"ftyp", "an MP4");
+    // The runner ended with its flows, and xcodebuild with it; the recorder too.
+    let left = std::process::Command::new("pgrep").args(["-f", "RehearseRunner.*xctestrun|iphone-screen"]).output();
+    assert!(!left.unwrap().status.success(), "nothing left running");
 }
 
 #[cfg(windows)]

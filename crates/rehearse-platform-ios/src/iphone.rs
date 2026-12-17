@@ -10,23 +10,32 @@
 //! address; the run's token is checked as ever. The driver dials no other address but
 //! its own machine's and the Mac at the other end of its cable.
 //!
-//! Only a wired iPhone, paired with this Mac, with Developer Mode on. No outside driver,
-//! device steps or video yet.
+//! The outside driver (`system:` steps, `driver: outside`, a web view's page) is Rehearse's
+//! XCUITest runner, as on a simulator, signed by Xcode for the team that signed the app, and
+//! reached over the cable through usbmuxd. It also asks the iPhone again for a permission
+//! (`ask`, the one answer that can be set ahead on an iPhone), and sets its dark mode and
+//! where it says it is. The video is the iPhone's screen as QuickTime takes it.
+//!
+//! Only a wired iPhone, paired with this Mac, with Developer Mode on.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use rehearse_flow::{AppSpec, IosBuild};
-use rehearse_ports::{Device, DeviceError, Launch, Running};
+use rehearse_flow::steps::Place;
+use rehearse_flow::{AppDriver, AppSpec, IosBuild, Permission};
+use rehearse_ports::{Device, DeviceError, DeviceStep, Driver, Launch, Recording, Running};
 use rehearse_protocol::launch;
+use serde_json::json;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Child;
 
-use crate::{ARGS, CHOSEN, follow, language_args, lock};
+use crate::changes::Changes;
+use crate::runner::{Runner, Target};
+use crate::{ARGS, CHOSEN, follow, language_args, lock, system};
 
 /// The longest one `devicectl` command may take: an install over the cable is the slow one.
 const DEVICECTL_LIMIT: Duration = Duration::from_secs(300);
@@ -104,6 +113,59 @@ async fn devicectl(args: &[&str]) -> Result<serde_json::Value, DeviceError> {
     Ok(json.unwrap_or_default())
 }
 
+/// The team that signed a build (`TeamIdentifier=…` in what `codesign -dv` says), which the
+/// runner is signed by too.
+pub fn team_of(codesign: &str) -> Option<String> {
+    codesign
+        .lines()
+        .find_map(|l| l.strip_prefix("TeamIdentifier="))
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && *t != "not set")
+        .map(str::to_string)
+}
+
+/// The names `permissions:` takes that the runner can ask again on an iPhone.
+const ASKED_AGAIN: &[&str] = &[
+    "microphone",
+    "camera",
+    "location",
+    "backgroundLocation",
+    "contacts",
+    "calendar",
+    "reminders",
+    "photos",
+    "media-library",
+    "bluetooth",
+    "homeKit",
+];
+
+/// What a real iPhone can do of `permissions:`: ask again, which the runner does. An answer
+/// given ahead is a simulator's.
+pub fn askable(answers: &BTreeMap<String, Permission>) -> Result<Vec<&str>, DeviceError> {
+    let mut out = Vec::new();
+    for (name, answer) in answers {
+        if *answer != Permission::Ask {
+            return Err(DeviceError(format!(
+                "`{name}: {}` can be set ahead on a simulator; a real iPhone asks its person: give `{name}: ask`, \
+                 and answer its alert in the flow with `system:`",
+                match answer {
+                    Permission::Allow => "allow",
+                    Permission::Deny => "deny",
+                    Permission::Ask => "ask",
+                }
+            )));
+        }
+        if !ASKED_AGAIN.contains(&name.as_str()) {
+            return Err(DeviceError(format!(
+                "permission `{name}` can't be asked again on an iPhone: it can ask {}",
+                ASKED_AGAIN.join(", ")
+            )));
+        }
+        out.push(name.as_str());
+    }
+    Ok(out)
+}
+
 /// A wired iPhone.
 #[derive(Debug)]
 pub struct Iphone {
@@ -111,6 +173,16 @@ pub struct Iphone {
     name: String,
     /// The builds installed by this run, by bundle, with when they were made.
     installed: Mutex<BTreeMap<String, Option<SystemTime>>>,
+    /// The apps this run started, by bundle: the outside driver reads those in front.
+    launched: Arc<Mutex<BTreeSet<String>>>,
+    /// The team that signed the apps, the runner's too: known once an app is installed.
+    team: Mutex<Option<String>>,
+    /// The runner, once started: kept to the end, which puts back what it changed.
+    runner: tokio::sync::Mutex<Option<Arc<Runner>>>,
+    /// What the run changed, to put back: the dark mode it found, and whether it set a place.
+    was_dark: Mutex<Option<bool>>,
+    placed: Mutex<bool>,
+    changes: Changes,
     /// The cable's ends for each of the run's ports on this machine, by that port: the task that
     /// passes the iPhone's connections on, and the port it listens on. They end with the run, when
     /// it lets go of the device.
@@ -136,8 +208,49 @@ impl Iphone {
         parse_wired(&list.to_string())
             .into_iter()
             .filter(|w| only.as_ref().is_none_or(|o| *o == w.udid || *o == w.name))
-            .map(|w| Iphone { udid: w.udid, name: w.name, installed: Mutex::default(), cables: Mutex::default() })
+            .map(Iphone::new)
             .collect()
+    }
+
+    fn new(w: Wired) -> Self {
+        let changes = Changes::new(&w.udid);
+        Iphone {
+            udid: w.udid,
+            name: w.name,
+            installed: Mutex::default(),
+            launched: Arc::default(),
+            team: Mutex::default(),
+            runner: tokio::sync::Mutex::default(),
+            was_dark: Mutex::default(),
+            placed: Mutex::default(),
+            changes,
+            cables: Mutex::default(),
+        }
+    }
+
+    /// The runner on this iPhone: the one started, else one started now, signed as the apps are.
+    async fn runner(&self) -> Result<Arc<Runner>, DeviceError> {
+        let mut kept = self.runner.lock().await;
+        let team = lock(&self.team).clone().ok_or_else(|| {
+            DeviceError(
+                "the outside driver on an iPhone is signed as the app is, and starts once the flow's app is on it"
+                    .into(),
+            )
+        })?;
+        let target = Target::Iphone { udid: self.udid.clone(), team };
+        let r =
+            Runner::get(&target, &self.changes).await.map_err(|e| DeviceError(format!("the outside driver: {e}")))?;
+        *kept = Some(r.clone());
+        Ok(r)
+    }
+
+    async fn outside(&self) -> Result<system::SystemDriver, DeviceError> {
+        let runner = self.runner().await?;
+        system::SystemDriver::new(runner, self.launched.clone()).await.map_err(|e| DeviceError(e.message))
+    }
+
+    async fn call(&self, op: &str, args: serde_json::Value) -> Result<serde_json::Value, DeviceError> {
+        self.runner().await?.call(op, args).await.map_err(DeviceError)
     }
 
     pub fn udid(&self) -> &str {
@@ -169,6 +282,10 @@ impl Iphone {
                 app.display()
             )));
         };
+        if lock(&self.team).is_none() {
+            let said = tokio::process::Command::new("codesign").arg("-dv").arg(&app).output().await;
+            *lock(&self.team) = said.ok().and_then(|o| team_of(&String::from_utf8_lossy(&o.stderr)));
+        }
         let made = plist.modified().ok();
         if lock(&self.installed).get(&build.bundle) == Some(&made) {
             return Ok(());
@@ -264,16 +381,11 @@ impl Device for Iphone {
 
     async fn launch(&self, app: &AppSpec, l: &Launch) -> Result<Box<dyn Running>, DeviceError> {
         let (build, device) = Self::build(app)?;
-        if !app.permissions.is_empty() {
-            return Err(DeviceError(
-                "`permissions:` are set on a simulator; a real iPhone asks its person: answer its alert in the flow"
-                    .into(),
-            ));
-        }
-        if app.driver == rehearse_flow::AppDriver::Outside {
-            return Err(DeviceError("`driver: outside` on a real iPhone comes later; today on simulators".into()));
-        }
+        let asked = askable(&app.permissions)?;
         self.install(build, device, &l.base).await?;
+        for name in asked {
+            self.call("resetPermission", json!({ "bundle": build.bundle, "name": name })).await?;
+        }
         let url = self.dial_address(&l.endpoint.url).await?;
         let mut args: Vec<String> = [
             "devicectl",
@@ -304,6 +416,7 @@ impl Device for Iphone {
         }
         let mut child =
             command.spawn().map_err(|e| DeviceError(format!("can't run xcrun, which comes with Xcode: {e}")))?;
+        lock(&self.launched).insert(build.bundle.clone());
         let output: Arc<Mutex<VecDeque<String>>> = Arc::default();
         if let Some(out) = child.stdout.take() {
             follow(out, output.clone(), None);
@@ -311,7 +424,81 @@ impl Device for Iphone {
         if let Some(err) = child.stderr.take() {
             follow(err, output.clone(), None);
         }
-        Ok(Box::new(IphoneRunning { child: Mutex::new(Some(child)), output }))
+        let running = Box::new(IphoneRunning { child: Mutex::new(Some(child)), output });
+        if app.driver != AppDriver::Outside {
+            return Ok(running);
+        }
+        // No driver inside: XCUITest reads the app in front.
+        match self.outside().await {
+            Ok(d) => Ok(Box::new(rehearse_ports::WithDriver { running, driver: Arc::new(d) })),
+            Err(e) => {
+                let _ = running.stop().await;
+                Err(e)
+            }
+        }
+    }
+
+    fn has_system_screens(&self) -> bool {
+        true
+    }
+
+    async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
+        Ok(Arc::new(self.outside().await?))
+    }
+
+    fn device_steps(&self) -> &[DeviceStep] {
+        &[DeviceStep::Location, DeviceStep::DarkMode]
+    }
+
+    async fn set_dark_mode(&self, on: bool) -> Result<(), DeviceError> {
+        let was = self.call("appearance", json!({})).await?.get("dark").and_then(serde_json::Value::as_bool);
+        if lock(&self.was_dark).is_none() {
+            *lock(&self.was_dark) = was;
+        }
+        self.call("appearance", json!({ "dark": on })).await.map(|_| ())
+    }
+
+    async fn dark_mode(&self) -> Option<bool> {
+        self.call("appearance", json!({})).await.ok()?.get("dark").and_then(serde_json::Value::as_bool)
+    }
+
+    /// Where XCUITest says the iPhone is, for as long as it runs: its own place comes back after.
+    async fn set_location(&self, place: Place) -> Result<(), DeviceError> {
+        *lock(&self.placed) = true;
+        self.call("location", json!({ "latitude": place.latitude, "longitude": place.longitude })).await.map(|_| ())
+    }
+
+    async fn set_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError> {
+        let (build, _) = Self::build(app)?;
+        for name in askable(answers)? {
+            self.call("resetPermission", json!({ "bundle": build.bundle, "name": name })).await?;
+        }
+        Ok(())
+    }
+
+    /// The dark mode found, and the iPhone's own place; then the runner ended.
+    async fn restore(&self) {
+        let running = self.runner.lock().await.clone();
+        if let Some(r) = running {
+            let was_dark = lock(&self.was_dark).take();
+            if let Some(dark) = was_dark {
+                let _ = r.call("appearance", json!({ "dark": dark })).await;
+            }
+            let placed = std::mem::take(&mut *lock(&self.placed));
+            if placed {
+                let _ = r.call("location", json!({})).await;
+            }
+        }
+        *self.runner.lock().await = None;
+        for command in self.changes.take_all() {
+            let _ = crate::put_back(&command).await;
+        }
+    }
+
+    async fn record(&self) -> Result<Box<dyn Recording>, DeviceError> {
+        crate::screen::IphoneRecording::start(&self.name, self.changes.clone())
+            .await
+            .map(|r| Box::new(r) as Box<dyn Recording>)
     }
 }
 
@@ -383,6 +570,24 @@ mod tests {
         let iphone: Ipv6Addr = "fd18:f6e4:b0c0::1".parse().unwrap();
         assert_eq!(mac_side(iphone, ifconfig), Some("fd18:f6e4:b0c0::2".parse().unwrap()));
         assert_eq!(mac_side("fd99::1".parse().unwrap(), ifconfig), None);
+    }
+
+    #[test]
+    fn the_team_that_signed_a_build() {
+        let said = "Executable=/x/Runner.app/Runner\nIdentifier=dev.example\nTeamIdentifier=ABCDE12345\n";
+        assert_eq!(team_of(said).as_deref(), Some("ABCDE12345"));
+        assert_eq!(team_of("TeamIdentifier=not set\n"), None, "signed to run here only");
+    }
+
+    #[test]
+    fn an_iphone_asks_again_and_no_more() {
+        let ask = BTreeMap::from([("microphone".to_string(), Permission::Ask), ("camera".into(), Permission::Ask)]);
+        assert_eq!(askable(&ask).unwrap(), ["camera", "microphone"]);
+        let allow = BTreeMap::from([("camera".to_string(), Permission::Allow)]);
+        let why = askable(&allow).unwrap_err().0;
+        assert!(why.contains("`camera: allow`") && why.contains("`camera: ask`"), "{why}");
+        let siri = BTreeMap::from([("siri".to_string(), Permission::Ask)]);
+        assert!(askable(&siri).unwrap_err().0.contains("`siri` can't be asked again"));
     }
 
     #[test]
