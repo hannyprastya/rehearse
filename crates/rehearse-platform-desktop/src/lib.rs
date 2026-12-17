@@ -291,6 +291,10 @@ impl Device for Desktop {
         }
     }
 
+    fn has_system_screens(&self) -> bool {
+        matches!(self.platform, "windows" | "macos")
+    }
+
     /// What the system shows over the apps it started: through UI Automation on Windows, the
     /// accessibility API on macOS.
     async fn system_driver(&self) -> Result<Arc<dyn rehearse_ports::Driver>, DeviceError> {
