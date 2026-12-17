@@ -285,21 +285,43 @@ fn check(a: CheckArgs) -> ExitCode {
     if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(exit::BAD_INPUT) }
 }
 
-/// Ctrl-C finishes the step running and puts everything back; again, quits at once.
+/// Ctrl-C finishes the step running and puts everything back; again, quits at once. Being
+/// told to end (`kill`, the terminal closed) is taken as Ctrl-C: what the run changed on its
+/// devices is put back, not left running (a simulator's recording, an emulator's settings).
 pub fn on_ctrl_c() -> watch::Receiver<bool> {
     let (stop, cancel) = watch::channel(false);
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
+        if told_to_stop().await {
             eprintln!(
                 "stopping: finishing the current step and putting everything back (Ctrl-C again to quit at once)"
             );
             let _ = stop.send(true);
-            if tokio::signal::ctrl_c().await.is_ok() {
+            if told_to_stop().await {
                 std::process::exit(130);
             }
         }
     });
     cancel
+}
+
+/// Waits for Ctrl-C, or on Unix for a request to end (SIGTERM) or the terminal gone (SIGHUP).
+async fn told_to_stop() -> bool {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (Ok(mut term), Ok(mut hup)) = (signal(SignalKind::terminate()), signal(SignalKind::hangup())) else {
+            return tokio::signal::ctrl_c().await.is_ok();
+        };
+        tokio::select! {
+            r = tokio::signal::ctrl_c() => r.is_ok(),
+            _ = term.recv() => true,
+            _ = hup.recv() => true,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await.is_ok()
+    }
 }
 
 async fn test(a: TestArgs) -> ExitCode {

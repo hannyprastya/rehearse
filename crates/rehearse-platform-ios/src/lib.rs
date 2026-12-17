@@ -452,6 +452,22 @@ impl SimulatorRecording {
     const KEPT: [&str; 2] = ["video", "video file"];
 
     async fn start(udid: &str, changes: Changes) -> Result<Self, DeviceError> {
+        // A recording a killed run left would hold the simulator, which takes one at a time:
+        // ended first, as its record says.
+        for command in changes.left(&Self::KEPT) {
+            let _ = put_back(&command).await;
+        }
+        match Self::begin(udid, &changes).await {
+            // One whose record is gone too (its run was killed hard): ended if nothing runs it now.
+            Err(e) if e.0.contains("already in progress") && end_orphaned_recordings(udid).await => {
+                Self::begin(udid, &changes).await
+            }
+            r => r,
+        }
+    }
+
+    async fn begin(udid: &str, changes: &Changes) -> Result<Self, DeviceError> {
+        let changes = changes.clone();
         let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let file = std::env::temp_dir().join(format!("rehearse-video-{udid}-{stamp}.mp4"));
         // simctl outlives a run that is killed, and would go on recording. Interrupted, never
@@ -492,6 +508,31 @@ impl SimulatorRecording {
         tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
         Ok(Self { child, file, changes })
     }
+}
+
+/// Ends the recordings of this simulator whose runs have gone (their parent is the system's
+/// first process now), as interrupts, so each writes its file out and lets the simulator go.
+/// Whether there was one.
+async fn end_orphaned_recordings(udid: &str) -> bool {
+    let Ok(out) = tokio::process::Command::new("ps").args(["-axo", "pid=,ppid=,args="]).output().await else {
+        return false;
+    };
+    let mut ended = false;
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(pid), Some(ppid)) = (parts.next(), parts.next()) else { continue };
+        let args: Vec<&str> = parts.collect();
+        let recording = args.contains(&"recordVideo") && args.contains(&udid);
+        if recording && ppid == "1" {
+            let _ = tokio::process::Command::new("kill").args(["-INT", pid]).status().await;
+            ended = true;
+        }
+    }
+    if ended {
+        // The simulator lets go of a recording a moment after it ends.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    ended
 }
 
 #[async_trait]
