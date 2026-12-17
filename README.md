@@ -67,15 +67,27 @@ What the system draws over an app (a permission dialog, the PIN prompt, a file d
 
 ## Install
 
-Rehearse is the `rehearse` command. A Flutter app also takes a Dart package into its test build; any other app needs nothing.
+macOS and Linux:
 
-**The command.** Download it for your machine from [the latest release](https://github.com/hannyprastya/rehearse/releases/latest): Windows (x64), macOS (Apple silicon and Intel) and Linux (x64 and arm64). Unpack it and put `rehearse` on your PATH, then check it with `rehearse --version`. Each download can be checked against `SHA256SUMS`, and how it was built with `gh attestation verify <file> --repo hannyprastya/rehearse`.
+```sh
+curl -fsSL https://github.com/hannyprastya/rehearse/releases/latest/download/install.sh | sh
+```
 
-Or build it from a clone, with Rust installed:
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/hannyprastya/rehearse/releases/latest/download/install.ps1 | iex
+```
+
+Each script checks the download against the release's `SHA256SUMS`, installs `rehearse` (to `~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\rehearse` on Windows), and updates when run again. Check it with `rehearse --version`. To pin a version or choose another folder, pass `REHEARSE_VERSION` or `REHEARSE_INSTALL` to the shell (`curl -fsSL …/install.sh | REHEARSE_VERSION=1.0.0 sh`, or `$env:REHEARSE_VERSION = '1.0.0'; irm …/install.ps1 | iex`).
+
+To install by hand, download the archive for your machine from [the latest release](https://github.com/hannyprastya/rehearse/releases/latest) (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64), check it against `SHA256SUMS` or `gh attestation verify <file> --repo hannyprastya/rehearse`, unpack it and put `rehearse` on your PATH. Or build it from a clone, with Rust installed:
 
 ```sh
 cargo install --path crates/rehearse-cli
 ```
+
+A Flutter app also takes a Dart package into its test build; any other app needs nothing.
 
 **Any app, from outside.** Name its build in the flow's `app:` and add `driver: outside`. The same flow can name it on each platform:
 

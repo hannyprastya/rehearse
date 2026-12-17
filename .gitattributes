@@ -2,3 +2,5 @@
 schema/*.json text eol=lf
 # Built by `cargo xtask studio`, carried in the binary, and compared by CI: LF on every OS.
 studio/dist/* text eol=lf linguist-generated
+# POSIX sh installer attached to releases: LF on every OS.
+scripts/*.sh text eol=lf

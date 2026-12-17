@@ -50,6 +50,71 @@ jobs:
       # The binary carries the committed page: it must be the one these sources build.
       - run: git diff --exit-code -- studio/dist
 
+  install:
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check install.sh
+        if: runner.os == 'Linux'
+        run: |
+          sh -n scripts/install.sh
+          shellcheck -s sh scripts/install.sh
+      - name: Run install.sh against the latest release
+        if: runner.os != 'Windows'
+        shell: sh
+        run: |
+          set -eu
+          sh < scripts/install.sh
+          out=$("$HOME/.local/bin/rehearse" --version)
+          echo "$out"
+          version=$(printf '%s\n' "$out" | awk '{print $2}')
+          # Running again updates cleanly.
+          sh < scripts/install.sh
+          "$HOME/.local/bin/rehearse" --version
+          # Pinned version and custom install directory.
+          REHEARSE_VERSION="$version" REHEARSE_INSTALL="$RUNNER_TEMP/custom-bin" sh < scripts/install.sh
+          "$RUNNER_TEMP/custom-bin/rehearse" --version
+      - name: Run install.ps1 against the latest release (PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          $out = rehearse --version
+          if ($LASTEXITCODE -ne 0) { throw "rehearse --version exited with $LASTEXITCODE" }
+          Write-Host $out
+          $expectedDir = Join-Path $env:LOCALAPPDATA 'Programs\rehearse'
+          if (-not (Test-Path (Join-Path $expectedDir 'rehearse.exe'))) {
+            throw "rehearse.exe not found in $expectedDir"
+          }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $found = @($userPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $expectedDir.TrimEnd('\') })
+          if ($found.Count -ne 1) {
+            throw "Expected $expectedDir once in user PATH, got $($found.Count): $userPath"
+          }
+          # Running again updates cleanly without duplicating the PATH entry.
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          rehearse --version
+          if ($LASTEXITCODE -ne 0) { throw "rehearse --version exited with $LASTEXITCODE" }
+          $userPathAfter = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $foundAfter = @($userPathAfter -split ';' | Where-Object { $_.TrimEnd('\') -ieq $expectedDir.TrimEnd('\') })
+          if ($foundAfter.Count -ne 1) {
+            throw "Expected $expectedDir once in user PATH after re-run, got $($foundAfter.Count): $userPathAfter"
+          }
+          # Pinned version and custom install directory.
+          $version = ($out -split '\s+')[1]
+          $customDir = Join-Path $env:RUNNER_TEMP 'custom-bin'
+          $env:REHEARSE_VERSION = $version
+          $env:REHEARSE_INSTALL = $customDir
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          & (Join-Path $customDir 'rehearse.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw "custom rehearse --version exited with $LASTEXITCODE" }
+
   desktop:
     name: example flows (${{ matrix.os }})
     needs: check
