@@ -813,6 +813,10 @@ impl Device for AndroidDevice {
         self.bring_user(self.user_of(app).await?).await
     }
 
+    fn has_system_screens(&self) -> bool {
+        true
+    }
+
     async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
         let driver =
             system::SystemDriver::new(self.clone(), self.undo.clone()).await.map_err(|e| DeviceError(e.message))?;

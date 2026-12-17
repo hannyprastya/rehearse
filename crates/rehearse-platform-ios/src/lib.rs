@@ -316,6 +316,10 @@ impl Device for Simulator {
         }
     }
 
+    fn has_system_screens(&self) -> bool {
+        true
+    }
+
     async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
         Ok(Arc::new(self.outside().await?))
     }

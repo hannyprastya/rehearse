@@ -300,8 +300,18 @@ async fn run_session(
                 (FlowStatus::Error, Some(f))
             }
             Ok(()) => {
+                // The device's own screens are offered from the start where it has them, though their
+                // driver starts only when first asked (an iOS simulator's runner takes seconds).
+                let mut apps: Vec<String> = run.apps.keys().cloned().collect();
+                let single = run.placement.as_ref().is_none_or(|p| p.distinct().len() <= 1);
+                if single
+                    && !apps.iter().any(|a| crate::run::is_system(a))
+                    && run.device().is_ok_and(|d| d.has_system_screens())
+                {
+                    apps.push(SYSTEM.to_string());
+                }
                 let info = SessionInfo {
-                    apps: run.apps.keys().cloned().collect(),
+                    apps,
                     platform: run.platform.clone(),
                     environment: options.workspace.chosen.as_ref().map(|c| c.name.clone()),
                     agents: options.workspace.agents(),

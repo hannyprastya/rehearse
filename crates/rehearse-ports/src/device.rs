@@ -115,6 +115,13 @@ pub trait Device: Send + Sync + fmt::Debug {
         Ok(())
     }
 
+    /// Whether the device has an outside driver for what the operating system shows
+    /// ([`Device::system_driver`]), started or not: so a session can offer its screens before
+    /// a step has needed them.
+    fn has_system_screens(&self) -> bool {
+        false
+    }
+
     /// The device's outside driver: what the operating system shows, seen and
     /// touched as a person would, for `system:` steps. It answers the same
     /// calls as an app's driver.
