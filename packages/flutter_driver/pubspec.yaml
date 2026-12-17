@@ -2,8 +2,8 @@ name: rehearse_driver
 description: >-
   Lets Rehearse drive a Flutter app through flows written in YAML. Compiled
   into the app's test build only, from a separate entry point.
-version: 0.0.1
-publish_to: none # until v0.1 is released
+version: 1.0.0
+publish_to: none # until it is on pub.dev (#20); the release skips pub.dev while this is here
 
 environment:
   # The oldest tested. Older may work; CI will say which.

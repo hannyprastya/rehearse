@@ -20,4 +20,4 @@ Not faults: what a flow does with the permissions it is given (a `run:` step run
 
 ## Supported versions
 
-Until 1.0, only the latest release is supported, and fixes come in a new release.
+Only the latest release is supported, and fixes come in a new release.

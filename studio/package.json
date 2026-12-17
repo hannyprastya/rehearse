@@ -47,7 +47,7 @@
     "tailwindcss": "^4.1.8",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   },
   "packageManager": "pnpm@11.8.0"
 }

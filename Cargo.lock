@@ -1302,7 +1302,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plain-windows"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -1520,7 +1520,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rehearse-cli"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "clap",
@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-core"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1575,7 +1575,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-fake-app"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "futures-util",
  "rehearse-ports",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-flow"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "jsonschema",
  "regex",
@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-host"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1624,7 +1624,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-mcp"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "rehearse-core",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-platform-android"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "rehearse-flow",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-platform-desktop"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-platform-ios"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-ports"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "rehearse-flow",
@@ -1703,7 +1703,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-process"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -1713,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-protocol"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1721,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-remote"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1738,7 +1738,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-results"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "rehearse-ports",
  "rehearse-protocol",
@@ -1749,7 +1749,7 @@ dependencies = [
 
 [[package]]
 name = "rehearse-video"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "jpeg-decoder",
@@ -2950,7 +2950,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "serde_json",

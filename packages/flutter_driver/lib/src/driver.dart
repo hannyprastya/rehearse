@@ -31,7 +31,7 @@ typedef TextsCallback = String? Function(String key);
 /// ```
 abstract final class RehearseDriver {
   /// This driver's version, told to the runner in `hello`.
-  static const String version = '0.0.1';
+  static const String version = '1.0.0';
 
   static final NetworkSwitch _network = NetworkSwitch();
 

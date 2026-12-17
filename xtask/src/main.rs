@@ -178,6 +178,9 @@ fn driver() -> Result<()> {
     } else {
         tests.extend(["--skip", "ios"]);
     }
+    // A wired iPhone is a person's, never a runner's: its test runs when named,
+    // `cargo test -p rehearse-cli --test flutter -- --ignored iphone`.
+    tests.extend(["--skip", "iphone"]);
     run("the example's flows, end to end", &tests)?;
     if !android {
         println!("note: no Android device or emulator is attached, so the Android flows were not run");
