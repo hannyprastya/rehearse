@@ -26,6 +26,10 @@
       <input id="amount" data-testid="amount" inputmode="numeric" value="175000">
       <span id="sourceLabel">Source</span>
       <button role="combobox" aria-labelledby="sourceLabel" aria-expanded="false" data-testid="source"><span>Student bills</span></button>
+      <label for="month">Bills from</label>
+      <input id="month" data-testid="month" type="month" value="2026-12">
+      <button data-testid="toast">Pay a bill</button>
+      <button data-testid="review">Review the cancellation</button>
       <button data-testid="close">Close the month</button>
       <button data-testid="note">Add a note</button>
       <p data-testid="state">The month is open</p>
@@ -44,6 +48,19 @@
     const amount = document.getElementById('amount');
     amount.addEventListener('input', () => { if (Number(amount.value) > 175000) amount.value = '175000'; });
     const state = document.querySelector('[data-testid=state]');
+    // A toast that shows a moment over the button beside it, as a payment's does.
+    document.querySelector('[data-testid=toast]').addEventListener('click', () => {
+      const review = document.querySelector('[data-testid=review]').getBoundingClientRect();
+      const t = document.createElement('div');
+      t.textContent = 'Payment received';
+      Object.assign(t.style, { position: 'fixed', left: (review.left - 10) + 'px', top: (review.top - 10) + 'px',
+        width: (review.width + 40) + 'px', height: (review.height + 20) + 'px', background: '#333', color: 'white' });
+      document.body.appendChild(t);
+      setTimeout(() => t.remove(), 1500);
+    });
+    document.querySelector('[data-testid=review]').addEventListener('click', () => {
+      state.textContent = 'Reviewing the cancellation';
+    });
     document.querySelector('[data-testid=close]').addEventListener('click', () => {
       state.textContent = confirm('Close December?') ? 'The month is closed' : 'The month is still open';
     });

@@ -24,6 +24,13 @@ steps:
   - setText: { id: amount, to: "200000" }
   - see: { id: amount, value: "175000" }
   - see: { role: comboBox, value: Student bills }
+  # A month field, drawn in parts that take no typing, is set as its picker sets it.
+  - setText: { id: month, to: "2027-01" }
+  - see: { id: month, value: "2027-01" }
+  # A tap waits for a toast over its button to go, rather than tap the toast.
+  - tap: { id: toast }
+  - tap: { id: review }
+  - see: { id: state, text: Reviewing the cancellation }
   # The page's dialogs stand in for its elements until they are answered.
   - tap: { id: close }
   - see: { id: dialog.message, text: Close December? }
