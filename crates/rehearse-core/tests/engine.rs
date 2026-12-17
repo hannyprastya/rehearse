@@ -2074,8 +2074,23 @@ async fn a_build_and_its_secrets_are_the_environments() {
             "{:?}",
             c.events()[0]
         );
-        let said = format!("{:?}", c.events());
-        assert!(!said.contains(pin), "{name}: a secret of the environment's is masked");
+        // In the events' words only: a duration or a seed may spell "0000" by chance.
+        let mut said = Vec::new();
+        words(&serde_json::to_value(c.events()).unwrap(), &mut said);
+        assert!(!said.iter().any(|w| w.contains(pin)), "{name}: a secret of the environment's is masked: {said:?}");
+    }
+}
+
+/// Every text in `v`, however deep: what a person or a program would read as words.
+fn words(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(a) => a.iter().for_each(|v| words(v, out)),
+        serde_json::Value::Object(o) => o.iter().for_each(|(k, v)| {
+            out.push(k.clone());
+            words(v, out);
+        }),
+        _ => {}
     }
 }
 
