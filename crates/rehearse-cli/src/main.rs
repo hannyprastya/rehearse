@@ -40,11 +40,15 @@ mod exit {
 #[derive(Debug, Parser)]
 #[command(
     name = "rehearse",
-    version,
+    version = env!("REHEARSE_VERSION"),
     about = "Run an app through flows, and check what it shows.",
-    disable_help_subcommand = true
+    disable_help_subcommand = true,
+    disable_version_flag = true
 )]
 struct Cli {
+    /// Print the version, and the commit it was built from
+    #[arg(short = 'v', long, short_alias = 'V', action = clap::ArgAction::Version)]
+    version: (),
     #[command(subcommand)]
     command: Command,
 }
