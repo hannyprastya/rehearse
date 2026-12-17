@@ -197,9 +197,9 @@ main() {
     say "Downloading rehearse $version ($target)..."
     download "$archive_url" "$archive_path"
 
-    expected_lc=$(printf '%s' "$expected" | tr 'A-Z' 'a-z')
+    expected_lc=$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')
     actual=$(sha256_file "$archive_path")
-    actual_lc=$(printf '%s' "$actual" | tr 'A-Z' 'a-z')
+    actual_lc=$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')
     if [ "$actual_lc" != "$expected_lc" ]; then
         err "checksum mismatch for $archive (expected $expected_lc, got $actual_lc)"
     fi
