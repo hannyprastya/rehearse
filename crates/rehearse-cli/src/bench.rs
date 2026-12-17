@@ -131,6 +131,9 @@ pub async fn attached() -> Vec<String> {
     for s in rehearse_platform_ios::Simulator::booted().await {
         out.push(format!("ios: {} ({})", s.udid(), s.name()));
     }
+    for p in rehearse_platform_ios::Iphone::wired().await {
+        out.push(format!("ios: {} ({}, a real iPhone)", p.udid(), p.name()));
+    }
     out
 }
 

@@ -156,6 +156,14 @@ final class _Driver with WidgetsBindingObserver {
   }
 
   Future<Connection?> _connect() async {
+    // An address that isn't this machine's is dialled only when it is the Mac on this iPhone's cable.
+    if (_settings.overCable && !await cablePeer(_settings.url.host)) {
+      _say(
+        'the runner at ${_settings.url} is neither this machine nor the Mac at the other end of this '
+        "device's cable, so the driver stays off",
+      );
+      return null;
+    }
     Object? last;
     for (var attempt = 0; attempt < 3; attempt++) {
       try {

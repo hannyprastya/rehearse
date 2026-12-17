@@ -23,3 +23,27 @@ String get platformName => Platform.operatingSystem;
 void stayAwake() {
   if (Platform.isMacOS) stayAwakeOnMacOS();
 }
+
+/// Whether [host] is the Mac at the other end of this iPhone's cable: on iOS, an address of the
+/// cable's own network (a tunnel's, `utun…`), which only this iPhone and that Mac are on, and not
+/// this iPhone's own address there. Nowhere else, and on no other network.
+Future<bool> cablePeer(String host) async {
+  if (!Platform.isIOS) return false;
+  final peer = InternetAddress.tryParse(host.replaceAll('[', '').replaceAll(']', ''));
+  if (peer == null || peer.type != InternetAddressType.IPv6) return false;
+  final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv6, includeLinkLocal: false);
+  for (final i in interfaces.where((i) => i.name.startsWith('utun'))) {
+    for (final own in i.addresses) {
+      if (own.rawAddress.length == 16 && sameNetwork64(own.rawAddress, peer.rawAddress) && own != peer) return true;
+    }
+  }
+  return false;
+}
+
+/// Whether two IPv6 addresses are on the same /64.
+bool sameNetwork64(List<int> a, List<int> b) {
+  for (var i = 0; i < 8; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}

@@ -7,7 +7,7 @@ app:
   linux: build/linux/x64/release/bundle/rehearse_example
   macos: build/macos/Build/Products/Release/rehearse_example.app/Contents/MacOS/rehearse_example
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
-  ios: { app: build/ios/iphonesimulator/Runner.app, bundle: dev.rehearse.rehearseExample }
+  ios: { app: build/ios/iphonesimulator/Runner.app, device: build/ios/iphoneos/Runner.app, bundle: dev.rehearse.rehearseExample }
   web: build/web
 steps:
   - setText: { id: pin, to: "12" }

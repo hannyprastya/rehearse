@@ -32,7 +32,23 @@ fn platform() -> &'static str {
 }
 
 fn rehearse(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rehearse")).args(args).current_dir(dir).output().unwrap()
+    let mut c = Command::new(env!("CARGO_BIN_EXE_rehearse"));
+    c.args(args).current_dir(dir);
+    // The example's flows run on a real iPhone too: a wired one beside a booted simulator would
+    // make the choice unclear, and these tests are the simulator's.
+    if std::env::var_os("REHEARSE_SIMULATOR").is_none() {
+        if let Some(udid) = booted_simulator() {
+            c.env("REHEARSE_SIMULATOR", udid);
+        }
+    }
+    c.output().unwrap()
+}
+
+/// The first iOS simulator booted, if this is a Mac with one.
+fn booted_simulator() -> Option<String> {
+    let out = Command::new("xcrun").args(["simctl", "list", "devices", "booted", "--json"]).output().ok()?;
+    let booted = rehearse_platform_ios::parse_booted(&String::from_utf8_lossy(&out.stdout));
+    booted.into_iter().next().map(|b| b.udid)
 }
 
 fn text(o: &Output) -> String {

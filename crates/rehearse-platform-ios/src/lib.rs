@@ -23,17 +23,20 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Child;
 
 mod changes;
+mod iphone;
 mod runner;
 mod system;
 
+pub use iphone::{Iphone, Wired, mac_side, over_cable, parse_wired};
+
 use changes::Changes;
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The variable that names the one simulator to use, by its UDID or its name.
-/// Needed when several are booted.
+/// The variable that names the one simulator or wired iPhone to use, by its UDID or its name.
+/// Needed when several are there.
 pub const CHOSEN: &str = "REHEARSE_SIMULATOR";
 
 /// The longest one `simctl` command may take: the first install on a simulator just booted is the slow one.
@@ -41,7 +44,7 @@ const SIMCTL_LIMIT: Duration = Duration::from_secs(120);
 
 /// The variable the app's own arguments travel in, a JSON list: Flutter on
 /// iOS hands Dart's entry point none of the process's.
-const ARGS: &str = "REHEARSE_ARGS";
+pub(crate) const ARGS: &str = "REHEARSE_ARGS";
 
 const KEEP_LINES: usize = 5000;
 
@@ -375,7 +378,7 @@ impl Device for Simulator {
 
 /// Keeps what a stream says, line by line; the line that names the app's
 /// process id is `simctl`'s own, so it is taken out.
-fn follow(
+pub(crate) fn follow(
     stream: impl AsyncRead + Unpin + Send + 'static,
     output: Arc<Mutex<VecDeque<String>>>,
     mut told: Option<(String, Arc<Mutex<Option<u32>>>)>,

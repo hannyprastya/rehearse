@@ -21,8 +21,13 @@ abstract final class LaunchNames {
 final class LaunchSettings {
   const LaunchSettings({required this.url, required this.token, required this.name});
 
-  /// The runner's WebSocket address, on this machine.
+  /// The runner's WebSocket address: on this machine, or on a real iPhone the Mac at the other
+  /// end of its cable ([overCable]).
   final Uri url;
+
+  /// Whether [url] is the Mac at the other end of a real iPhone's cable, which the driver makes
+  /// sure of before it dials ([cablePeer]): not this machine.
+  bool get overCable => !isLoopback(url.host);
   final String token;
 
   /// The app's name in the flow.
@@ -117,10 +122,12 @@ LaunchRead readLaunch(Map<String, String> environment, List<String> args) {
   if (url == null || (url.scheme != 'ws') || url.host.isEmpty || !url.hasPort) {
     return LaunchRead(appArgs: appArgs, problem: '${LaunchNames.url} must be ws://127.0.0.1:<port>/, not `$raw`');
   }
-  if (!isLoopback(url.host)) {
+  if (!isLoopback(url.host) && !isUniqueLocalV6(url.host)) {
     return LaunchRead(
       appArgs: appArgs,
-      problem: '${LaunchNames.url} names `${url.host}`; the driver dials only this machine (127.0.0.1)',
+      problem:
+          '${LaunchNames.url} names `${url.host}`; the driver dials only this machine (127.0.0.1), or on a real '
+          'iPhone the Mac at the other end of its cable',
     );
   }
   return LaunchRead(
@@ -141,6 +148,13 @@ List<String> _listed(String? json) {
 }
 
 /// Whether [host] is this machine.
+/// Whether [host] is an address of a unique local IPv6 network (`fd00::/8`), as the network a
+/// cable makes between a Mac and an iPhone is: written whole or in short, hex digits and colons.
+bool isUniqueLocalV6(String host) {
+  final h = host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
+  return h.startsWith('fd') && h.contains(':') && h.length <= 39 && RegExp(r'^[0-9a-f:]+$').hasMatch(h);
+}
+
 bool isLoopback(String host) {
   final h = host.toLowerCase();
   if (h == 'localhost' || h == '::1' || h == '[::1]') return true;

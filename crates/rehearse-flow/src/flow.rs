@@ -156,7 +156,7 @@ pub struct AndroidBuild {
     pub package: String,
 }
 
-/// An iOS simulator app's build.
+/// An iOS app's builds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IosBuild {
@@ -164,6 +164,10 @@ pub struct IosBuild {
     pub app: String,
     /// Its bundle identifier.
     pub bundle: String,
+    /// The `.app` folder built for real iPhones (`build/ios/iphoneos/Runner.app`), signed by Xcode for
+    /// the one on this Mac's cable: with it, the flow can run there too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 /// An app: its build per platform, and how to start it.
@@ -276,7 +280,11 @@ impl AppSpec {
             None => None,
         };
         let ios = match &self.ios {
-            Some(i) => Some(IosBuild { app: resolve(&i.app)?, bundle: resolve(&i.bundle)? }),
+            Some(i) => Some(IosBuild {
+                app: resolve(&i.app)?,
+                bundle: resolve(&i.bundle)?,
+                device: i.device.as_deref().map(&resolve).transpose()?,
+            }),
             None => None,
         };
         Ok(AppSpec {

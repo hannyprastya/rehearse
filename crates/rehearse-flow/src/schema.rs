@@ -323,7 +323,8 @@ fn defs() -> Value {
         "type": "object",
         "properties": {
             "app": text("The .app folder, built for the simulator from lib/main_rehearse.dart"),
-            "bundle": text("Its bundle identifier")
+            "bundle": text("Its bundle identifier"),
+            "device": text("The .app folder built for real iPhones (build/ios/iphoneos/Runner.app), signed by Xcode for the one on this Mac's cable")
         },
         "required": ["app", "bundle"],
         "additionalProperties": false
