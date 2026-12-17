@@ -345,7 +345,7 @@ fn defs() -> Value {
             "user": text("Whose phone it is on, where one Android device stands for several people's: an Android user by name (`staff`), made for the flow when there is none. Without it, the device's first user's"),
             "keepState": { "type": "boolean" },
             "permissions": { "type": "object", "additionalProperties": permission() },
-            "driver": { "enum": ["rehearse", "outside"], "description": "Its own rehearse_driver (the default), or the platform's outside driver, for an app without it: any web page, a Windows or Android app" }
+            "driver": { "enum": ["rehearse", "outside"], "description": "Its own rehearse_driver (the default), or the platform's outside driver, for an app without it: any web page, a Windows, macOS, Android or iOS app" }
         },
         "additionalProperties": false
     });

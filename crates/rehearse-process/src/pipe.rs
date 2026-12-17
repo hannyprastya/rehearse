@@ -41,6 +41,7 @@ mod windows {
         fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
         fn GetTokenInformation(token: Handle, class: i32, info: *mut c_void, length: u32, needed: *mut u32) -> i32;
         fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut u16) -> i32;
+        fn ConvertStringSidToSidW(text: *const u16, sid: *mut *mut c_void) -> i32;
         fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
             text: *const u16,
             revision: u32,
@@ -168,8 +169,31 @@ mod windows {
         }
     }
 
-    /// Whom a pipe's access list names: SID texts, or SDDL's short names
-    /// (`SY` for the system, `WD` for Everyone, `AN` for the anonymous account).
+    /// A trustee as SDDL writes it, a short name or a SID text, as a SID text: SDDL
+    /// writes some accounts by a short name (`SY` the system, `WD` Everyone), and
+    /// some users so too (`LA`, when this process runs as the built-in Administrator).
+    fn sid_text(trustee: &str) -> io::Result<String> {
+        let wide: Vec<u16> = trustee.encode_utf16().chain([0]).collect();
+        let mut sid: *mut c_void = core::ptr::null_mut();
+        // SAFETY: `wide` ends in a zero and outlives the call; Windows
+        // allocates the SID, freed by `Local`.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = Local(sid);
+        let mut text: *mut u16 = core::ptr::null_mut();
+        // SAFETY: `sid` is a valid SID until `sid` drops, after this; Windows
+        // allocates `text`, freed by `Local`.
+        if unsafe { ConvertSidToStringSidW(sid.0, &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let text = Local(text.cast());
+        // SAFETY: Windows wrote a zero-ended text there.
+        Ok(unsafe { read_wide(text.0.cast()) })
+    }
+
+    /// Whom a pipe's access list names, as SID texts (`S-1-5-18` for the system,
+    /// `S-1-1-0` for Everyone).
     pub fn pipe_trustees(pipe: &NamedPipeServer) -> io::Result<Vec<String>> {
         let mut dacl: *mut c_void = core::ptr::null_mut();
         let mut descriptor: *mut c_void = core::ptr::null_mut();
@@ -211,11 +235,7 @@ mod windows {
         // SAFETY: Windows wrote a zero-ended text there.
         let sddl = unsafe { read_wide(text.0.cast()) };
         // `D:P(A;;FA;;;S-1-5-…)(A;;FA;;;SY)`: each entry's last field names whom.
-        Ok(sddl
-            .split('(')
-            .skip(1)
-            .filter_map(|ace| ace.split(')').next()?.rsplit(';').next().map(str::to_string))
-            .collect())
+        sddl.split('(').skip(1).filter_map(|ace| ace.split(')').next()?.rsplit(';').next()).map(sid_text).collect()
     }
 
     #[cfg(test)]
@@ -234,7 +254,7 @@ mod windows {
             let pipe = private_pipe(ServerOptions::new().first_pipe_instance(true), &name("private")).unwrap();
             let mut whom = pipe_trustees(&pipe).unwrap();
             whom.sort();
-            let mut want = vec![me, "SY".to_string()];
+            let mut want = vec![me, "S-1-5-18".to_string()];
             want.sort();
             assert_eq!(whom, want);
         }
@@ -244,7 +264,7 @@ mod windows {
             // Why `private_pipe` exists: Windows' default names Everyone.
             let pipe = ServerOptions::new().first_pipe_instance(true).create(name("plain")).unwrap();
             let whom = pipe_trustees(&pipe).unwrap();
-            assert!(whom.iter().any(|w| w == "WD"), "{whom:?}");
+            assert!(whom.iter().any(|w| w == "S-1-1-0"), "Everyone: {whom:?}");
         }
     }
 }

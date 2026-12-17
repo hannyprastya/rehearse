@@ -6,6 +6,10 @@ use rehearse_ports::events::{FlowStatus, StepStatus};
 use crate::fold::RunDoc;
 use crate::junit::xml as esc;
 
+/// The tab's icon: `assets/logo/mark.svg`, base64 so the page holds no
+/// `http://` (the SVG's namespace) and needs nothing beside it.
+const FAVICON: &str = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciPjx0aXRsZT5SZWhlYXJzZTwvdGl0bGU+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMwMzA2MWYiLz48cGF0aCBmaWxsPSIjZmZmZmZmIiBkPSJNMjMuMzUgMTdMNDYuNDIgMTdMNTEuODEgMjdMMjguNzMgMjdaTTQwLjI3IDI3TDUxLjgxIDI3TDQ2LjQyIDM3TDM0Ljg4IDM3Wk0zNC44OCAzN0w0Ni40MiAzN0w1MS44MSA0N0w0MC4yNyA0N1pNMTcuNTggMjdMMjkuMTIgMjdMMjMuNzMgMzdMMTIuMTkgMzdaTTIzLjM1IDM3TDM0Ljg4IDM3TDI5LjUgNDdMMTcuOTYgNDdaIi8+PC9zdmc+Cg==";
+
 const STYLE: &str = "body{font:14px/1.45 system-ui,sans-serif;margin:2rem;color:#1d1d1f}h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:2rem}\
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #e5e5e5;vertical-align:top}\
 .passed{color:#1a7f37}.failed,.crashed,.hung,.error{color:#c62828}.warned,.skipped{color:#8a6d00}code{font-size:.9em}\
@@ -52,7 +56,8 @@ fn href(path: &str) -> String {
 pub(crate) fn render(doc: &RunDoc) -> String {
     let mut s = String::new();
     s.push_str("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
-    s.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self'; style-src 'unsafe-inline'\">");
+    s.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'\">");
+    s.push_str(&format!("<link rel=\"icon\" type=\"image/svg+xml\" href=\"{FAVICON}\">"));
     s.push_str(&format!(
         "<title>Rehearse: {} passed, {} failed</title><style>{STYLE}</style></head><body>",
         doc.passed, doc.failed
