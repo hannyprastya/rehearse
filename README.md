@@ -81,7 +81,7 @@ irm https://github.com/hannyprastya/rehearse/releases/latest/download/install.ps
 
 Each script checks the download against the release's `SHA256SUMS`, installs `rehearse` (to `~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\rehearse` on Windows), and updates when run again. Check it with `rehearse --version`. To pin a version or choose another folder, pass `REHEARSE_VERSION` or `REHEARSE_INSTALL` to the shell (`curl -fsSL …/install.sh | REHEARSE_VERSION=1.0.0 sh`, or `$env:REHEARSE_VERSION = '1.0.0'; irm …/install.ps1 | iex`).
 
-To install by hand, download the archive for your machine from [the latest release](https://github.com/hannyprastya/rehearse/releases/latest) (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64), check it against `SHA256SUMS` or `gh attestation verify <file> --repo hannyprastya/rehearse`, unpack it and put `rehearse` on your PATH. Or build it from a clone, with Rust installed:
+To install by hand, download the archive for your machine from [the latest release](https://github.com/hannyprastya/rehearse/releases/latest) (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64), check it against `SHA256SUMS` or `gh attestation verify <file> --repo hannyprastya/rehearse`, unpack it and put `rehearse` on your PATH. The binaries are not signed yet: macOS refuses one a browser downloaded ("cannot be verified") until you run `xattr -d com.apple.quarantine rehearse`, and Windows SmartScreen may warn. Or build it from a clone, with Rust installed:
 
 ```sh
 cargo install --path crates/rehearse-cli
