@@ -99,11 +99,15 @@ const TREE_FN: &str = r#"(...closed) => {
   const APART = ['marginLeft', 'marginRight', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'];
   const cased = (t, how) => how === 'uppercase' ? t.toUpperCase() : how === 'lowercase' ? t.toLowerCase()
     : how === 'capitalize' ? t.replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase()) : t;
+  // What a closed <details> holds beside its summary: it has a size and a style, but isn't drawn.
+  const folded = (el, c) => el.tagName === 'DETAILS' && !el.open && c !== el.querySelector(':scope > summary');
   const textOf = root => {
     let out = '';
     const walk = (n, s) => {
+      if (s.contentVisibility === 'hidden') return;
       const items = /flex|grid/.test(s.display);
       for (const c of n.childNodes) {
+        if (folded(n, c)) continue;
         if (c.nodeType === 3) { if (s.visibility !== 'hidden') out += cased(c.textContent, s.textTransform); continue; }
         if (c.nodeType !== 1) continue;
         if (c.tagName === 'BR') { out += '\n'; continue; }
@@ -122,8 +126,10 @@ const TREE_FN: &str = r#"(...closed) => {
     return out;
   };
   const INLINE = ['B', 'I', 'EM', 'STRONG', 'SPAN', 'SMALL', 'CODE', 'BR', 'SUB', 'SUP', 'MARK', 'ABBR', 'TIME', 'Q', 'S', 'U'];
-  const ownText = el => clean(Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' '));
-  const inlineOnly = el => Array.from(el.children).every(c => INLINE.includes(c.tagName) && !roleOf(c));
+  const ownText = el => clean(Array.from(el.childNodes).filter(n => n.nodeType === 3 && !folded(el, n)).map(n => n.textContent).join(' '));
+  // One line of text, with nothing in it, however deep, that is an element of its own.
+  const inlineOnly = el => Array.from(el.children).every(c => INLINE.includes(c.tagName) && !roleOf(c)
+    && !Array.from(c.querySelectorAll('*')).some(d => roleOf(d) && !d.closest('[aria-hidden=true]')));
   const nameOf = (el, role) => {
     let l = el.getAttribute('aria-label');
     const by = el.getAttribute('aria-labelledby');
@@ -153,7 +159,8 @@ const TREE_FN: &str = r#"(...closed) => {
     let me = parent;
     if (role) {
       // An option is drawn by its list, not where it is: it is where its list is.
-      const r = rectOf(el.tagName === 'OPTION' && el.closest('select') || el);
+      const box = el.tagName === 'OPTION' && el.closest('select') || el;
+      const r = rectOf(box);
       const field = role === 'textField' || role === 'comboBox';
       const secret = el.tagName === 'INPUT' && el.type === 'password';
       // A list's value is the words of what is chosen, as a person reads it.
@@ -186,7 +193,8 @@ const TREE_FN: &str = r#"(...closed) => {
           obscured: secret || undefined,
         },
         rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-        hidden: s.visibility === 'hidden' || s.opacity === '0' || r.width <= 0 || r.height <= 0
+        // `checkVisibility` knows what is left undrawn with its size kept: in a closed <details>, `content-visibility`.
+        hidden: s.visibility === 'hidden' || s.opacity === '0' || !box.checkVisibility() || r.width <= 0 || r.height <= 0
           || r.bottom < 0 || r.right < 0 || r.top > H || r.left > W || undefined,
         actions,
       });

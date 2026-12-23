@@ -20,6 +20,17 @@ steps:
   - paste:
   - see: { id: note, value: a note to keep }
   - see: { id: pasted, text: Pasted 14 characters }
+  # A field two deep inside its label is a field of its own.
+  - setText: { text: Shown as, role: textField, to: Ann }
+  - see: { id: shownAs, value: Ann }
+  # What a closed <details> holds is not on screen until it is opened.
+  - notSee: { text: For experts }
+  - notSee: { text: Forget this device }
+  - notSee: { id: forget }
+  - tap: { text: More options }
+  - see: { text: For experts }
+  - see: { text: Forget this device }
+  - see: { id: forget }
   - see: { id: frameText, text: Need a hand? }
   - tap: { id: contact }
   - see: { text: We will write soon }
