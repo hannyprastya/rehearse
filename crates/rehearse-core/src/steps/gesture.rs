@@ -9,7 +9,7 @@ use rehearse_protocol::{Action, Direction as Dir, ErrorCode, NodeId, Point, Rect
 
 use crate::pipeline::{CALL_LIMIT, Done, StepResult, Want};
 use crate::run::{FlowRun, fail};
-use crate::select;
+use crate::select::{self, MatchCx, Nearest};
 
 /// Touches the one element a selector names, or a point of it, or with no selector a point of the
 /// screen: its centre, when none is given.
@@ -154,33 +154,44 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
         area = run.wait_for(&app, &a.area, Want::One, timeout).await?.map(|e| e.node);
     }
     let deadline = Instant::now() + timeout;
+    // As it was written, with its variables in: what a failure names, and what comes near it.
+    let wanted = run.resolve_selector(until)?;
+    let (texts, locale) = run.match_cx(&app);
+    let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
+    let mut nearest = Nearest::default();
     let mut last = None;
     let mut still = 0;
     loop {
         // Look once (a zero wait), then scroll.
-        if let Ok(Some(el)) = run.wait_for(&app, until, Want::Any, Duration::ZERO).await {
-            return Ok(Done { element: Some(select::describe(&el)), ..Done::default() });
+        match run.wait_for(&app, until, Want::Any, Duration::ZERO).await {
+            Ok(Some(el)) => return Ok(Done { element: Some(select::describe(&el)), ..Done::default() }),
+            Ok(None) => {}
+            Err(f) if f.code == ErrorCode::NoMatch => {}
+            Err(f) => return Err(f),
         }
         let tree = run.tree(&app).await?;
+        nearest.add(&tree, &wanted, cx);
         let sig = signature(&tree);
         if last.as_ref() == Some(&sig) {
             still += 1;
             if still >= 2 {
-                return Err(fail(
-                    ErrorCode::NoMatch,
-                    format!("scrolled {:?} to the end, and `{}` never showed", a.direction, until.describe())
-                        .to_lowercase(),
-                ));
+                let way = format!("{:?}", a.direction).to_lowercase();
+                return Err(Failure {
+                    code: ErrorCode::NoMatch,
+                    message: format!("scrolled {way} to the end, and `{}` never showed", wanted.describe()),
+                    nearest: nearest.into_words(),
+                });
             }
         } else {
             still = 0;
         }
         last = Some(sig);
         if Instant::now() >= deadline {
-            return Err(fail(
-                ErrorCode::NoMatch,
-                format!("`{}` did not show within the step's timeout of scrolling", until.describe()),
-            ));
+            return Err(Failure {
+                code: ErrorCode::NoMatch,
+                message: format!("`{}` did not show within the step's timeout of scrolling", wanted.describe()),
+                nearest: nearest.into_words(),
+            });
         }
         let left = deadline.saturating_duration_since(Instant::now());
         scroll_once(run, &app, a, &mut area, left).await?;

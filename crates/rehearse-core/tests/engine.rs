@@ -2395,3 +2395,42 @@ async fn a_ref_whose_element_was_replaced_fails_at_once() {
     assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
     s.stop().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_finds_nothing_says_what_it_wanted_and_what_came_nearest() {
+    let failure = |c: &Collect| {
+        c.events().into_iter().find_map(|e| match e {
+            Event::StepFinished { failure: Some(f), .. } => Some(f),
+            _ => None,
+        })
+    };
+    // Item 7 went by on the first screen; the last one shows items 23 to 30.
+    let r = rig();
+    let c = run(&r, &flow(&format!("{SIGN_IN}  - scroll: {{ until: {{ text: Item 7x }} }}\n")), &options()).await;
+    let f = failure(&c).unwrap();
+    assert_eq!(f.code, ErrorCode::NoMatch);
+    assert_eq!(f.message, "scrolled down to the end, and `text=\"Item 7x\"` never showed");
+    assert_eq!(f.nearest[0], "button \"Item 7\"", "{:?}", f.nearest);
+    assert_eq!(f.nearest.len(), 3);
+
+    // Its time up before the end of the list.
+    let r = rig_with(|_| {
+        let d = FakeDriver::new(ContractApp::new());
+        d.set_faults(Faults { slow: Some(Duration::from_millis(400)), ..Faults::default() });
+        Some(d)
+    });
+    let c = run(&r, &flow(&format!("{SIGN_IN}  - scroll: {{ until: {{ text: Item 7x }} }}\n")), &options()).await;
+    let f = failure(&c).unwrap();
+    assert!(f.message.contains("`text=\"Item 7x\"` did not show within"), "{}", f.message);
+    assert_eq!(f.nearest[0], "button \"Item 7\"", "{:?}", f.nearest);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_cannot_look_says_why_rather_than_scroll_on() {
+    let r = rig();
+    let c =
+        run(&r, &flow(&format!("{SIGN_IN}  - scroll: {{ until: {{ text: \"${{nobody}}\" }} }}\n")), &options()).await;
+    assert!(c.failure_message().starts_with("script_error:"), "{}", c.failure_message());
+    let acts = r.drivers.lock().unwrap()["app"].actions();
+    assert!(!acts.iter().any(|a| matches!(a, Action::Scroll { .. })), "{acts:?}");
+}

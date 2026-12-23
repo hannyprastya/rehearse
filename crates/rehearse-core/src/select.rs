@@ -282,6 +282,34 @@ pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
 /// For a selector that matched nothing: the elements it might have meant,
 /// most likely first, at most three.
 pub fn nearest(tree: &Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<String> {
+    ranked(tree, sel, cx).into_iter().take(3).map(|(_, e)| describe(e)).collect()
+}
+
+/// The nearest over several screens, as a scroll goes past them: at most three, most likely first.
+#[derive(Debug, Default)]
+pub(crate) struct Nearest(Vec<(f64, String)>);
+
+impl Nearest {
+    /// Counts in what one screen shows.
+    pub(crate) fn add(&mut self, tree: &Tree, sel: &Selector, cx: MatchCx<'_>) {
+        for (score, e) in ranked(tree, sel, cx).into_iter().filter(|(_, e)| !e.hidden).take(3) {
+            let words = describe(e);
+            // The same element, or one that reads the same, on an earlier screen.
+            if !self.0.iter().any(|(_, w)| *w == words) {
+                self.0.push((score, words));
+            }
+        }
+        self.0.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.0.truncate(3);
+    }
+
+    pub(crate) fn into_words(self) -> Vec<String> {
+        self.0.into_iter().map(|(_, w)| w).collect()
+    }
+}
+
+/// The elements a selector might have meant, each with how near it comes, the nearest first.
+fn ranked<'t>(tree: &'t Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<(f64, &'t Element)> {
     let mut wants: Vec<String> = Vec::new();
     if let Some(t) = &sel.text {
         wants.push(t.0.as_str().trim_matches('/').to_lowercase());
@@ -319,7 +347,7 @@ pub fn nearest(tree: &Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<String> {
         .filter(|(s, _)| wants.is_empty() || *s > 0.7)
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-    scored.into_iter().take(3).map(|(_, e)| describe(e)).collect()
+    scored
 }
 
 #[cfg(test)]
