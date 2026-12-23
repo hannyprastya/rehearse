@@ -32,6 +32,8 @@ const LOCKED_SCREEN: Duration = Duration::from_secs(45);
 /// How long its pad may take to show, and the screen to open once it has its PIN. Waited out only
 /// on a machine too busy to keep up, where a second try over the first would only add to it.
 const UNLOCKING: Duration = Duration::from_secs(25);
+/// How long an app may take to be seen again once its person is back in front.
+const SEEN_AGAIN: Duration = Duration::from_secs(30);
 /// The lock screen's keys, by their ids.
 const KEY: &str = "com.android.systemui:id/key";
 const PIN_ENTRY: &str = "com.android.systemui:id/pinEntry";
@@ -345,6 +347,22 @@ impl AndroidDevice {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         false
+    }
+
+    /// Waits until the outside driver sees the app in front, once its person has come back. Android has the
+    /// apps of whoever goes behind leave the windows it tells of, and they come back one by one: the app is
+    /// on the screen, drawn, seconds before, and that time is not the step's. One that does not come is left
+    /// to the step, which says what it sees in its place.
+    pub(crate) async fn wait_until_seen(&self) {
+        let Ok(helper) = crate::helper::Helper::get(self, &self.undo).await else { return };
+        let until = tokio::time::Instant::now() + SEEN_AGAIN;
+        while tokio::time::Instant::now() < until {
+            match helper.call("shows", serde_json::json!({})).await {
+                Ok(answer) if answer.get("shown").and_then(serde_json::Value::as_bool) == Some(false) => {}
+                _ => return,
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     /// Unlocks the screen of whoever is in front, as they would: woken, and the PIN tapped.

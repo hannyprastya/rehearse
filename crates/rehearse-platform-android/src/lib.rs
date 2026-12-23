@@ -1034,6 +1034,9 @@ impl Device for AndroidDevice {
         if out.contains("Error") {
             return Err(DeviceError(format!("bringing {package} forward: {}", out.trim())));
         }
+        if self.several_people() && app.driver == rehearse_flow::AppDriver::Outside {
+            self.wait_until_seen().await;
+        }
         Ok(())
     }
 
