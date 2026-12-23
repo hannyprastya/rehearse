@@ -10,7 +10,7 @@ Add it to the app, at the version of your `rehearse` (`flutter pub add rehearse_
 
 ```yaml
 dependencies:
-  rehearse_driver: ^1.0.0
+  rehearse_driver: ^1.0.1
 ```
 
 Or point at a clone of this repo: `path: ../rehearse/packages/flutter_driver`.
