@@ -143,20 +143,27 @@ pub(crate) fn quoted(s: &str) -> String {
 }
 
 /// Words with each web address cut before its `?` or `#`, and without what signs in to it: that is
-/// where one holds a key or a password, and a page the run's settings. Where it is not clear what
-/// signs in (an `@` further on, after a `:`), more goes rather than less.
+/// where one holds a key or a password, and a page the run's settings. An address may hold almost any
+/// character, so what is cut goes on to the next space or address: more goes rather than less.
 pub(crate) fn bare_addresses(words: &str) -> String {
-    static ADDRESS: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
-        let (scheme, end) = ("[A-Za-z][A-Za-z0-9+.-]*://", r#"\s"'<>"#);
-        let signs_in = format!("[^{end}/?#]*(?::[^{end}]*)?@");
-        regex::Regex::new(&format!("({scheme})({signs_in})?([^{end}?#,]*)([?#][^{end}]*)?")).ok()
-    });
-    let Some(address) = ADDRESS.as_ref() else { return words.into() };
-    let bare = |c: &regex::Captures<'_>| {
-        let signs_in = if c.get(2).is_some() { "…@" } else { "" };
-        format!("{}{signs_in}{}{}", &c[1], &c[3], if c.get(4).is_some() { "…" } else { "" })
+    let bare = |address: &str| {
+        let site = &address[..address.find(['/', '?', '#']).unwrap_or(address.len())];
+        // A password may have a `/` or a `?` of its own; a port is a number.
+        let password = site.split_once(':').is_some_and(|(_, p)| !p.chars().all(|c| c.is_ascii_digit()));
+        let signs_in = if password { address.rfind('@') } else { site.rfind('@') };
+        let (hidden, shown) = signs_in.map_or(("", address), |at| ("…", &address[at..]));
+        match shown.find(['?', '#']) {
+            Some(end) => format!("{hidden}{}…", &shown[..end]),
+            None => format!("{hidden}{shown}"),
+        }
     };
-    address.replace_all(words, bare).into_owned()
+    let word = |piece: &str| {
+        let word = piece.trim_end();
+        let mut parts = word.split("://");
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |out, address| format!("{out}://{}", bare(address))) + &piece[word.len()..]
+    };
+    words.split_inclusive(char::is_whitespace).map(word).collect()
 }
 
 /// Words of `most` characters at the most, with `…` for the rest.
@@ -445,16 +452,20 @@ mod tests {
                 "404 https://a.example/x.js?key=s3cret\n at wss://b.example/#t0ken why? #1",
                 "404 https://a.example/x.js…\n at wss://b.example/… why? #1",
             ),
-            // Each of several, however they are joined.
+            // Several, however they are joined.
             (
-                r#"{"a":"https://a.example/x?k=1","b":"https://u:pw@b.example/y"}"#,
-                r#"{"a":"https://a.example/x…","b":"https://…@b.example/y"}"#,
+                r#"{"a":"https://a.example/x","b":"https://u:pw@b.example/y"}"#,
+                r#"{"a":"https://a.example/x","b":"https://…@b.example/y"}"#,
             ),
             ("https://a.example/x,https://u:pw@b.example/y,1", "https://a.example/x,https://…@b.example/y,1"),
-            // A password with characters an address should not have.
-            ("https://u:p/w?d#1@a.example/x", "https://…@a.example/x"),
+            ("https://a.example/x?k=1,https://u:pw@b.example/y", "https://a.example/x…://…@b.example/y"),
+            // Characters that end no address: more goes rather than less.
+            ("https://a.example/x,y?key=s3cret", "https://a.example/x,y…"),
+            ("https://a.example/x?key=it's<s3cret>\"1 more", "https://a.example/x… more"),
+            ("https://u:p'w/d?1#\"2@a.example/x", "https://…@a.example/x"),
             ("https://key@a.example/x", "https://…@a.example/x"),
             ("at http://127.0.0.1:5000/app.js:1:55", "at http://127.0.0.1:5000/app.js:1:55"),
+            ("http://127.0.0.1:5000/x?to=ada@b.example", "http://127.0.0.1:5000/x…"),
             ("https://a.example/@me", "https://a.example/@me"),
             ("no renderer, ada@b.example ://", "no renderer, ada@b.example ://"),
         ] {
