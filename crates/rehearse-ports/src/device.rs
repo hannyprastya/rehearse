@@ -96,6 +96,9 @@ pub trait Device: Send + Sync + fmt::Debug {
     async fn open_ports(&self, _ports: &[u16]) -> Result<(), DeviceError> {
         Ok(())
     }
+    /// Closes the system's questions an earlier flow left unanswered, before this one's apps start: a
+    /// step on the system's screens would answer the old one first. Asked only of a flow that looks at them.
+    async fn close_left_alerts(&self) {}
     /// Undoes [`Device::open_ports`]. Best effort: a device that has gone has nothing to undo.
     async fn close_ports(&self, _ports: &[u16]) {}
 

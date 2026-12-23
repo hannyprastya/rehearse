@@ -731,7 +731,7 @@ async fn the_devices_pin_is_set_typed_masked_and_put_back() {
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert_eq!(
         r.device.log(),
-        ["lock 4321", "clear app.exe", "launch app", "pin 4321", "pin 0000", "stop app", "unlock"],
+        ["lock 4321", "close alerts", "clear app.exe", "launch app", "pin 4321", "pin 0000", "stop app", "unlock"],
         "locked before the app starts, unlocked after it stops"
     );
     let all = serde_json::to_string(&c.events()).unwrap();
@@ -1114,6 +1114,26 @@ async fn an_app_is_stopped_launched_again_killed_and_cleared_by_steps() {
             "stop app"
         ]
     );
+}
+
+#[tokio::test]
+async fn alerts_left_by_an_earlier_flow_are_closed_before_one_that_looks_at_the_systems_screens() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("allow.yaml"), "steps:\n  - system: { see: { id: pin } }\n").unwrap();
+    for (steps, closed) in [
+        ("  - system: { see: { id: pin } }\n", true),
+        ("  - repeat: { times: 1, steps: [{ system: { see: { id: pin } } }] }\n", true),
+        ("  - flow: allow.yaml\n", true),
+        ("  - see: { id: pin }\n", false),
+    ] {
+        let (r, _) = rig_with_system();
+        let c = run(&r, &flow(steps), &options_in(dir.path())).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        let log = r.device.log();
+        let at = |what: &str| log.iter().position(|l| l == what);
+        assert_eq!(at("close alerts").is_some(), closed, "{steps}{log:?}");
+        assert!(!closed || at("close alerts") < at("launch app"), "{log:?}");
+    }
 }
 
 #[tokio::test]

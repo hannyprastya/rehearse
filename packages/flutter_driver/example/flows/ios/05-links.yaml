@@ -1,0 +1,12 @@
+# A link into the app while it runs. The simulator asks nothing first ("Open
+# in …?").
+name: a link opened while the app runs
+app: one while it runs, and one that starts it. The simulator
+# asks nothing first ("Open in …?"), and the app dials in as after a `launch`.
+name: a link opened while the app runs, and one that starts it
+app:
+  ios: { app: build/ios/iphonesimulator/Runner.app, bundle: dev.rehearse.rehearseExample }
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - openLink: "rehearse-example://orders/42"
+  - see: { id: status, text: "Opened rehearse-example://orders/42" }

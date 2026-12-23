@@ -16,8 +16,12 @@ import UIKit
     // The system's own prompt over the app, which a flow's `system:` steps answer.
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ExampleDevice") else { return }
     let device = FlutterMethodChannel(name: "example/device", binaryMessenger: registrar.messenger())
+    Links.shared.channel = device
     device.setMethodCallHandler { call, result in
       switch call.method {
+      case "firstLink":
+        result(Links.shared.first)
+        Links.shared.first = nil
       case "camera":
         // Asked, then opened once allowed: "allowed" only when a picture came, as a scanner would need.
         AVCaptureDevice.requestAccess(for: .video) { allowed in
@@ -38,6 +42,14 @@ import UIKit
       }
     }
   }
+}
+
+/// The links the app is opened with (`rehearse-example://…`), which the app shows.
+final class Links {
+  static let shared = Links()
+  var channel: FlutterMethodChannel?
+  /// The one the app was started from, until the app asks for it.
+  var first: String?
 }
 
 /// The back camera opened until its first picture, then closed: whether one came within 5 seconds.

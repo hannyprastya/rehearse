@@ -158,13 +158,23 @@ pub struct Simulator {
     installed: Mutex<BTreeMap<String, Option<SystemTime>>>,
     /// The apps this run started, by bundle: the outside driver reads those in front.
     launched: Arc<Mutex<BTreeSet<String>>>,
+    /// The outside driver, from a flow's start to its end when it is sure to be used: its runner
+    /// lasts as long as a driver on it does.
+    kept: Mutex<Option<system::SystemDriver>>,
     changes: Changes,
 }
 
 impl Simulator {
     pub fn new(found: Booted) -> Self {
         let changes = Changes::new(&found.udid);
-        Self { udid: found.udid, name: found.name, installed: Mutex::default(), launched: Arc::default(), changes }
+        Self {
+            udid: found.udid,
+            name: found.name,
+            installed: Mutex::default(),
+            launched: Arc::default(),
+            kept: Mutex::default(),
+            changes,
+        }
     }
 
     /// Every simulator booted, whichever [`CHOSEN`] names. None on a machine that has no simulators.
@@ -221,12 +231,44 @@ impl Simulator {
         }
         Ok(())
     }
+
+    /// Opens a link, for the app to handle. Before it opens a scheme of an app's own, the simulator
+    /// asks "Open in “My App”?", in its language, and until someone answers the app gets nothing. So
+    /// the answer is given before, as the one a person gave stays; the end puts back how it was.
+    async fn open(&self, link: &str, bundle: &str) -> Result<(), DeviceError> {
+        if let Some(scheme) = own_scheme(link) {
+            let key = format!("com.apple.CoreSimulator.CoreSimulatorBridge-->{scheme}");
+            let was = simctl(&["spawn", &self.udid, "defaults", "read", APPROVALS, &key]).await.ok();
+            if was.as_deref().map(str::trim) != Some(bundle) {
+                let mut back = vec!["xcrun", "simctl", "spawn", &self.udid, "defaults"];
+                match &was {
+                    Some(app) => back.extend(["write", APPROVALS, &key, app.trim()]),
+                    None => back.extend(["delete", APPROVALS, &key]),
+                }
+                self.changes.keep(&format!("links of {scheme}"), &back);
+                simctl(&["spawn", &self.udid, "defaults", "write", APPROVALS, &key, bundle]).await?;
+            }
+        }
+        simctl(&["openurl", &self.udid, link]).await.map(|_| ())
+    }
 }
 
 /// The arguments that set an app's own language for one start, as iOS reads them.
 pub fn language_args(locale: &str) -> Vec<String> {
     let tag = locale.replace('_', "-");
     vec!["-AppleLanguages".into(), format!("({tag})"), "-AppleLocale".into(), locale.replace('-', "_")]
+}
+
+/// The simulator's list of the apps that may be opened by whose links without a question first, by
+/// who asks and the link's scheme: `com.apple.CoreSimulator.CoreSimulatorBridge-->myapp`.
+const APPROVALS: &str = "com.apple.launchservices.schemeapproval";
+
+/// A link's scheme, where it is an app's own: a web address opens without a question.
+pub fn own_scheme(link: &str) -> Option<String> {
+    let scheme = link.split_once(':')?.0.to_ascii_lowercase();
+    let is_one = scheme.starts_with(|c: char| c.is_ascii_lowercase())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    (is_one && scheme != "http" && scheme != "https").then_some(scheme)
 }
 
 /// The process id in `simctl launch`'s first line, `dev.example.till: 4242`.
@@ -358,7 +400,17 @@ impl Device for Simulator {
         simctl(&["location", &self.udid, "set", &at]).await.map(|_| ())
     }
 
+    /// An alert outlives its app, the app's uninstalling and the run: only its answer closes it.
+    async fn close_left_alerts(&self) {
+        // Where the driver can't start, the step that needs it says why.
+        if let Ok(driver) = self.outside().await {
+            let _ = driver.close_alerts().await;
+            *lock(&self.kept) = Some(driver);
+        }
+    }
+
     async fn restore(&self) {
+        lock(&self.kept).take();
         for command in self.changes.take_all() {
             let _ = put_back(&command).await;
         }
@@ -368,9 +420,8 @@ impl Device for Simulator {
         SimulatorRecording::start(&self.udid, self.changes.clone()).await.map(|r| Box::new(r) as Box<dyn Recording>)
     }
 
-    /// The system may ask before it opens an app's own scheme, as it does for a person.
-    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
-        simctl(&["openurl", &self.udid, link]).await.map(|_| ())
+    async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+        self.open(link, &Self::build(app)?.bundle).await
     }
 
     async fn bring_forward(&self, app: &AppSpec) -> Result<(), DeviceError> {
@@ -628,6 +679,15 @@ mod tests {
         let why = service("camera").unwrap_err().0;
         assert!(why.contains("`camera` can't be set") && why.contains("microphone"), "{why}");
         assert_eq!([Permission::Allow, Permission::Deny, Permission::Ask].map(action), ["grant", "revoke", "reset"]);
+    }
+
+    #[test]
+    fn a_links_own_scheme() {
+        assert_eq!(own_scheme("myApp://orders/42?to=a:b").as_deref(), Some("myapp"));
+        assert_eq!(own_scheme("com.example.till:open").as_deref(), Some("com.example.till"));
+        for none in ["https://example.com/a", "HTTP://x", "orders/42", "/orders:42", "4u://x", "://x", "my app://x"] {
+            assert_eq!(own_scheme(none), None, "{none}");
+        }
     }
 
     #[test]

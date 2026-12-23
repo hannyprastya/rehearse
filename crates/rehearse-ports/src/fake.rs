@@ -794,6 +794,10 @@ impl Device for FakeDevice {
         }))
     }
 
+    async fn close_left_alerts(&self) {
+        lock(&self.log).push("close alerts".into());
+    }
+
     async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {
         lock(&self.log).push(format!("open {ports:?}"));
         Ok(())

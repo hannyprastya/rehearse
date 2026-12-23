@@ -1,6 +1,6 @@
 //! A flow, from its first line to the end that puts everything back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -284,6 +284,7 @@ impl FlowRun<'_> {
         self.prepare_devices().await?;
         self.run_setup().await?;
         self.open_ports().await?;
+        self.close_left_alerts().await;
         self.launch_apps().await?;
         if self.flow.video || self.opts.video {
             self.start_video().await;
@@ -317,6 +318,32 @@ impl FlowRun<'_> {
                 .map_err(|e| fail(ErrorCode::SetupFailed, format!("preparing device `{name}`: {e}")))?;
         }
         Ok(())
+    }
+
+    /// Closes what earlier flows left open over the screen, where this one will look at it from outside.
+    async fn close_left_alerts(&self) {
+        let outside = self.specs.values().any(|s| s.driver == rehearse_flow::AppDriver::Outside);
+        let mut files = BTreeSet::new();
+        if !outside
+            && !self.sees_system(&self.flow.steps, &mut files)
+            && !self.sees_system(&self.flow.teardown, &mut files)
+        {
+            return;
+        }
+        for device in self.placement.iter().flat_map(Placement::distinct) {
+            device.close_left_alerts().await;
+        }
+    }
+
+    /// Whether any of these steps is a `system:` one, in the files they call too.
+    fn sees_system(&self, steps: &[rehearse_flow::Step], files: &mut BTreeSet<String>) -> bool {
+        let here = |s: &rehearse_flow::Step| matches!(s.kind, rehearse_flow::StepKind::System(_));
+        steps.iter().any(|s| here(s) || self.sees_system(s.kind.inner_steps(), files))
+            || rehearse_flow::steps::files_called(steps).into_iter().any(|f| {
+                // One that can't be read fails at its own step.
+                files.insert(f.clone())
+                    && self.load_steps(&f).is_ok_and(|called| self.sees_system(&called.steps, files))
+            })
     }
 
     /// A device by its name in `devices:`: the one apps naming it run on; for a
