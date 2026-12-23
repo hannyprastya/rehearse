@@ -6,7 +6,8 @@
 // on this machine, so going offline has something real to cut off. On
 // Android, two buttons make the system show its own screens over the app:
 // the camera permission's dialog, and the prompt for the device's PIN; on
-// iOS, one asks for the microphone.
+// iOS, one asks for the microphone. On both, `rehearse-example://` links open
+// the app, and home says which came last, and whether it started the app.
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/foundation.dart';
@@ -125,8 +126,8 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-/// The app's own native side (Android only): asks the system for things a
-/// person answers on the system's own screens.
+/// The app's own native side (Android and iOS): asks the system for things a
+/// person answers on the system's own screens, and gives the links the app is opened with.
 const device = MethodChannel('example/device');
 
 class _HomeScreenState extends State<HomeScreen> {
@@ -137,10 +138,18 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // A link the app is opened with while it runs (Android).
+    // A link the app is opened with while it runs, and the one it was started from.
     device.setMethodCallHandler((call) async {
       if (call.method == 'link') say('Opened ${call.arguments}');
     });
+    startedFrom();
+  }
+
+  Future<void> startedFrom() async {
+    final phone = defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+    if (kIsWeb || !phone) return;
+    final link = await device.invokeMethod<String>('firstLink');
+    if (link != null && mounted) say('Started from $link');
   }
 
   @override

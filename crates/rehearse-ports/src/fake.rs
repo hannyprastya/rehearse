@@ -615,6 +615,8 @@ pub struct FakeDevice {
     launched: Mutex<HashMap<String, Arc<FakeDriver>>>,
     /// What each app it launches prints as it starts, when a test says.
     prints: Vec<String>,
+    /// Why none of its apps starts, when a test says.
+    fails: Option<String>,
 }
 
 impl std::fmt::Debug for FakeDevice {
@@ -647,12 +649,19 @@ impl FakeDevice {
             permissions_end: None,
             launched: Default::default(),
             prints: Vec::new(),
+            fails: None,
         }
     }
 
     /// Makes each app it launches print these lines as it starts.
     pub fn printing(mut self, lines: &[&str]) -> Self {
         self.prints = lines.iter().map(ToString::to_string).collect();
+        self
+    }
+
+    /// Makes every launch fail in these words, `$TOKEN` in them the run's.
+    pub fn failing(mut self, words: &str) -> Self {
+        self.fails = Some(words.to_string());
         self
     }
 
@@ -772,7 +781,13 @@ impl Device for FakeDevice {
             line.push(' ');
             line.push_str(a);
         }
+        if let Some(link) = &launch.link {
+            line.push_str(&format!(" from {link}"));
+        }
         lock(&self.log).push(line);
+        if let Some(words) = &self.fails {
+            return Err(DeviceError(words.replace("$TOKEN", &launch.endpoint.token)));
+        }
         let exited = Arc::new(AtomicBool::new(false));
         lock(&self.running).insert(launch.name.clone(), exited.clone());
         let mut driver: Option<Arc<dyn Driver>> = None;
@@ -792,6 +807,14 @@ impl Device for FakeDevice {
             driver,
             printed: Mutex::new(printed),
         }))
+    }
+
+    async fn close_left_alerts(&self) {
+        lock(&self.log).push("close alerts".into());
+    }
+
+    fn starts_from_links(&self) -> bool {
+        self.platform == "android"
     }
 
     async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {

@@ -17,11 +17,20 @@ class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
     private var channel: MethodChannel? = null
 
+    /** The link the app was started from, until the app asks for it. */
+    private var firstLink: String? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val device = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "example/device")
         channel = device
+        firstLink = intent?.data?.toString()
         device.setMethodCallHandler { call, result ->
+            if (call.method == "firstLink") {
+                result.success(firstLink)
+                firstLink = null
+                return@setMethodCallHandler
+            }
             if (pending != null) {
                 result.error("busy", "the app is already asking", null)
                 return@setMethodCallHandler

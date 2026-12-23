@@ -47,15 +47,36 @@ const ADB_LIMIT: Duration = Duration::from_secs(180);
 /// The intent extra the app's own arguments travel in.
 const ARGS_EXTRA: &str = "REHEARSE_ARGS";
 
+/// What `am` said of a start that failed, from its first error on, out of adb's words for the failure.
+pub fn am_said(failure: &str) -> Option<&str> {
+    let said = failure.split_once("` failed: ")?.1;
+    said.find("Error").map(|at| said[at..].trim())
+}
+
+/// What starts an app.
+#[derive(Debug, Clone, Copy)]
+pub enum Opened<'a> {
+    /// Its launcher's activity.
+    Activity(&'a str),
+    /// A link, which goes to whichever activity of the package takes it.
+    Link { link: &'a str, package: &'a str },
+}
+
 /// The device shell's line that starts an app with the run's settings.
 ///
 /// They travel as intent extras, which the driver's Android part reads: a
 /// release build of Flutter hands Dart's entry point the intent's own
 /// arguments (`dart_entrypoint_args`) only when the app sent the intent itself.
-pub fn start_command(user: u32, activity: &str, url: &str, token: &str, name: &str, args: &[String]) -> String {
+pub fn start_command(user: u32, opened: Opened<'_>, url: &str, token: &str, name: &str, args: &[String]) -> String {
+    // `am` reads options up to the first word that is none, the package: it comes last.
+    let (what, last) = match opened {
+        Opened::Activity(activity) => (format!("-n {}", shell_quote(activity)), String::new()),
+        Opened::Link { link, package } => {
+            (format!("-a android.intent.action.VIEW -d {}", shell_quote(link)), format!(" {}", shell_quote(package)))
+        }
+    };
     let mut line = format!(
-        "am start -W --user {user} -n {} --es {} {} --es {} {} --es {} {}",
-        shell_quote(activity),
+        "am start -W --user {user} {what} --es {} {} --es {} {} --es {} {}",
         launch::URL,
         shell_quote(url),
         launch::TOKEN,
@@ -66,7 +87,7 @@ pub fn start_command(user: u32, activity: &str, url: &str, token: &str, name: &s
     if !args.is_empty() {
         line.push_str(&format!(" --esal {ARGS_EXTRA} {}", shell_quote(&string_list(args))));
     }
-    line
+    line + &last
 }
 
 /// The settings that make a device's animations run, each `0` while an app runs.
@@ -684,6 +705,10 @@ impl Device for AndroidDevice {
         app.android.is_some()
     }
 
+    fn starts_from_links(&self) -> bool {
+        true
+    }
+
     async fn clear_state(&self, app: &AppSpec, base: &Path) -> Result<(), DeviceError> {
         // Before anything is installed: a locked device takes the app but won't run it.
         self.check_unlocked().await?;
@@ -736,10 +761,24 @@ impl Device for AndroidDevice {
         }
         let animations = self.animations_off().await;
         self.calm(user).await;
-        let line = start_command(user, &activity, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
-        let started = self.shell(&line).await?;
+        let opened = match &l.link {
+            Some(link) => Opened::Link { link, package: &package },
+            None => Opened::Activity(&activity),
+        };
+        let line = start_command(user, opened, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
+        // A failure of `am` comes as adb's, which repeats the line: only `am`'s own words are told.
+        let started = match self.shell(&line).await {
+            Ok(out) => out,
+            Err(e) => match am_said(&e.0) {
+                Some(said) => said.to_string(),
+                None => return Err(e),
+            },
+        };
         if started.contains("Error") {
-            return Err(DeviceError(format!("`am start` for {activity}: {}", started.trim())));
+            return Err(DeviceError(match &l.link {
+                Some(link) => format!("{package} has nothing that opens {link}: {}", started.trim()),
+                None => format!("`am start` for {activity}: {}", started.trim()),
+            }));
         }
 
         let mut pid = None;
@@ -1382,15 +1421,35 @@ mod tests {
 
     #[test]
     fn the_start_line_carries_the_settings_as_extras() {
-        let line = start_command(0, "dev.x/.MainActivity", "ws://127.0.0.1:4100/", "t0k", "till", &[]);
+        let line =
+            start_command(0, Opened::Activity("dev.x/.MainActivity"), "ws://127.0.0.1:4100/", "t0k", "till", &[]);
         assert_eq!(
             line,
             "am start -W --user 0 -n 'dev.x/.MainActivity' --es REHEARSE_URL 'ws://127.0.0.1:4100/' \
              --es REHEARSE_TOKEN 't0k' --es REHEARSE_NAME 'till'"
         );
-        let with_args = start_command(10, "a/.B", "u", "t", "n", &["--server=x".into(), "a,b".into()]);
+        let with_args =
+            start_command(10, Opened::Activity("a/.B"), "u", "t", "n", &["--server=x".into(), "a,b".into()]);
         assert!(with_args.starts_with("am start -W --user 10 -n 'a/.B'"), "{with_args}");
         assert!(with_args.ends_with(" --esal REHEARSE_ARGS '--server=x,a\\,b'"), "{with_args}");
+    }
+
+    #[test]
+    fn a_failed_start_is_told_in_ams_words_without_the_line() {
+        let failure = "`adb shell am start -d 'x://a' --es REHEARSE_TOKEN 't0k3n' 'dev.x'` failed: Starting: Intent { }\n\
+                       Error: Activity not started, unable to resolve Intent { }";
+        assert_eq!(am_said(failure), Some("Error: Activity not started, unable to resolve Intent { }"));
+        assert_eq!(am_said("`adb shell am start` took over 60s"), None);
+    }
+
+    #[test]
+    fn a_link_starts_the_app_with_the_settings_before_the_package() {
+        let opened = Opened::Link { link: "x://a?b=1&c=2", package: "dev.x" };
+        assert_eq!(
+            start_command(0, opened, "u", "t", "n", &["--demo".into()]),
+            "am start -W --user 0 -a android.intent.action.VIEW -d 'x://a?b=1&c=2' --es REHEARSE_URL 'u' \
+             --es REHEARSE_TOKEN 't' --es REHEARSE_NAME 'n' --esal REHEARSE_ARGS '--demo' 'dev.x'"
+        );
     }
 
     #[test]

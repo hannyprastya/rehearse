@@ -314,8 +314,8 @@ fn ios_the_example_flows_pass_and_the_simulator_is_put_back() {
     let o = rehearse(&example(), &["test", "--platform", "ios", "flows/ios", "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     // The device's flow, then the system's alert and the web view through the outside driver, then
-    // the flow a real iPhone runs too.
-    assert!(text(&o).contains("4 passed, 0 failed"), "{}", text(&o));
+    // the flow a real iPhone runs too, then links into the app.
+    assert!(text(&o).contains("5 passed, 0 failed"), "{}", text(&o));
     let video = std::fs::read(only_run(out.path()).join("01-a-simulator-darkened-and-moved-and-the-a/video.mp4"));
     assert_eq!(&video.unwrap()[4..8], b"ftyp", "an MP4");
     // Nothing is left to put back: the flow itself saw that it started out light.

@@ -509,8 +509,14 @@ mod tests {
     #[test]
     fn the_runs_settings_go_in_the_page_address() {
         let endpoint = rehearse_ports::Endpoint { url: "ws://127.0.0.1:4100/".into(), token: "t0 k&".into() };
-        let l =
-            Launch { name: "till".into(), endpoint, args: vec![], base: PathBuf::new(), locale: Some("de-DE".into()) };
+        let l = Launch {
+            name: "till".into(),
+            endpoint,
+            args: vec![],
+            base: PathBuf::new(),
+            locale: Some("de-DE".into()),
+            link: None,
+        };
         assert_eq!(
             page_address("http://127.0.0.1:5000/", &l),
             "http://127.0.0.1:5000/#REHEARSE_URL=ws%3A%2F%2F127.0.0.1%3A4100%2F&REHEARSE_TOKEN=t0%20k%26&REHEARSE_NAME=till&REHEARSE_LOCALE=de-DE"
@@ -526,7 +532,7 @@ mod tests {
     fn the_browser_is_given_a_private_file_and_never_the_token() {
         let profile = tempfile::tempdir().unwrap();
         let endpoint = rehearse_ports::Endpoint { url: "ws://127.0.0.1:4100/".into(), token: "s3cret-token".into() };
-        let l = Launch { name: "till".into(), endpoint, args: vec![], base: PathBuf::new(), locale: None };
+        let l = Launch { name: "till".into(), endpoint, args: vec![], base: PathBuf::new(), locale: None, link: None };
         let page = page_address("http://127.0.0.1:5000/", &l);
         let given = opening_page(profile.path(), &page).unwrap();
         assert!(given.starts_with("file:///") && given.ends_with(OPENING), "{given}");

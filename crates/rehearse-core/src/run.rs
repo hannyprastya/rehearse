@@ -1,6 +1,6 @@
 //! A flow, from its first line to the end that puts everything back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -284,6 +284,7 @@ impl FlowRun<'_> {
         self.prepare_devices().await?;
         self.run_setup().await?;
         self.open_ports().await?;
+        self.close_left_alerts().await;
         self.launch_apps().await?;
         if self.flow.video || self.opts.video {
             self.start_video().await;
@@ -317,6 +318,32 @@ impl FlowRun<'_> {
                 .map_err(|e| fail(ErrorCode::SetupFailed, format!("preparing device `{name}`: {e}")))?;
         }
         Ok(())
+    }
+
+    /// Closes what earlier flows left open over the screen, where this one will look at it from outside.
+    async fn close_left_alerts(&self) {
+        let outside = self.specs.values().any(|s| s.driver == rehearse_flow::AppDriver::Outside);
+        let mut files = BTreeSet::new();
+        if !outside
+            && !self.sees_system(&self.flow.steps, &mut files)
+            && !self.sees_system(&self.flow.teardown, &mut files)
+        {
+            return;
+        }
+        for device in self.placement.iter().flat_map(Placement::distinct) {
+            device.close_left_alerts().await;
+        }
+    }
+
+    /// Whether any of these steps is a `system:` one, in the files they call too.
+    fn sees_system(&self, steps: &[rehearse_flow::Step], files: &mut BTreeSet<String>) -> bool {
+        let here = |s: &rehearse_flow::Step| matches!(s.kind, rehearse_flow::StepKind::System(_));
+        steps.iter().any(|s| here(s) || self.sees_system(s.kind.inner_steps(), files))
+            || rehearse_flow::steps::files_called(steps).into_iter().any(|f| {
+                // One that can't be read fails at its own step.
+                files.insert(f.clone())
+                    && self.load_steps(&f).is_ok_and(|called| self.sees_system(&called.steps, files))
+            })
     }
 
     /// A device by its name in `devices:`: the one apps naming it run on; for a
@@ -576,7 +603,7 @@ impl FlowRun<'_> {
             let args = self.resolve_all(&spec.args)?;
             self.first_args.insert(name.clone(), args.clone());
             let device = self.device_of(&name)?;
-            self.launch_one(&device, &name, &spec, !spec.keep_state, args).await?;
+            self.launch_one(&device, &name, &spec, !spec.keep_state, args, None).await?;
         }
         Ok(())
     }
@@ -590,6 +617,7 @@ impl FlowRun<'_> {
         spec: &AppSpec,
         clear: bool,
         args: Vec<String>,
+        link: Option<String>,
     ) -> Result<(), Failure> {
         self.vars.set_given("app", name);
         let texts = match &spec.texts {
@@ -610,13 +638,15 @@ impl FlowRun<'_> {
             args,
             base: self.opts.base.clone(),
             locale: self.opts.locale.clone(),
+            link,
         };
         self.engine.hub.forget(name).await;
         self.refs.forget(name);
-        let running = device
-            .launch(spec, &launch)
-            .await
-            .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}")))?;
+        let running = device.launch(spec, &launch).await.map_err(|e| {
+            // A device's own words for a failure may repeat the command, with the run's token in it.
+            let e = without_token(&e.0, &launch.endpoint.token);
+            fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}"))
+        })?;
         let given = running.driver();
         let outside = given.is_some();
         let driver = match given {
@@ -662,7 +692,7 @@ impl FlowRun<'_> {
         const SHOWN: usize = 8;
         let said = tokio::time::timeout(LIMIT, app.last_words()).await.unwrap_or_default();
         let said: Vec<String> = (said.iter())
-            .map(|l| if token.is_empty() { l.clone() } else { l.replace(token, crate::bus::MASK) })
+            .map(|l| without_token(l, token))
             .map(|l| crate::view::bare_addresses(&self.bus.mask_text(l.trim_end())))
             .filter(|l| !l.is_empty())
             .collect();
@@ -889,6 +919,10 @@ impl Placement {
         }
         out
     }
+}
+
+fn without_token(text: &str, token: &str) -> String {
+    if token.is_empty() { text.to_string() } else { text.replace(token, crate::bus::MASK) }
 }
 
 /// Where each of a flow's apps runs. Apps grouped by the device they name

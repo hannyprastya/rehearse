@@ -28,6 +28,8 @@ pub struct Launch {
     pub base: PathBuf,
     /// The language to start the app in (`--locale de`), where the device can set it.
     pub locale: Option<String>,
+    /// The link that starts it, as one a person taps does; given only where [`Device::starts_from_links`].
+    pub link: Option<String>,
 }
 
 impl fmt::Debug for Launch {
@@ -38,6 +40,7 @@ impl fmt::Debug for Launch {
             .field("args", &self.args)
             .field("base", &self.base)
             .field("locale", &self.locale)
+            .field("link", &self.link)
             .finish()
     }
 }
@@ -90,12 +93,19 @@ pub trait Device: Send + Sync + fmt::Debug {
     /// Clears what the app stored, so it starts fresh.
     async fn clear_state(&self, app: &AppSpec, base: &std::path::Path) -> Result<(), DeviceError>;
     async fn launch(&self, app: &AppSpec, launch: &Launch) -> Result<Box<dyn Running>, DeviceError>;
+    /// Whether a link can start an app with the run's settings, so that its driver dials in.
+    fn starts_from_links(&self) -> bool {
+        false
+    }
     /// Lets apps on the device reach these ports of this machine as their
     /// own `localhost` (Android: `adb reverse`). This machine itself needs
     /// nothing.
     async fn open_ports(&self, _ports: &[u16]) -> Result<(), DeviceError> {
         Ok(())
     }
+    /// Closes the system's questions an earlier flow left unanswered, before this one's apps start: a
+    /// step on the system's screens would answer the old one first. Asked only of a flow that looks at them.
+    async fn close_left_alerts(&self) {}
     /// Undoes [`Device::open_ports`]. Best effort: a device that has gone has nothing to undo.
     async fn close_ports(&self, _ports: &[u16]) {}
 

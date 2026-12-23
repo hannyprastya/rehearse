@@ -71,6 +71,11 @@ impl SystemDriver {
         self.runner.call(op, args).await.map_err(failed)
     }
 
+    /// Closes the alerts that are up, as someone who declines each.
+    pub(crate) async fn close_alerts(&self) -> Result<(), DriverError> {
+        self.call("closeAlerts", json!({})).await.map(|_| ())
+    }
+
     async fn touch(&self, op: &str, p: Point, extra: Value) -> Result<(), DriverError> {
         let mut args = json!({ "x": p.x, "y": p.y });
         if let (Some(a), Some(e)) = (args.as_object_mut(), extra.as_object()) {

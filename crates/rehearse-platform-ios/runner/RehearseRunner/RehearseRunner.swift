@@ -206,12 +206,29 @@ final class Server {
             } else {
                 XCUIDevice.shared.location = nil
             }
+        case "closeAlerts":
+            closeAlerts()
         case "still":
             res["still"] = still(quiet: try num(req, "quiet") / 1000, timeout: try num(req, "timeout") / 1000)
         case "screenshot":
             res["png"] = XCUIScreen.main.screenshot().pngRepresentation.base64EncodedString()
         default:
             throw Failure(message: "no op \(op)")
+        }
+    }
+
+    /// Closes SpringBoard's alerts, one over the other, by the button that declines: of two the first
+    /// ("Cancel", "Don't Allow"), of more the last. By its place, as its words are in any language.
+    private func closeAlerts() {
+        for _ in 0..<5 {
+            let alert = springboard.alerts.firstMatch
+            guard alert.exists else { return }
+            let buttons = alert.buttons
+            let count = buttons.count
+            guard count > 0 else { return }
+            buttons.element(boundBy: count == 2 ? 0 : count - 1).tap()
+            let gone = Date(timeIntervalSinceNow: 2)
+            while alert.exists && Date() < gone { Thread.sleep(forTimeInterval: 0.1) }
         }
     }
 

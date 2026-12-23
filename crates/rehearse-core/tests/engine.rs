@@ -394,6 +394,29 @@ async fn a_secret_address_an_app_said_is_masked_before_it_is_cut() {
     assert!(!said.contains("s3cret") && !said.contains("ada:pw") && !said.contains("sig="), "{said}");
 }
 
+#[tokio::test]
+async fn a_failed_start_does_not_tell_the_runs_token() {
+    let hub = FakeHub::new();
+    let device = FakeDevice::new("windows", hub.clone(), |_| None).failing("`start --token '$TOKEN'` failed: no");
+    let device = Arc::new(device);
+    let r = Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() };
+    let c = run(
+        &r,
+        &flow(
+            "  - see: { id: pin }
+",
+        ),
+        &options(),
+    )
+    .await;
+    assert!(
+        c.failure_message().contains("could not start: `start --token '***'` failed: no"),
+        "{}",
+        c.failure_message()
+    );
+    assert!(!serde_json::to_string(&c.events()).unwrap().contains("fake-token"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_app_that_exits_before_connecting() {
     let r = rig_with(|_| None);
@@ -731,7 +754,7 @@ async fn the_devices_pin_is_set_typed_masked_and_put_back() {
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert_eq!(
         r.device.log(),
-        ["lock 4321", "clear app.exe", "launch app", "pin 4321", "pin 0000", "stop app", "unlock"],
+        ["lock 4321", "close alerts", "clear app.exe", "launch app", "pin 4321", "pin 0000", "stop app", "unlock"],
         "locked before the app starts, unlocked after it stops"
     );
     let all = serde_json::to_string(&c.events()).unwrap();
@@ -1114,6 +1137,60 @@ async fn an_app_is_stopped_launched_again_killed_and_cleared_by_steps() {
             "stop app"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_link_starts_an_app_a_step_ended_on_a_phone() {
+    let (r, _) = rig_with_system_on("android");
+    let yaml = phone_too(&format!(
+        "{SIGN_IN}  - openLink: \"myapp://orders/41\"\n  - kill:\n  - openLink: \"myapp://orders/42\"\n  - see: {{ id: pin }}\n  - stop:\n  - openLink: \"myapp://orders/43\"\n  - see: {{ id: pin }}\n"
+    ));
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(
+        r.device.log(),
+        [
+            "clear ?",
+            "launch app",
+            "link myapp://orders/41",
+            "kill",
+            "stop app",
+            "launch app from myapp://orders/42",
+            "stop app",
+            "launch app from myapp://orders/43",
+            "stop app"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_link_starts_no_app_where_the_device_cannot_hand_it_the_run() {
+    let r = rig();
+    let c = run(&r, &flow("  - kill:\n  - openLink: \"myapp://orders/42\"\n  - see: { id: pin }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.starts_with("not_connected:") && msg.contains("was ended by a `kill` step"), "{msg}");
+    assert!(r.device.log().contains(&"link myapp://orders/42".to_string()), "{:?}", r.device.log());
+}
+
+#[tokio::test]
+async fn alerts_left_by_an_earlier_flow_are_closed_before_one_that_looks_at_the_systems_screens() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("allow.yaml"), "steps:\n  - system: { see: { id: pin } }\n").unwrap();
+    for (steps, closed) in [
+        ("  - system: { see: { id: pin } }\n", true),
+        ("  - repeat: { times: 1, steps: [{ system: { see: { id: pin } } }] }\n", true),
+        ("  - flow: allow.yaml\n", true),
+        ("  - see: { id: pin }\n", false),
+    ] {
+        let (r, _) = rig_with_system();
+        let c = run(&r, &flow(steps), &options_in(dir.path())).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        let log = r.device.log();
+        let at = |what: &str| log.iter().position(|l| l == what);
+        assert_eq!(at("close alerts").is_some(), closed, "{steps}{log:?}");
+        assert!(!closed || at("close alerts") < at("launch app"), "{log:?}");
+    }
 }
 
 #[tokio::test]
