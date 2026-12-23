@@ -596,6 +596,8 @@ pub struct FakeDevice {
     pub dialog: Arc<Mutex<Option<String>>>,
     /// Its serial, when a test gives it one.
     serial: Option<String>,
+    /// Whether the variable for its kind names it, when a test says that is set.
+    chosen: Option<bool>,
     /// A screen lock was set, so `restore` has something to put back.
     locked: AtomicBool,
     /// How long after a change of its permissions an app ends, when a test says it does.
@@ -626,6 +628,7 @@ impl FakeDevice {
             running: Default::default(),
             system: None,
             serial: None,
+            chosen: None,
             dialog: Default::default(),
             steps: Vec::new(),
             records: false,
@@ -658,6 +661,12 @@ impl FakeDevice {
     /// Gives it a serial, as an attached phone has.
     pub fn with_serial(mut self, serial: &str) -> Self {
         self.serial = Some(serial.into());
+        self
+    }
+
+    /// The variable for its kind is set, and names this one or another.
+    pub fn with_chosen(mut self, chosen: bool) -> Self {
+        self.chosen = Some(chosen);
         self
     }
 
@@ -715,6 +724,14 @@ impl Device for FakeDevice {
 
     fn serial(&self) -> Option<&str> {
         self.serial.as_deref()
+    }
+
+    fn chosen_by(&self) -> Option<&str> {
+        self.chosen.map(|_| "FAKE_SERIAL")
+    }
+
+    fn is_chosen(&self) -> Option<bool> {
+        self.chosen
     }
 
     fn can_run(&self, app: &AppSpec) -> bool {

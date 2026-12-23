@@ -75,6 +75,11 @@ pub trait Device: Send + Sync + fmt::Debug {
     fn chosen_by(&self) -> Option<&str> {
         None
     }
+    /// Whether that variable names this one; none while it is not set. It chooses for the apps whose
+    /// device nobody named, so one it does not name is still there for `--device`.
+    fn is_chosen(&self) -> Option<bool> {
+        None
+    }
     /// Whether this device can run the app (it has a build for the platform).
     fn can_run(&self, app: &AppSpec) -> bool;
     /// Clears what the app stored, so it starts fresh.

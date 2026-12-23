@@ -569,7 +569,8 @@ pub fn output(given: Option<&Path>, ws: &Workspace, base: &Path) -> PathBuf {
 pub type Picked = (Vec<Arc<dyn Device>>, BTreeMap<String, String>);
 
 /// `--device name=serial`: of the Android devices and simulators attached, only those named
-/// (this machine is always kept). Each name must be one a flow's `devices:`
+/// (this machine is always kept), and the one that `ANDROID_SERIAL` or `REHEARSE_SIMULATOR` names, for
+/// the apps whose device is not named here. Each name must be one a flow's `devices:`
 /// gives, and each serial one that is attached.
 pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[FlowSource]) -> Result<Picked, String> {
     let mut serials = Vec::new();
@@ -591,7 +592,9 @@ pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[Fl
             if attached.is_empty() { "none".to_string() } else { attached.join(", ") }
         ));
     }
-    let kept = devices.into_iter().filter(|d| d.serial().is_none_or(|s| serials.iter().any(|x| x == s))).collect();
+    let named_or_chosen =
+        |d: &Arc<dyn Device>| d.serial().is_none_or(|s| serials.iter().any(|x| x == s)) || d.is_chosen() == Some(true);
+    let kept = devices.into_iter().filter(named_or_chosen).collect();
     Ok((kept, named))
 }
 
@@ -599,6 +602,67 @@ pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[Fl
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// What `rehearse check` takes a platform to do is what its devices say they do.
+    #[test]
+    fn the_steps_refused_for_a_platform_are_those_its_devices_refuse() {
+        use rehearse_ports::DeviceStep as D;
+        let web = rehearse_platform_desktop::web::Web::new("chrome".into());
+        let android = rehearse_platform_android::AndroidDevice::new(
+            rehearse_platform_android::Adb::new("adb".into()),
+            "emulator-5554".into(),
+        );
+        let simulator = rehearse_platform_ios::Simulator::new(rehearse_platform_ios::Booted {
+            udid: "A".into(),
+            name: "iPhone".into(),
+        });
+        let here = rehearse_platform_desktop::Desktop::this_machine();
+        let devices: [&dyn Device; 4] = [&here, &web, &android, &simulator];
+        for (step, written) in [
+            (D::Location, "location: \"52.37,4.89\""),
+            (D::Location, "travel: { route: [\"52.37,4.89\", \"52.38,4.90\"], duration: 3s }"),
+            (D::Orientation, "orientation: portrait"),
+            (D::DarkMode, "darkMode: true"),
+            (D::Window, "window: { width: 640, height: 720 }"),
+            (D::AddMedia, "addMedia: a.png"),
+        ] {
+            let read: rehearse_flow::Step = serde_yaml_ng::from_str(written).unwrap();
+            let only = read.kind.only_on().unwrap();
+            for d in devices {
+                assert_eq!(
+                    only.contains(&d.platform()),
+                    d.device_steps().contains(&step),
+                    "{written} on {}",
+                    d.platform()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn device_names_any_attached_whichever_the_variable_names() {
+        use rehearse_ports::fake::{FakeDevice, FakeHub};
+        let phone = |serial: &str, chosen: Option<bool>| -> Arc<dyn Device> {
+            let d = FakeDevice::new("ios", FakeHub::new(), |_| None).with_serial(serial);
+            Arc::new(if let Some(c) = chosen { d.with_chosen(c) } else { d })
+        };
+        let flow = "name: F\ndevices: { first: {}, second: {} }\napps:\n  a: { ios: { app: a.app, bundle: a }, device: first }\n  b: { ios: { app: b.app, bundle: b }, device: second }\nsteps:\n  - wait: 1s\n";
+        let flows = [FlowSource { file: "f.yaml".into(), flow: rehearse_flow::Flow::from_yaml(flow).unwrap() }];
+        let kept = |devices, given: &[&str]| {
+            let given: Vec<String> = given.iter().map(ToString::to_string).collect();
+            pick_devices(devices, &given, &flows)
+                .map(|(d, _)| d.iter().filter_map(|d| d.serial().map(String::from)).collect::<Vec<_>>())
+        };
+        // The variable names A: B is attached all the same, and A stays for what names no device.
+        let set = || vec![phone("A", Some(true)), phone("B", Some(false)), phone("C", Some(false))];
+        assert_eq!(kept(set(), &["first=A", "second=B"]).unwrap(), ["A", "B"]);
+        assert_eq!(kept(set(), &["first=B", "second=C"]).unwrap(), ["A", "B", "C"]);
+        let e = kept(set(), &["first=D"]).unwrap_err();
+        assert!(e.contains("`D` is not attached (attached: A, B, C)"), "{e}");
+        // Not set: only those named, as ever.
+        let unset = vec![phone("A", None), phone("B", None), phone("C", None)];
+        assert_eq!(kept(unset, &["first=B", "second=C"]).unwrap(), ["B", "C"]);
+    }
 
     #[test]
     fn choices_win_over_the_workspace_and_go_into_the_run() {

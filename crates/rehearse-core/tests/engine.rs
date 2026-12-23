@@ -126,6 +126,11 @@ fn flow(steps: &str) -> String {
     format!("{HEAD}steps:\n{steps}")
 }
 
+/// A flow whose app has a phone's build too, for the steps no desktop does.
+fn phone_too(steps: &str) -> String {
+    format!("{BOTH}{steps}")
+}
+
 const SIGN_IN: &str = "  - setText: { id: pin, to: \"1234\" }\n  - tap: { id: signIn }\n";
 
 #[tokio::test]
@@ -634,12 +639,16 @@ async fn one_platform_that_fits_needs_no_choice() {
 /// A rig whose device has an outside driver: another contract app, standing
 /// for what the system shows.
 fn rig_with_system() -> (Rig, Arc<FakeDriver>) {
+    rig_with_system_on("windows")
+}
+
+fn rig_with_system_on(platform: &str) -> (Rig, Arc<FakeDriver>) {
     let hub = FakeHub::new();
     let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
     let d2 = drivers.clone();
     let system = FakeDriver::new(ContractApp::new());
     let device = Arc::new(
-        FakeDevice::new("windows", hub.clone(), move |name| {
+        FakeDevice::new(platform, hub.clone(), move |name| {
             let d = FakeDriver::new(ContractApp::new());
             d2.lock().unwrap().insert(name.into(), d.clone());
             Some(d)
@@ -1043,7 +1052,7 @@ async fn the_workspaces_setup_and_ports_come_before_the_flows_own() {
 #[tokio::test]
 async fn an_app_is_stopped_launched_again_killed_and_cleared_by_steps() {
     let r = rig();
-    let yaml = flow(&format!(
+    let yaml = phone_too(&format!(
         "{SIGN_IN}  - stop:\n  - launch:\n  - see: {{ id: pin }}\n  - kill:\n  - launch: {{ args: [\"--demo\"] }}\n  - clearState:\n  - launch: {{ clearState: true }}\n  - openLink: \"myapp://orders/42\"\n  - permissions: {{ camera: deny }}\n  - see: {{ id: pin }}\n"
     ));
     let c = run(&r, &yaml, &options()).await;
@@ -1083,11 +1092,13 @@ async fn a_step_on_an_app_a_step_stopped_says_to_launch_it() {
 
 #[tokio::test]
 async fn back_needs_a_device_with_its_own_screens() {
+    // Where there is no back button, it is refused for that, before any outside driver is asked for.
     let r = rig();
-    let c = run(&r, &flow("  - back:\n"), &options()).await;
-    assert!(c.failure_message().starts_with("unsupported:"), "{}", c.failure_message());
-    let (r, system) = rig_with_system();
-    let c = run(&r, &flow("  - back:\n"), &options()).await;
+    let c = run(&r, &phone_too("  - back:\n"), &options()).await;
+    let m = c.failure_message();
+    assert!(m.starts_with("unsupported: `back` can't be done on windows: only Android has a back button"), "{m}");
+    let (r, system) = rig_with_system_on("android");
+    let c = run(&r, &phone_too("  - back:\n"), &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(system.actions().iter().any(|a| matches!(a, Action::Key { key } if key == "back")));
 }
@@ -1476,6 +1487,48 @@ steps:
 }
 
 #[tokio::test]
+async fn a_variable_chooses_only_for_the_apps_whose_device_nobody_named() {
+    let hub = FakeHub::new();
+    let make = |_: &str| Some(FakeDriver::new(ContractApp::new()));
+    let phone =
+        |serial: &str, chosen| FakeDevice::new("android", hub.clone(), make).with_serial(serial).with_chosen(chosen);
+    let a = Arc::new(phone("emulator-5554", true));
+    let b = Arc::new(phone("emulator-5556", false));
+    let engine = Engine::new(hub.clone(), vec![a.clone(), b.clone()]);
+    let launched = |d: &FakeDevice, app: &str| d.log().iter().any(|l| *l == format!("launch {app}"));
+    // A flow that names no device runs on the one the variable names, without asking.
+    let plain = "name: One phone
+app: { android: { apk: t.apk, package: dev.till } }
+steps:
+  - tap: { id: signIn }
+";
+    let c = run_on(&engine, plain, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(launched(&a, "app") && b.log().is_empty(), "{:?}", b.log());
+    // `--device manager=…` names the other; the cashier's, which nobody named, is the variable's.
+    let two = "name: Two phones
+devices: { cashier: {}, manager: {} }
+apps:
+  till: { android: { apk: t.apk, package: dev.till }, device: cashier }
+  team: { android: { apk: m.apk, package: dev.team }, device: manager }
+steps:
+  - { on: till, tap: { id: signIn } }
+  - { on: team, tap: { id: signIn } }
+";
+    let mut opts = options();
+    opts.devices.insert("manager".into(), "emulator-5556".into());
+    let c = run_on(&engine, two, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(launched(&a, "till") && launched(&b, "team"), "{:?} {:?}", a.log(), b.log());
+    // One that names nothing here is no reason to take another: it is said.
+    let engine = Engine::new(hub.clone(), vec![b.clone()]);
+    let c = run_on(&engine, plain, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    let m = c.failure_message();
+    assert!(m.contains("FAKE_SERIAL names none of those attached that can: emulator-5556"), "{m}");
+}
+
+#[tokio::test]
 async fn a_device_entrys_platform_chooses_between_builds() {
     let (engine, desktop, phone) = desktop_and_phone();
     // The till has builds for both; its entry says the phone, the team app is on the desktop.
@@ -1556,7 +1609,7 @@ async fn device_steps_change_the_device_and_say_so() {
         "  - check: \"${{rehearse.darkMode == false}}\"\n  - location: \"52.37,4.89\"\n  - travel: {{ route: [\"0,0\", \"10,0\"], duration: 2s }}\n  - orientation: landscape\n  - darkMode: true\n  - check: \"${{rehearse.darkMode}}\"\n  - window: {{ width: 800, height: 600 }}\n  - addMedia: {}\n",
         media.file_name().unwrap().to_string_lossy()
     );
-    let c = run(&r, &flow(&steps), &options()).await;
+    let c = run(&r, &phone_too(&steps), &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     let log = r.device.log();
     let has = |l: &str| log.iter().any(|x| x == l);
@@ -1570,7 +1623,7 @@ async fn device_steps_change_the_device_and_say_so() {
 #[tokio::test]
 async fn a_device_step_the_device_cant_do_is_unsupported_by_name() {
     let r = rig();
-    let c = run(&r, &flow("  - orientation: landscape\n"), &options()).await;
+    let c = run(&r, &phone_too("  - orientation: landscape\n"), &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Failed]);
     assert!(
         c.failure_message().starts_with("unsupported: `orientation` can't be done on windows"),
@@ -2499,7 +2552,7 @@ fn rig_ending_on_permissions(after: Duration) -> Rig {
 async fn an_app_its_permissions_ended_is_said_to_be_and_launches_again() {
     for after in [Duration::ZERO, Duration::from_secs(5)] {
         let r = rig_ending_on_permissions(after);
-        let c = run(&r, &flow("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+        let c = run(&r, &phone_too("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
         assert_eq!(c.steps().iter().map(|s| s.2).collect::<Vec<_>>(), [StepStatus::Passed, StepStatus::Failed]);
         let msg = c.failure_message();
         assert!(
@@ -2513,7 +2566,7 @@ async fn an_app_its_permissions_ended_is_said_to_be_and_launches_again() {
         assert!(told, "the step that ended it says so");
 
         let r = rig_ending_on_permissions(after);
-        let again = flow("  - permissions: { camera: deny }\n  - launch:\n  - tap: { id: signIn }\n");
+        let again = phone_too("  - permissions: { camera: deny }\n  - launch:\n  - tap: { id: signIn }\n");
         let c = run(&r, &again, &options()).await;
         assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     }
@@ -2523,12 +2576,13 @@ async fn an_app_its_permissions_ended_is_said_to_be_and_launches_again() {
 async fn an_app_its_permissions_left_running_is_hardly_waited_for() {
     let r = rig();
     let started = tokio::time::Instant::now();
-    let c = run(&r, &flow("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+    let c = run(&r, &phone_too("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     // Stopped already: there is nothing to wait for, and why it stopped stays as it was.
     let r = rig();
-    let c = run(&r, &flow("  - stop:\n  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+    let c = run(&r, &phone_too("  - stop:\n  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options())
+        .await;
     assert!(c.failure_message().contains("was stopped by a `stop` step"), "{}", c.failure_message());
 }
 

@@ -139,6 +139,21 @@ pub(super) async fn back(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
     // The back key of the device the step's app is on.
     let app = run.app_name(step).ok();
     let key = run.system_for(app.as_deref())?;
+    // Refused before the device's outside driver is started for it, which takes half a minute on iOS.
+    let device = match &app {
+        Some(app) => run.device_of(app)?,
+        None => run.device()?,
+    };
+    if step.kind.only_on().is_some_and(|p| !p.contains(&device.platform())) {
+        return Err(fail(
+            ErrorCode::Unsupported,
+            format!(
+                "`back` can't be done on {}: only Android has a back button. Tap the app's own, or give the step \
+                 `when: {{ platform: android }}`",
+                device.platform()
+            ),
+        ));
+    }
     run.ensure_system(&key).await?;
     let d = run.driver(&key)?;
     run.call(&key, CALL_LIMIT * 2, d.act(Action::Key { key: "back".into() })).await?;

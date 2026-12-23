@@ -6,6 +6,7 @@
 mod environment;
 mod error;
 mod flow;
+mod place;
 mod plan;
 pub mod schema;
 mod selector;
