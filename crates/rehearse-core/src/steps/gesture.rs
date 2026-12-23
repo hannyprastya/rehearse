@@ -4,66 +4,55 @@ use tokio::time::Instant;
 
 use rehearse_flow::steps::{Direction, DoubleTap, LongPress, PointSpec, Scroll, Swipe, Tap};
 use rehearse_flow::{Selector, Step};
-use rehearse_protocol::{Action, Direction as Dir, ErrorCode, NodeId, Point};
+use rehearse_ports::events::Failure;
+use rehearse_protocol::{Action, Direction as Dir, ErrorCode, NodeId, Point, Rect};
 
 use crate::pipeline::{CALL_LIMIT, Done, StepResult, Want};
 use crate::run::{FlowRun, fail};
 use crate::select;
 
-/// Where a tap-like step lands: a node, or a point.
-async fn target(
+/// Touches the one element a selector names, or a point of it, or with no selector a point of the
+/// screen: its centre, when none is given.
+async fn touch(
     run: &mut FlowRun<'_>,
     step: &Step,
     sel: &Selector,
     point: Option<PointSpec>,
-) -> Result<(Option<NodeId>, Option<Point>, Option<String>), rehearse_ports::events::Failure> {
+    action: impl Fn(Option<NodeId>, Option<Point>) -> Action + Send + Sync,
+) -> StepResult {
     let app = run.app_name(step)?;
+    let at = |p: PointSpec, r: Rect| {
+        let (x, y) = p.resolve(r.x, r.y, r.width, r.height);
+        Some(Point { x, y })
+    };
     if sel.is_empty() {
         let size = run.driver(&app)?.hello().screen;
-        let p = point
-            .map(|p| p.resolve(0.0, 0.0, size.width, size.height))
-            .unwrap_or((size.width / 2.0, size.height / 2.0));
-        return Ok((None, Some(Point { x: p.0, y: p.1 }), None));
+        let screen = Rect { x: 0.0, y: 0.0, width: size.width, height: size.height };
+        let p = point.map_or(Some(screen.center()), |p| at(p, screen));
+        run.act(&app, action(None, p)).await?;
+        return Ok(Done::default());
     }
     let timeout = run.timeout(step);
     let el = run
-        .wait_for(&app, sel, Want::One, timeout)
-        .await?
-        .ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
-    let described = Some(select::describe(&el));
-    match point {
-        None => Ok((Some(el.node), None, described)),
-        Some(p) => {
-            let r = el.rect;
-            let (x, y) = p.resolve(r.x, r.y, r.width, r.height);
-            Ok((None, Some(Point { x, y }), described))
-        }
-    }
-}
-
-async fn act(run: &mut FlowRun<'_>, step: &Step, action: Action) -> Result<(), rehearse_ports::events::Failure> {
-    let app = run.app_name(step)?;
-    let d = run.driver(&app)?;
-    run.call(&app, CALL_LIMIT * 2, d.act(action)).await
+        .act_on(&app, sel, timeout, |el| match point {
+            None => action(Some(el.node), None),
+            Some(p) => action(None, at(p, el.rect)),
+        })
+        .await?;
+    Ok(Done { element: Some(select::describe(&el)), ..Done::default() })
 }
 
 pub(super) async fn tap(run: &mut FlowRun<'_>, step: &Step, a: &Tap) -> StepResult {
-    let (node, point, element) = target(run, step, &a.selector, a.point).await?;
-    act(run, step, Action::Tap { node, point }).await?;
-    Ok(Done { element, ..Done::default() })
+    touch(run, step, &a.selector, a.point, |node, point| Action::Tap { node, point }).await
 }
 
 pub(super) async fn double_tap(run: &mut FlowRun<'_>, step: &Step, a: &DoubleTap) -> StepResult {
-    let (node, point, element) = target(run, step, &a.selector, a.point).await?;
-    act(run, step, Action::DoubleTap { node, point }).await?;
-    Ok(Done { element, ..Done::default() })
+    touch(run, step, &a.selector, a.point, |node, point| Action::DoubleTap { node, point }).await
 }
 
 pub(super) async fn long_press(run: &mut FlowRun<'_>, step: &Step, a: &LongPress) -> StepResult {
-    let (node, point, element) = target(run, step, &a.selector, a.point).await?;
     let duration_ms = a.duration.map(|d| d.0.as_millis() as u64);
-    act(run, step, Action::LongPress { node, point, duration_ms }).await?;
-    Ok(Done { element, ..Done::default() })
+    touch(run, step, &a.selector, a.point, |node, point| Action::LongPress { node, point, duration_ms }).await
 }
 
 /// A swipe's two points, from what the step says and the screen's size.
@@ -112,7 +101,7 @@ pub(super) async fn swipe(run: &mut FlowRun<'_>, step: &Step, a: &Swipe) -> Step
         _ => return Err(fail(ErrorCode::BadFlow, "a swipe needs a direction, or start and end")),
     };
     let duration_ms = a.duration.map(|d| d.0.as_millis() as u64).unwrap_or(400);
-    act(run, step, Action::Swipe { from, to, duration_ms }).await?;
+    run.act(&app, Action::Swipe { from, to, duration_ms }).await?;
     Ok(Done { element, ..Done::default() })
 }
 
@@ -130,16 +119,40 @@ fn signature(t: &rehearse_protocol::Tree) -> Vec<(u64, i64, i64, bool)> {
     t.elements.iter().map(|e| (e.node.0, e.rect.x as i64, e.rect.y as i64, e.hidden)).collect()
 }
 
+/// Scrolls once: the area the step names, else the screen. The area is found the first time, and
+/// again when it was replaced since (`stale_ref`), as a list built anew by its own scrolling.
+async fn scroll_once(
+    run: &mut FlowRun<'_>,
+    app: &str,
+    a: &Scroll,
+    area: &mut Option<NodeId>,
+    timeout: Duration,
+) -> Result<(), Failure> {
+    let action = |node| Action::Scroll { node, direction: dir(a.direction) };
+    if a.area.is_empty() {
+        return run.act(app, action(None)).await;
+    }
+    if area.is_some() {
+        match run.act(app, action(*area)).await {
+            Err(f) if f.code == ErrorCode::StaleRef && a.area.reference.is_none() => {}
+            done => return done,
+        }
+    }
+    *area = Some(run.act_on(app, &a.area, timeout, |e| action(Some(e.node))).await?.node);
+    Ok(())
+}
+
 pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> StepResult {
     let app = run.app_name(step)?;
     let timeout = run.timeout(step);
-    let node =
-        if a.area.is_empty() { None } else { run.wait_for(&app, &a.area, Want::One, timeout).await?.map(|e| e.node) };
-    let action = Action::Scroll { node, direction: dir(a.direction) };
+    let mut area = None;
     let Some(until) = &a.until else {
-        act(run, step, action).await?;
+        scroll_once(run, &app, a, &mut area, timeout).await?;
         return Ok(Done::default());
     };
+    if !a.area.is_empty() {
+        area = run.wait_for(&app, &a.area, Want::One, timeout).await?.map(|e| e.node);
+    }
     let deadline = Instant::now() + timeout;
     let mut last = None;
     let mut still = 0;
@@ -169,7 +182,8 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
                 format!("`{}` did not show within the step's timeout of scrolling", until.describe()),
             ));
         }
-        act(run, step, action.clone()).await?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        scroll_once(run, &app, a, &mut area, left).await?;
         let d = run.driver(&app)?;
         let budget = run.opts.workspace.timeouts.settle.0;
         let _ = run.call(&app, budget + CALL_LIMIT, d.settle(budget)).await?;

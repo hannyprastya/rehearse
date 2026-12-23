@@ -2291,3 +2291,107 @@ async fn a_real_fault_fails_every_try_and_a_guide_runs_once() {
     let c = run(&r, &flow("  - tap: { id: nowhere }\n"), &options()).await;
     assert_eq!(attempts(&c), [1]);
 }
+
+/// The contract app with its elements replaced under the runner: each of the next `times` actions
+/// on an element finds it gone, in its place the same one under a new node.
+#[derive(Debug)]
+struct Replaced {
+    app: ContractApp,
+    times: u32,
+    /// What is added to the contract app's own nodes now.
+    shift: u64,
+    /// Every scroll replaces them too, as a list built anew.
+    by_scrolling: bool,
+}
+
+impl Replaced {
+    fn new(times: u32) -> Self {
+        Replaced { app: ContractApp::new(), times, shift: 0, by_scrolling: false }
+    }
+}
+
+impl FakeApp for Replaced {
+    fn tree(&self) -> Vec<Element> {
+        let moved = |n: NodeId| NodeId(n.0 + self.shift);
+        let mut elements = self.app.tree();
+        for e in &mut elements {
+            e.node = moved(e.node);
+            e.parent = e.parent.map(moved);
+        }
+        elements
+    }
+
+    fn act(&mut self, action: &Action) -> Result<(), DriverError> {
+        let mut action = action.clone();
+        let node = match &mut action {
+            Action::Tap { node, .. }
+            | Action::DoubleTap { node, .. }
+            | Action::LongPress { node, .. }
+            | Action::Scroll { node, .. } => node.as_mut(),
+            Action::SetText { node, .. } => Some(node),
+            _ => None,
+        };
+        if let Some(n) = node {
+            if self.times > 0 {
+                self.times -= 1;
+                self.shift += 1000;
+            }
+            if n.0 < self.shift {
+                return Err(DriverError::new(ErrorCode::StaleRef, format!("node {} is no longer on screen", n.0)));
+            }
+            n.0 -= self.shift;
+        }
+        self.app.act(&action)?;
+        if self.by_scrolling && matches!(action, Action::Scroll { .. }) {
+            self.shift += 1000;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_element_replaced_before_the_step_acts_is_looked_for_again() {
+    let first = |step: &str| flow(&format!("  - {step}\n"));
+    for yaml in [
+        first("setText: { id: pin, to: \"1234\" }"),
+        first("tap: { id: signIn }"),
+        first("doubleTap: { id: signIn }"),
+        first("longPress: { id: signIn }"),
+        first("scroll: { id: pin }"),
+    ] {
+        let r = rig_with(|_| Some(FakeDriver::new(Replaced::new(2))));
+        let c = run(&r, &yaml, &options()).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{yaml}\n{}", c.failure_message());
+    }
+
+    // The list it scrolls, replaced between one page and the next.
+    let r = rig_with(|_| Some(FakeDriver::new(Replaced { by_scrolling: true, ..Replaced::new(0) })));
+    let yaml = flow(&format!("{SIGN_IN}  - scroll: {{ id: items, until: {{ text: Item 25 }} }}\n"));
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+
+    // One replaced every time is stale once the step's time is up, and not before.
+    let r = rig_with(|_| Some(FakeDriver::new(Replaced::new(u32::MAX))));
+    let started = tokio::time::Instant::now();
+    let c = run(&r, &first("tap: { id: signIn }"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    assert!(c.failure_message().starts_with("stale_ref:"), "{}", c.failure_message());
+    assert!(started.elapsed() >= Duration::from_secs(2), "{:?}", started.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ref_whose_element_was_replaced_fails_at_once() {
+    let r = rig_with(|_| Some(FakeDriver::new(Replaced::new(1))));
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let lines = s.tree(None).await.unwrap();
+    let sign_in = lines.iter().find(|l| l.contains("id=signIn")).unwrap().split_whitespace().next().unwrap();
+    let started = tokio::time::Instant::now();
+    let tapped = s.step(step(&format!("tap: {{ ref: {sign_in} }}"))).await.unwrap();
+    assert_eq!(tapped.failure.unwrap().code, ErrorCode::StaleRef);
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    s.stop().await;
+}

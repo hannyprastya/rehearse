@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use rehearse_flow::{Condition, Screenshots, Selector, Step, StepKind};
 use rehearse_ports::events::{Artifact, ArtifactKind, Failure, StepPath, StepStatus};
 use rehearse_ports::{Driver, DriverError, Event};
-use rehearse_protocol::{Ability, DriverEvent, Element, ErrorCode, Tree};
+use rehearse_protocol::{Ability, Action, DriverEvent, Element, ErrorCode, Tree};
 
 use crate::run::{FlowRun, fail, is_system};
 use crate::select::{self, MatchCx};
@@ -432,9 +432,21 @@ impl FlowRun<'_> {
         want: Want,
         timeout: Duration,
     ) -> Result<Option<Element>, Failure> {
-        let mut deadline = Instant::now() + timeout;
+        self.wait_until(app, sel, want, &mut (Instant::now() + timeout), timeout).await
+    }
+
+    /// The same, until a deadline, which moves on while part of the driver starts. `timeout` is the
+    /// whole time the step has, for a failure to say.
+    async fn wait_until(
+        &mut self,
+        app: &str,
+        sel: &Selector,
+        want: Want,
+        deadline: &mut Instant,
+        timeout: Duration,
+    ) -> Result<Option<Element>, Failure> {
         if let Some(r) = &sel.reference {
-            return self.wait_for_ref(app, r, want, deadline).await;
+            return self.wait_for_ref(app, r, want, *deadline).await;
         }
         let sel = self.resolve_selector(sel)?;
         let (texts, locale) = self.match_cx(app);
@@ -448,7 +460,7 @@ impl FlowRun<'_> {
             // While part of the driver starts, what it will see isn't there yet: that time isn't the step's.
             let now = Instant::now();
             if self.driver(app).is_ok_and(|d| d.starting()) {
-                deadline += now - checked;
+                *deadline += now - checked;
             }
             checked = now;
             let shown = select::find(&tree, &sel, cx, false).map_err(|e| fail(ErrorCode::BadFlow, e.0))?;
@@ -478,7 +490,7 @@ impl FlowRun<'_> {
                 }
                 _ => {}
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= *deadline {
                 let waited = rehearse_flow::Dur(timeout);
                 return Err(match want {
                     Want::None => Failure {
@@ -513,7 +525,39 @@ impl FlowRun<'_> {
                     },
                 });
             }
-            self.wait_change(app, deadline).await;
+            self.wait_change(app, *deadline).await;
+        }
+    }
+
+    /// Has an app's driver do something.
+    pub(crate) async fn act(&self, app: &str, action: Action) -> Result<(), Failure> {
+        let d = self.driver(app)?;
+        self.call(app, CALL_LIMIT * 2, d.act(action)).await
+    }
+
+    /// Finds the one element a selector names, and does to it what `action` says. An element
+    /// replaced between the two (a page still coming in builds its own anew) is `stale_ref`, and
+    /// nothing was done to it: it is looked for again, until the step's time is up. A session's ref
+    /// names that one element, so it is stale at once.
+    pub(crate) async fn act_on(
+        &mut self,
+        app: &str,
+        sel: &Selector,
+        timeout: Duration,
+        action: impl Fn(&Element) -> Action + Send + Sync,
+    ) -> Result<Element, Failure> {
+        let mut deadline = Instant::now() + timeout;
+        loop {
+            let el = self
+                .wait_until(app, sel, Want::One, &mut deadline, timeout)
+                .await?
+                .ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
+            match self.act(app, action(&el)).await {
+                Err(f) if f.code == ErrorCode::StaleRef && sel.reference.is_none() && Instant::now() < deadline => {
+                    self.wait_change(app, deadline).await;
+                }
+                done => return done.map(|()| el),
+            }
         }
     }
 

@@ -231,7 +231,7 @@ JSON-RPC 2.0 over a WebSocket, one connection per app, versioned (`rehearse/1`).
 | `changed` | The tree changed: the runner looks again for a selector it is waiting on |
 | `lifecycle` | Resumed, paused |
 
-Each element in a `tree` carries a node, a handle good for as long as the element is on screen; `act` on a node that has gone fails with `stale_ref`, and the runner looks again. There is no call that finds or waits for a selector: the runner matches selectors against the tree itself, again after each `changed`, so the rules are the same for every driver and the deadline is the runner's.
+Each element in a `tree` carries a node, a handle good for as long as the element is on screen; `act` on a node that has gone does nothing and fails with `stale_ref`, and the runner looks again for the step's selector, until the step's time is up (a session's ref names that one element, so it fails at once). There is no call that finds or waits for a selector: the runner matches selectors against the tree itself, again after each `changed`, so the rules are the same for every driver and the deadline is the runner's.
 
 **Errors** carry a code, which the results and `--json` repeat:
 
