@@ -780,7 +780,7 @@ mod mac {
                     })
                     .await
                 }
-                Action::Swipe { from, to, duration_ms } => {
+                Action::Swipe { from, to, duration_ms, .. } => {
                     let (from, to) = (self.at(from), self.at(to));
                     blocking(move || {
                         to_front(&pids)?;

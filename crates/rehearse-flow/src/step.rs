@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::SerializeMap};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
 use serde_yaml_ng::{Mapping, Value};
 
 use crate::steps::*;
@@ -313,13 +315,53 @@ fn dur(v: Value, key: &str) -> Result<Dur, String> {
 
 impl<'de> Deserialize<'de> for Step {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        match Value::deserialize(d)? {
-            Value::Mapping(map) => Step::from_mapping(map).map_err(D::Error::custom),
-            other => Err(D::Error::custom(format!(
-                "a step is a map with one verb, such as `tap: {{ id: pay }}`, not {}",
-                crate::values::kind(&other)
-            ))),
-        }
+        d.deserialize_any(StepVisitor)
+    }
+}
+
+/// Reads a step where it stands: what is wrong with it is told while its own map is read, so the
+/// error's line is the step's, and not that of the list it is in.
+struct StepVisitor;
+
+impl StepVisitor {
+    fn not_one<E: serde::de::Error>(v: &Value) -> Result<Step, E> {
+        Err(E::custom(format!(
+            "a step is a map with one verb, such as `tap: {{ id: pay }}`, not {}",
+            crate::values::kind(v)
+        )))
+    }
+}
+
+impl<'de> Visitor<'de> for StepVisitor {
+    type Value = Step;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a step: a map with one verb, such as `tap: { id: pay }`")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Step, A::Error> {
+        let map = Mapping::deserialize(MapAccessDeserializer::new(map))?;
+        Step::from_mapping(map).map_err(A::Error::custom)
+    }
+    fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Step, E> {
+        Self::not_one(&s.into())
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Step, E> {
+        Self::not_one(&Value::Null)
+    }
+    fn visit_bool<E: serde::de::Error>(self, b: bool) -> Result<Step, E> {
+        Self::not_one(&b.into())
+    }
+    fn visit_u64<E: serde::de::Error>(self, n: u64) -> Result<Step, E> {
+        Self::not_one(&n.into())
+    }
+    fn visit_i64<E: serde::de::Error>(self, n: i64) -> Result<Step, E> {
+        Self::not_one(&n.into())
+    }
+    fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<Step, E> {
+        Self::not_one(&n.into())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Step, A::Error> {
+        Self::not_one(&Value::Sequence(Vec::new()))
     }
 }
 

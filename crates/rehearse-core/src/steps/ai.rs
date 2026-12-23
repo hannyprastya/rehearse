@@ -12,7 +12,6 @@ use crate::ai::{Question, SYSTEM, ask};
 use crate::picture::Picture;
 use crate::pipeline::{CALL_LIMIT, Done, StepResult, path_text};
 use crate::run::{FlowRun, fail};
-use crate::select;
 
 /// The question for each form, and the JSON its answer must be.
 fn question(a: &Ai, words: &str) -> Question {
@@ -119,12 +118,7 @@ pub(super) async fn ai(run: &mut FlowRun<'_>, step: &Step, a: &Ai, path: &[usize
     let app = run.app_name(step)?;
     let tree = run.tree(&app).await?;
     let png = covered_picture(run, &app, &tree).await?;
-    let elements: Vec<String> = tree
-        .elements
-        .iter()
-        .filter(|e| !e.hidden)
-        .map(|e| select::describe(&crate::view::masked(e, &|s| run.bus.mask_text(s))))
-        .collect();
+    let elements: Vec<String> = tree.elements.iter().filter(|e| !e.hidden).map(|e| run.describe(e)).collect();
     let elements = run.bus.mask_text(&elements.join("\n"));
 
     let q = question(a, &words);

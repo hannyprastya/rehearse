@@ -50,7 +50,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::ClearState(_) => app::clear_state(run, step).await,
         StepKind::OpenLink(a) => app::open_link(run, step, a).await,
         StepKind::Back(_) => app::back(run, step).await,
-        StepKind::Permissions(a) => app::permissions(run, step, a).await,
+        StepKind::Permissions(a) => app::permissions(run, step, path, a).await,
         StepKind::Location(a) => device::location(run, step, a).await,
         StepKind::Travel(a) => device::travel(run, step, a).await,
         StepKind::Orientation(a) => device::orientation(run, step, a).await,

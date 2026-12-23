@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use rehearse_flow::{Condition, Screenshots, Selector, Step, StepKind};
 use rehearse_ports::events::{Artifact, ArtifactKind, Failure, StepPath, StepStatus};
 use rehearse_ports::{Driver, DriverError, Event};
-use rehearse_protocol::{Ability, DriverEvent, Element, ErrorCode, Tree};
+use rehearse_protocol::{Ability, Action, DriverEvent, Element, ErrorCode, Tree};
 
 use crate::run::{FlowRun, fail, is_system};
 use crate::select::{self, MatchCx};
@@ -56,6 +56,12 @@ pub(crate) enum Want {
 
 pub(crate) fn path_text(p: &[usize]) -> String {
     p.iter().map(|n| format!("{n:03}")).collect::<Vec<_>>().join(".")
+}
+
+/// What a wait on the screen ended with, and whether it wasn't there at the first look.
+struct Found {
+    element: Option<Element>,
+    waited: bool,
 }
 
 /// Whether a verb touches an app.
@@ -157,6 +163,8 @@ impl FlowRun<'_> {
         self.app_error = None;
 
         let mut unsettled = false;
+        // A step around others (a `repeat`) keeps its own.
+        let around = std::mem::take(&mut self.moving);
         let cancel = self.opts.cancel.clone();
         let work = async {
             if self.opts.cancelled() {
@@ -252,6 +260,7 @@ impl FlowRun<'_> {
             }
         }
 
+        let unsettled = unsettled | std::mem::replace(&mut self.moving, around);
         let (status, element, failure) = match result {
             Ok(Done { skipped: true, .. }) => (StepStatus::Skipped, None, None),
             Ok(done) => {
@@ -394,6 +403,11 @@ impl FlowRun<'_> {
         }
     }
 
+    /// Whether an app is driven from outside it: the device's screens, or one with `driver: outside`.
+    fn is_driven_from_outside(&self, app: &str) -> bool {
+        is_system(app) || self.specs.get(app).is_some_and(|s| s.driver == rehearse_flow::AppDriver::Outside)
+    }
+
     pub(crate) async fn settle(&mut self, app: &str, budget: Duration) -> Result<bool, Failure> {
         let d = self.driver(app)?;
         if !d.can(Ability::Settle) {
@@ -416,6 +430,12 @@ impl FlowRun<'_> {
         (a.and_then(|a| a.texts.clone()), a.and_then(|a| a.driver.hello().locale.clone()))
     }
 
+    /// An element, described for a person, its secrets masked before its words are cut short: half a
+    /// secret no longer reads as one.
+    pub(crate) fn describe(&self, e: &Element) -> String {
+        select::describe(&crate::view::masked(e, &|s| self.bus.mask_text(s)))
+    }
+
     pub(crate) fn resolve_selector(&self, sel: &Selector) -> Result<Selector, Failure> {
         self.vars.resolve_selector(sel).map_err(|e| fail(ErrorCode::ScriptError, e))
     }
@@ -432,10 +452,24 @@ impl FlowRun<'_> {
         want: Want,
         timeout: Duration,
     ) -> Result<Option<Element>, Failure> {
-        let mut deadline = Instant::now() + timeout;
+        self.wait_until(app, sel, want, &mut (Instant::now() + timeout), timeout).await.map(|f| f.element)
+    }
+
+    /// The same, until a deadline, which moves on while part of the driver starts. `timeout` is the
+    /// whole time the step has, for a failure to say.
+    async fn wait_until(
+        &mut self,
+        app: &str,
+        sel: &Selector,
+        want: Want,
+        deadline: &mut Instant,
+        timeout: Duration,
+    ) -> Result<Found, Failure> {
         if let Some(r) = &sel.reference {
-            return self.wait_for_ref(app, r, want, deadline).await;
+            return self.wait_for_ref(app, r, want, *deadline).await.map(|element| Found { element, waited: false });
         }
+        let mut waited = false;
+        let end = |element: Option<&Element>, waited| Ok(Found { element: element.cloned(), waited });
         let sel = self.resolve_selector(sel)?;
         let (texts, locale) = self.match_cx(app);
         let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
@@ -448,13 +482,13 @@ impl FlowRun<'_> {
             // While part of the driver starts, what it will see isn't there yet: that time isn't the step's.
             let now = Instant::now();
             if self.driver(app).is_ok_and(|d| d.starting()) {
-                deadline += now - checked;
+                *deadline += now - checked;
             }
             checked = now;
             let shown = select::find(&tree, &sel, cx, false).map_err(|e| fail(ErrorCode::BadFlow, e.0))?;
             match want {
-                Want::Any if !shown.is_empty() => return Ok(shown.first().map(|e| (*e).clone())),
-                Want::None if shown.is_empty() => return Ok(None),
+                Want::Any if !shown.is_empty() => return end(shown.first().copied(), waited),
+                Want::None if shown.is_empty() => return end(None, waited),
                 Want::One => {
                     let found = if shown.is_empty() {
                         select::find(&tree, &sel, cx, true).map_err(|e| fail(ErrorCode::BadFlow, e.0))?
@@ -463,7 +497,7 @@ impl FlowRun<'_> {
                     };
                     match found.len() {
                         0 => {}
-                        1 => return Ok(found.first().map(|e| (*e).clone())),
+                        1 => return end(found.first().copied(), waited),
                         n => {
                             return Err(Failure {
                                 code: ErrorCode::SeveralMatch,
@@ -471,14 +505,14 @@ impl FlowRun<'_> {
                                     "`{}` matches {n} elements: add an `index`, or a relation such as `below`",
                                     sel.describe()
                                 ),
-                                nearest: found.iter().take(5).map(|e| select::describe(e)).collect(),
+                                nearest: found.iter().take(5).map(|e| self.describe(e)).collect(),
                             });
                         }
                     }
                 }
                 _ => {}
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= *deadline {
                 let waited = rehearse_flow::Dur(timeout);
                 return Err(match want {
                     Want::None => Failure {
@@ -488,7 +522,7 @@ impl FlowRun<'_> {
                             .unwrap_or_default()
                             .iter()
                             .take(3)
-                            .map(|e| select::describe(e))
+                            .map(|e| self.describe(e))
                             .collect(),
                     },
                     _ => Failure {
@@ -509,11 +543,51 @@ impl FlowRun<'_> {
                                 (false, None) => format!("nothing matches `{}` after {waited}", sel.describe()),
                             }
                         },
-                        nearest: select::nearest(&tree, &sel, cx),
+                        nearest: select::nearest(&tree, &sel, cx, &|e| self.describe(e)),
                     },
                 });
             }
-            self.wait_change(app, deadline).await;
+            waited = true;
+            self.wait_change(app, *deadline).await;
+        }
+    }
+
+    /// Has an app's driver do something.
+    pub(crate) async fn act(&self, app: &str, action: Action) -> Result<(), Failure> {
+        let d = self.driver(app)?;
+        self.call(app, CALL_LIMIT * 2, d.act(action)).await
+    }
+
+    /// Finds the one element a selector names, and does to it what `action` says. An element
+    /// replaced between the two (a page still coming in builds its own anew) is `stale_ref`, and
+    /// nothing was done to it: it is looked for again, until the step's time is up. A session's ref
+    /// names that one element, so it is stale at once.
+    pub(crate) async fn act_on(
+        &mut self,
+        app: &str,
+        step: &Step,
+        sel: &Selector,
+        timeout: Duration,
+        action: impl Fn(&Element) -> Action + Send + Sync,
+    ) -> Result<Element, Failure> {
+        let mut deadline = Instant::now() + timeout;
+        loop {
+            let mut found = self.wait_until(app, sel, Want::One, &mut deadline, timeout).await?;
+            // Seen from outside the app, what came just now is in the tree before it stops moving, at
+            // the place where it will end, and a touch there is lost: a sheet, an alert.
+            if found.waited && self.is_driven_from_outside(app) && self.driver(app)?.can(Ability::Settle) {
+                let budget = step.settle.unwrap_or(self.opts.workspace.timeouts.settle).0;
+                let left = deadline.saturating_duration_since(Instant::now());
+                self.moving = !self.settle(app, budget.min(left)).await?;
+                found = self.wait_until(app, sel, Want::One, &mut deadline, timeout).await?;
+            }
+            let el = found.element.ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
+            match self.act(app, action(&el)).await {
+                Err(f) if f.code == ErrorCode::StaleRef && sel.reference.is_none() && Instant::now() < deadline => {
+                    self.wait_change(app, deadline).await;
+                }
+                done => return done.map(|()| el),
+            }
         }
     }
 
@@ -550,7 +624,7 @@ impl FlowRun<'_> {
                     return Err(Failure {
                         code: ErrorCode::CheckFailed,
                         message: format!("`{r}` still shows, after the step's whole timeout"),
-                        nearest: vec![select::describe(&e)],
+                        nearest: vec![self.describe(&e)],
                     });
                 }
                 (Want::None, Some(_)) => self.wait_change(app, deadline).await,

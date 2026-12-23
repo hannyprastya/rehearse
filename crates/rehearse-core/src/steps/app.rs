@@ -1,10 +1,13 @@
 //! Steps on the app itself: starting it again, stopping it, its stored data,
 //! a link into it, the back button, its permissions.
 
+use std::time::Duration;
+
 use rehearse_flow::steps::{Launch, OpenLink, Permissions};
 use rehearse_flow::{AppSpec, Step};
 use rehearse_ports::events::Failure;
 use rehearse_protocol::{Action, ErrorCode};
+use tokio::time::Instant;
 
 use crate::pipeline::{CALL_LIMIT, Done, StepResult};
 use crate::run::{FlowRun, fail};
@@ -142,13 +145,50 @@ pub(super) async fn back(run: &mut FlowRun<'_>, step: &Step) -> StepResult {
     Ok(Done::default())
 }
 
-pub(super) async fn permissions(run: &mut FlowRun<'_>, step: &Step, a: &Permissions) -> StepResult {
+/// How long an app may take to go once its permissions changed. On a simulator its process is gone
+/// within a second, and its connection closes some five seconds after it stops answering.
+const GOES_WITHIN: Duration = Duration::from_secs(8);
+/// How often it is asked meanwhile, and how many answers in a row say that it stays.
+const ASKED_EVERY: Duration = Duration::from_millis(200);
+const STAYS_AFTER: u32 = 5;
+
+/// Whether an app that ran has ended, as phones end one whose permissions change. One that
+/// answers a few times in a row stays; one that does not is watched until it is gone.
+async fn went(run: &FlowRun<'_>, name: &str) -> bool {
+    let Some(app) = run.apps.get(name).filter(|a| a.stopped.is_none()) else { return false };
+    let deadline = Instant::now() + GOES_WITHIN;
+    let mut answers = 0;
+    while answers < STAYS_AFTER && Instant::now() < deadline {
+        if app.running.exited().await.is_some() || !app.driver.is_connected() {
+            return true;
+        }
+        match tokio::time::timeout(ASKED_EVERY * 5, app.driver.ping()).await {
+            Ok(Ok(())) => answers += 1,
+            Ok(Err(_)) | Err(_) => answers = 0,
+        }
+        tokio::time::sleep(ASKED_EVERY).await;
+    }
+    // One that never answered, and is still there, is hung: the next step on it says so.
+    app.running.exited().await.is_some() || !app.driver.is_connected()
+}
+
+pub(super) async fn permissions(run: &mut FlowRun<'_>, step: &Step, path: &[usize], a: &Permissions) -> StepResult {
     let (name, spec) = spec_of(run, step)?;
     let device = run.device_of(&name)?;
     device
         .set_permissions(&spec, &a.answers)
         .await
         .map_err(|e| fail(ErrorCode::Unsupported, format!("app `{name}`'s permissions: {e}")))?;
-    run.permissions.entry(name).or_default().extend(a.answers.clone());
+    run.permissions.entry(name.clone()).or_default().extend(a.answers.clone());
+    if went(run, &name).await {
+        stop_app(run, &name, "was ended by the change of its permissions").await?;
+        run.note(
+            path,
+            format!(
+                "the change of its permissions ended app `{name}`, as the system does: a `launch` step starts it \
+                 again, with these answers"
+            ),
+        );
+    }
     Ok(Done::default())
 }

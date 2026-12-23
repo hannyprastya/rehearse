@@ -37,6 +37,10 @@ pub trait FakeApp: Send + std::fmt::Debug {
         Vec::new()
     }
     fn set_network(&mut self, _online: bool) {}
+    /// A driver waits for the screen to be still: whether it gets there.
+    fn comes_to_rest(&mut self) -> bool {
+        true
+    }
 }
 
 /// The contract app. A sign-in screen (a PIN field, a sign-in button, a
@@ -492,6 +496,10 @@ impl Driver for FakeDriver {
             tokio::time::sleep(budget).await;
             return Ok(false);
         }
+        if !lock(&self.app).comes_to_rest() {
+            tokio::time::sleep(budget).await;
+            return Ok(false);
+        }
         Ok(true)
     }
 
@@ -590,6 +598,10 @@ pub struct FakeDevice {
     serial: Option<String>,
     /// A screen lock was set, so `restore` has something to put back.
     locked: AtomicBool,
+    /// How long after a change of its permissions an app ends, when a test says it does.
+    permissions_end: Option<Duration>,
+    /// The driver of each app it launched.
+    launched: Mutex<HashMap<String, Arc<FakeDriver>>>,
 }
 
 impl std::fmt::Debug for FakeDevice {
@@ -618,7 +630,16 @@ impl FakeDevice {
             steps: Vec::new(),
             records: false,
             locked: AtomicBool::new(false),
+            permissions_end: None,
+            launched: Default::default(),
         }
+    }
+
+    /// Ends its apps when their permissions change, as phones do: they stop answering at once, and
+    /// are gone after a while.
+    pub fn ending_on_permissions(mut self, after: Duration) -> Self {
+        self.permissions_end = Some(after);
+        self
     }
 
     /// Makes it record its screen: a recording gives one video, `fake-mp4`.
@@ -717,6 +738,7 @@ impl Device for FakeDevice {
         lock(&self.running).insert(launch.name.clone(), exited.clone());
         let mut driver: Option<Arc<dyn Driver>> = None;
         if let Some(d) = (self.factory)(&launch.name) {
+            lock(&self.launched).insert(launch.name.clone(), d.clone());
             if app.driver == rehearse_flow::AppDriver::Outside {
                 driver = Some(d);
             } else {
@@ -848,6 +870,16 @@ impl Device for FakeDevice {
     ) -> Result<(), DeviceError> {
         let line: Vec<String> = answers.iter().map(|(k, v)| format!("{k}={v:?}").to_lowercase()).collect();
         lock(&self.log).push(format!("permissions {}", line.join(" ")));
+        if let Some(after) = self.permissions_end {
+            let running: Vec<_> = lock(&self.running).values().cloned().collect();
+            let drivers: Vec<_> = lock(&self.launched).values().cloned().collect();
+            drivers.iter().for_each(|d| d.set_faults(Faults { hung: true, ..Faults::default() }));
+            tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                running.iter().for_each(|r| r.store(true, Ordering::SeqCst));
+                drivers.iter().for_each(|d| d.set_faults(Faults { crashed: true, ..Faults::default() }));
+            });
+        }
         Ok(())
     }
 }

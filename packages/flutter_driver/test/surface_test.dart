@@ -113,6 +113,80 @@ class _TestAppState extends State<TestApp> {
   }
 }
 
+/// A list with a bar over its lower end, as many apps have.
+class _UnderBar extends StatefulWidget {
+  const _UnderBar({required this.hear, required this.rows, required this.listHeight, required this.barAt});
+  final void Function(String) hear;
+  final int rows;
+  final double listHeight;
+  final double barAt;
+
+  @override
+  State<_UnderBar> createState() => _UnderBarState();
+}
+
+class _UnderBarState extends State<_UnderBar> {
+  bool bar = true;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        height: widget.listHeight,
+        child: ListView.builder(
+          itemCount: widget.rows,
+          itemExtent: 60,
+          itemBuilder: (context, i) => Dismissible(
+            key: ValueKey(i),
+            confirmDismiss: (_) async {
+              widget.hear('swept ${i + 1}');
+              return false;
+            },
+            child: ListTile(
+              title: Text('Row ${i + 1}'),
+              onTap: () => widget.hear('row ${i + 1}'),
+              onLongPress: () => widget.hear('held ${i + 1}'),
+            ),
+          ),
+        ),
+      ),
+      if (bar)
+        Positioned(
+          left: 0,
+          right: 0,
+          top: widget.barAt,
+          height: 110,
+          child: Material(
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: () => widget.hear('photos'),
+                    child: const Center(child: Text('Photos')),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      Positioned(
+        right: 0,
+        top: 0,
+        child: TextButton(
+          onPressed: () {
+            widget.hear('leaving');
+            Future<void>.delayed(const Duration(seconds: 2), () => setState(() => bar = false));
+          },
+          child: const Text('Leave soon'),
+        ),
+      ),
+    ],
+  );
+}
+
 void main() {
   late Heard heard;
   late Surface surface;
@@ -134,6 +208,42 @@ void main() {
     await tester.pumpWidget(TestApp(heard, busy: busy));
     await tester.pump();
   }
+
+  /// Starts with [build]'s widgets on the screen, told what [build]'s callbacks hear.
+  Future<List<String>> startOn(
+    WidgetTester tester,
+    Widget Function(void Function(String) hear) build, {
+    bool byPlace = false,
+  }) async {
+    final events = <String>[];
+    semantics = tester.ensureSemantics();
+    var now = Duration.zero;
+    surface = Surface(
+      wait: (d) async {
+        now += d;
+        await tester.pump(d);
+      },
+      clock: () => now,
+      drawn: () => true,
+      byPlace: byPlace,
+    );
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: build(events.add))));
+    await tester.pump();
+    return events;
+  }
+
+  /// A list of rows 60 high behind a bar of 110 that floats [barAt] from the top, on a screen 600 high.
+  Future<List<String>> startUnder(
+    WidgetTester tester, {
+    required bool byPlace,
+    int rows = 30,
+    double listHeight = 600,
+    double barAt = 490,
+  }) => startOn(
+    tester,
+    byPlace: byPlace,
+    (hear) => _UnderBar(hear: hear, rows: rows, listHeight: listHeight, barAt: barAt),
+  );
 
   p.Element el(bool Function(p.Element) test) => surface.tree().elements.firstWhere(test);
   p.Element byId(String id) => el((e) => e.id == id);
@@ -234,6 +344,150 @@ void main() {
     await surface.act(p.Tap(node: signIn)).catchError((_) {});
     expect(heard.events, isEmpty);
   });
+
+  // Something over an element: found as Flutter tells it, and by its place, as a release build has to.
+  for (final byPlace in [false, true]) {
+    final how = byPlace ? ' (by its place)' : '';
+
+    check('a row under a floating bar is scrolled clear of it and tapped$how', (tester) async {
+      final heard = await startUnder(tester, byPlace: byPlace);
+      final row = byLabel('Row 9');
+      expect(row.hidden, isFalse, reason: 'semantics show it, though the bar covers it');
+      await surface.act(p.Tap(node: row.node));
+      expect(heard, ['row 9']);
+      await surface.act(p.LongPress(node: byLabel('Row 18').node));
+      expect(heard, ['row 9', 'held 18']);
+    });
+
+    check('a row half under the bar, with nowhere to scroll, is tapped where it shows$how', (tester) async {
+      final heard = await startUnder(tester, byPlace: byPlace, rows: 10, barAt: 560);
+      await surface.act(p.Tap(node: byLabel('Row 10').node));
+      expect(heard, ['row 10']);
+    });
+
+    check('an element covered whole is not touched, and what covers it is named$how', (tester) async {
+      final heard = await startUnder(tester, byPlace: byPlace, rows: 10, barAt: 490);
+      await expectLater(
+        surface.act(p.Tap(node: byLabel('Row 10').node)),
+        throwsA(
+          isA<DriverException>()
+              .having((e) => e.code, 'code', 'no_match')
+              .having((e) => e.message, 'message', contains('it is covered by button "Photos"'))
+              .having((e) => e.message, 'message', contains('nothing was touched')),
+        ),
+      );
+      expect(heard, isEmpty);
+    });
+
+    check('what covers an element is waited for to go$how', (tester) async {
+      final heard = await startUnder(tester, byPlace: byPlace, rows: 10, barAt: 490);
+      await surface.act(p.Tap(node: byLabel('Leave soon').node));
+      expect(heard, ['leaving']);
+      await surface.act(p.Tap(node: byLabel('Row 10').node));
+      expect(heard, ['leaving', 'row 10']);
+    });
+
+    check('a row its list has scrolled half away is tapped where it shows$how', (tester) async {
+      final heard = await startUnder(tester, byPlace: byPlace, listHeight: 430, barAt: 430);
+      await surface.act(p.Tap(node: byLabel('Row 8').node));
+      expect(heard, ['row 8']);
+      expect(tester.getRect(find.text('Row 8')).top, greaterThan(420), reason: 'where it was');
+    });
+
+    check('a swipe from an element under the bar starts on the element$how', (tester) async {
+      final heard = await startUnder(tester, byPlace: byPlace);
+      final row = byLabel('Row 9');
+      final c = p.Point(row.rect.x + row.rect.width / 2, row.rect.y + row.rect.height / 2);
+      await surface.act(p.Swipe(node: row.node, from: c, to: p.Point(0, c.y), durationMs: 200));
+      await tester.pumpAndSettle();
+      expect(heard, ['swept 9']);
+    });
+
+    check('what takes no touch itself is touched as a person would$how', (tester) async {
+      final heard = await startOn(
+        tester,
+        byPlace: byPlace,
+        (hear) => Column(
+          children: [
+            const FilledButton(onPressed: null, child: Text('Disabled')),
+            IgnorePointer(
+              child: FilledButton(onPressed: () => hear('ignored'), child: const Text('Ignores')),
+            ),
+            // A card whose words lie under what takes its taps.
+            SizedBox(
+              width: 200,
+              height: 80,
+              child: Stack(
+                children: [
+                  const Center(child: Text('On the card')),
+                  Positioned.fill(
+                    child: Semantics(
+                      container: true,
+                      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => hear('card')),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+      await surface.act(p.Tap(node: byLabel('Disabled').node));
+      await surface.act(p.Tap(node: el((e) => e.label == 'Ignores').node));
+      expect(heard, isEmpty);
+      await surface.act(p.Tap(node: byLabel('On the card').node));
+      expect(heard, ['card']);
+    });
+
+    check('beside its centre, a touch keeps off what else the element holds$how', (tester) async {
+      final heard = await startOn(
+        tester,
+        byPlace: byPlace,
+        (hear) => Stack(
+          // Larger than the row, or it would take the row's place itself.
+          fit: StackFit.expand,
+          children: [
+            Align(
+              alignment: Alignment.topLeft,
+              child: Semantics(
+                container: true,
+                explicitChildNodes: true,
+                label: 'The row',
+                button: true,
+                onTap: () => hear('row by semantics'),
+                child: GestureDetector(
+                  excludeFromSemantics: true,
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => hear('row'),
+                  child: SizedBox(
+                    width: 300,
+                    height: 60,
+                    child: Row(
+                      children: [
+                        TextButton(onPressed: () => hear('delete'), child: const Text('Delete')),
+                        const Spacer(),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 100,
+              top: 0,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => hear('cover'),
+                child: const SizedBox(width: 150, height: 60),
+              ),
+            ),
+          ],
+        ),
+      );
+      await surface.act(p.Tap(node: byLabel('The row').node));
+      expect(heard, ['row']);
+    });
+  }
 
   check('a tap on an item out of view scrolls it into view first', (tester) async {
     await start(tester);

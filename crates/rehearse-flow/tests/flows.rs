@@ -131,7 +131,11 @@ fn a_misspelt_verb_is_named_with_the_nearest() {
 #[test]
 fn errors_say_where() {
     let e = error("name: x\napp: { windows: a.exe }\nsteps:\n  - tap: { id: pay }\n  - tapp: { id: pay }\n");
-    assert!(e.starts_with("line "), "{e}");
+    assert!(e.starts_with("line 5, column 5: steps"), "the step's own line, not the first one's: {e}");
+    let e = error("name: x\napp: { windows: a.exe }\nsteps:\n  - tap: { id: pay }\n  - back\n");
+    assert!(e.starts_with("line 5") && e.contains("a step is a map with one verb") && e.contains("not text"), "{e}");
+    let e = error("name: x\napp: { windows: a.exe }\nsteps:\n  - wait: 1ms\nteardown:\n  - wait: 1ms\n  - 7\n");
+    assert!(e.starts_with("line 7") && e.contains("a step is a map with one verb"), "{e}");
 }
 
 #[test]
@@ -400,6 +404,34 @@ fn a_flow_names_a_workspace_app() {
     let e =
         Flow::from_yaml_in("name: x\napp: { windows: a.exe }\nsteps:\n  - tapp: {}\n", &ws).unwrap_err().to_string();
     assert!(e.contains("line 4"), "a flow that names nothing keeps its line numbers: {e}");
+}
+
+#[test]
+fn a_flow_that_names_a_workspace_app_says_where_too() {
+    let ws = rehearse_flow::Workspace::from_yaml("apps: { till: { windows: till.exe } }").unwrap();
+    let read = |yaml: &str| Flow::from_yaml_in(yaml, &ws).unwrap_err().to_string();
+    // The same words and places, whether the app is named or written out.
+    for rest in [
+        "steps:\n  - wait: 1ms\n  - tapp: { id: a }\n",
+        "steps:\n  - tap: { id: a }\n    see: { id: b }\n",
+        "steps:\n  - wait: 1ms\nvideo: maybe\n",
+        "colour: red\nsteps:\n  - wait: 1ms\n",
+        "steps:\n  - wait: 1ms\n    settle: soon\n",
+    ] {
+        let written = read(&format!("name: x\napp: {{ windows: till.exe }}\n{rest}"));
+        assert!(written.starts_with("line "), "{written}");
+        assert_eq!(error(&format!("name: x\napp: {{ windows: till.exe }}\n{rest}")), written);
+        assert_eq!(read(&format!("name: x\napp: till\n{rest}")), written);
+        let several = read(&format!("name: x\napps: {{ a: till }}\n{rest}"));
+        assert_eq!(several, written);
+    }
+    // Beside one that is named, an app written out wrong.
+    let e = read("name: x\napps:\n  a: till\n  b: { windowz: b.exe }\nsteps:\n  - wait: 1ms\n");
+    assert!(e.starts_with("line 4") && e.contains("windowz"), "{e}");
+    let e = read("name: x\napp: [till]\nsteps:\n  - wait: 1ms\n");
+    assert!(e.starts_with("line 2"), "{e}");
+    let e = Flow::from_yaml("name: x\napp: till\nsteps:\n  - wait: 1ms\n").unwrap_err().to_string();
+    assert!(e.starts_with("line 2"), "with no workspace to find it in, a name is no app: {e}");
 }
 
 #[test]

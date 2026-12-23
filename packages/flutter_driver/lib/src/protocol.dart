@@ -398,6 +398,7 @@ sealed class Action {
       'erase' => Erase(_req<int>(j, 'count')),
       'scroll' => Scroll(node: _opt<int>(j, 'node'), direction: Direction.parse(_req<String>(j, 'direction'))),
       'swipe' => Swipe(
+        node: _opt<int>(j, 'node'),
         from: Point.fromJson(j['from']),
         to: Point.fromJson(j['to']),
         durationMs: _req<int>(j, 'durationMs'),
@@ -490,7 +491,11 @@ final class Scroll extends Action {
 }
 
 final class Swipe extends Action {
-  const Swipe({required this.from, required this.to, required this.durationMs});
+  const Swipe({this.node, required this.from, required this.to, required this.durationMs});
+
+  /// The element it starts on, when it starts on one: it starts where that can be touched, and
+  /// goes as far as from [from] to [to].
+  final int? node;
   final Point from;
   final Point to;
   final int durationMs;
@@ -499,7 +504,7 @@ final class Swipe extends Action {
   String get name => 'swipe';
 
   @override
-  Json toJson() => {'action': name, 'from': from.toJson(), 'to': to.toJson(), 'durationMs': durationMs};
+  Json toJson() => {'action': name, 'node': ?node, 'from': from.toJson(), 'to': to.toJson(), 'durationMs': durationMs};
 }
 
 /// A key or a shortcut: `enter`, `tab`, `escape`, `ctrl+s`.

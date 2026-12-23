@@ -280,8 +280,47 @@ pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
 }
 
 /// For a selector that matched nothing: the elements it might have meant,
-/// most likely first, at most three.
-pub fn nearest(tree: &Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<String> {
+/// most likely first, at most three, each in `describe`'s words.
+pub fn nearest(
+    tree: &Tree,
+    sel: &Selector,
+    cx: MatchCx<'_>,
+    describe: &(dyn Fn(&Element) -> String + Send + Sync),
+) -> Vec<String> {
+    ranked(tree, sel, cx).into_iter().take(3).map(|(_, e)| describe(e)).collect()
+}
+
+/// The nearest over several screens, as a scroll goes past them: at most three, most likely first.
+#[derive(Debug, Default)]
+pub(crate) struct Nearest(Vec<(f64, String)>);
+
+impl Nearest {
+    /// Counts in what one screen shows.
+    pub(crate) fn add(
+        &mut self,
+        tree: &Tree,
+        sel: &Selector,
+        cx: MatchCx<'_>,
+        describe: &(dyn Fn(&Element) -> String + Send + Sync),
+    ) {
+        for (score, e) in ranked(tree, sel, cx).into_iter().filter(|(_, e)| !e.hidden).take(3) {
+            let words = describe(e);
+            // The same element, or one that reads the same, on an earlier screen.
+            if !self.0.iter().any(|(_, w)| *w == words) {
+                self.0.push((score, words));
+            }
+        }
+        self.0.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.0.truncate(3);
+    }
+
+    pub(crate) fn into_words(self) -> Vec<String> {
+        self.0.into_iter().map(|(_, w)| w).collect()
+    }
+}
+
+/// The elements a selector might have meant, each with how near it comes, the nearest first.
+fn ranked<'t>(tree: &'t Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<(f64, &'t Element)> {
     let mut wants: Vec<String> = Vec::new();
     if let Some(t) = &sel.text {
         wants.push(t.0.as_str().trim_matches('/').to_lowercase());
@@ -319,7 +358,7 @@ pub fn nearest(tree: &Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<String> {
         .filter(|(s, _)| wants.is_empty() || *s > 0.7)
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-    scored.into_iter().take(3).map(|(_, e)| describe(e)).collect()
+    scored
 }
 
 #[cfg(test)]
@@ -437,9 +476,9 @@ mod tests {
     #[test]
     fn nearest_matches_for_a_typo() {
         let t = sign_in();
-        let n = nearest(&t, &sel("{ text: Sign inn }"), MatchCx::default());
+        let n = nearest(&t, &sel("{ text: Sign inn }"), MatchCx::default(), &describe);
         assert_eq!(n.first().map(String::as_str), Some("button \"Sign in\" id=signIn"));
-        let n = nearest(&t, &sel("{ id: sigin }"), MatchCx::default());
+        let n = nearest(&t, &sel("{ id: sigin }"), MatchCx::default(), &describe);
         assert!(n.iter().any(|d| d.contains("id=signIn")), "{n:?}");
     }
 

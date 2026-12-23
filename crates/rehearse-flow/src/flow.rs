@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
@@ -340,10 +342,14 @@ pub struct DeviceSpec {
     pub platform: Option<String>,
 }
 
-/// A flow, as read from its file.
+/// A flow, as read from its file, with its apps' own blocks.
+pub type Flow = FlowOf<AppSpec>;
+
+/// A flow whose apps are each an `A`: their blocks in a [`Flow`]; as a file writes them, either
+/// that or a name ([`AppAsWritten`]).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Flow {
+#[serde(deny_unknown_fields, bound(deserialize = "A: Deserialize<'de>"))]
+pub struct FlowOf<A> {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -358,10 +364,10 @@ pub struct Flow {
     pub guide: Option<GuideSpec>,
     /// The one app, when the flow has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app: Option<AppSpec>,
+    pub app: Option<A>,
     /// Several apps, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub apps: BTreeMap<String, AppSpec>,
+    pub apps: BTreeMap<String, A>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub devices: BTreeMap<String, DeviceSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -377,6 +383,64 @@ pub struct Flow {
     pub steps: Vec<Step>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub teardown: Vec<Step>,
+}
+
+/// An app in a flow's file: its block, or the name of one in the workspace's `apps:`.
+enum AppAsWritten {
+    Named(String),
+    Block(Box<AppSpec>),
+}
+
+impl<'de> Deserialize<'de> for AppAsWritten {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Either;
+        impl<'de> Visitor<'de> for Either {
+            type Value = AppAsWritten;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an app's block, or the name of an app in rehearse.yaml's `apps:`")
+            }
+            fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<AppAsWritten, E> {
+                Ok(AppAsWritten::Named(name.to_string()))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<AppAsWritten, A::Error> {
+                AppSpec::deserialize(MapAccessDeserializer::new(map)).map(|a| AppAsWritten::Block(Box::new(a)))
+            }
+        }
+        d.deserialize_any(Either)
+    }
+}
+
+impl FlowOf<AppAsWritten> {
+    /// The flow, with the workspace's own app in place of each name.
+    fn with_apps_of(self, ws: &crate::Workspace) -> Result<Flow, FlowError> {
+        let app = |a: AppAsWritten| match a {
+            AppAsWritten::Block(spec) => Ok(*spec),
+            AppAsWritten::Named(name) => ws.apps.get(&name).cloned().ok_or_else(|| {
+                let known: Vec<&str> = ws.apps.keys().map(String::as_str).collect();
+                FlowError::new(if known.is_empty() {
+                    format!("app `{name}` names a workspace app, and rehearse.yaml has no `apps:`")
+                } else {
+                    format!("app `{name}` is not in rehearse.yaml's `apps:`, which has: {}", known.join(", "))
+                })
+            }),
+        };
+        Ok(Flow {
+            app: self.app.map(app).transpose()?,
+            apps: self.apps.into_iter().map(|(name, a)| Ok((name, app(a)?))).collect::<Result<_, FlowError>>()?,
+            name: self.name,
+            tags: self.tags,
+            properties: self.properties,
+            video: self.video,
+            guide: self.guide,
+            devices: self.devices,
+            setup: self.setup,
+            accounts: self.accounts,
+            vars: self.vars,
+            reverse: self.reverse,
+            steps: self.steps,
+            teardown: self.teardown,
+        })
+    }
 }
 
 /// The name a flow's single `app:` goes by.
@@ -408,36 +472,9 @@ impl Flow {
     /// Reads and checks a flow whose apps may be named from the workspace:
     /// `app: till` stands for the workspace's `apps: { till: … }`.
     pub fn from_yaml_in(text: &str, ws: &crate::Workspace) -> Result<Flow, FlowError> {
-        let mut doc: Value = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
-        let named = |v: &mut Value| -> Result<bool, FlowError> {
-            let Value::String(name) = v else { return Ok(false) };
-            let Some(spec) = ws.apps.get(name.as_str()) else {
-                let known: Vec<&str> = ws.apps.keys().map(String::as_str).collect();
-                return Err(FlowError::new(if known.is_empty() {
-                    format!("app `{name}` names a workspace app, and rehearse.yaml has no `apps:`")
-                } else {
-                    format!("app `{name}` is not in rehearse.yaml's `apps:`, which has: {}", known.join(", "))
-                }));
-            };
-            *v = serde_yaml_ng::to_value(spec).map_err(|e| FlowError::new(e.to_string()))?;
-            Ok(true)
-        };
-        let mut used = false;
-        if let Value::Mapping(m) = &mut doc {
-            if let Some(app) = m.get_mut("app") {
-                used |= named(app)?;
-            }
-            if let Some(Value::Mapping(apps)) = m.get_mut("apps") {
-                for (_, app) in apps.iter_mut() {
-                    used |= named(app)?;
-                }
-            }
-        }
-        if !used {
-            // Read from the text itself, so errors keep their line numbers.
-            return Flow::from_yaml(text);
-        }
-        let flow: Flow = serde_yaml_ng::from_value(doc).map_err(|e| FlowError::new(e.to_string()))?;
+        // Read from the text itself, names and all, so errors keep their line numbers.
+        let written: FlowOf<AppAsWritten> = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
+        let flow = written.with_apps_of(ws)?;
         flow.validate().map_err(FlowError::new)?;
         Ok(flow)
     }

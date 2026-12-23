@@ -252,7 +252,7 @@ fn frames_in(tree: &Value, origin: &str, out: &mut Vec<String>) {
 fn centre_js(node: u64) -> String {
     format!(
         "{WATCH_JS}; (() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return null; \
-         el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = window.__rehearseRect(el); \
+         el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }}); const r = window.__rehearseRect(el); \
          return [r.left + r.width / 2, r.top + r.height / 2, ({COVERED_FN})(el)]; }})()",
         i = node.wrapping_sub(1)
     )
@@ -404,6 +404,8 @@ pub(crate) struct BrowserDriver {
 /// can't reach. Where its scripts run, and where it is on the page.
 #[derive(Debug, Clone)]
 struct Frame {
+    /// Its id, to ask again where it is.
+    id: String,
     place: Where,
     offset: (f64, f64),
 }
@@ -789,13 +791,7 @@ impl BrowserDriver {
         places.retain(|id, _| ids.contains(id));
         for id in ids {
             // Where it is on the page: its element's box; a frame inside another site's has none here.
-            let Ok(owner) = self.cdp.call("DOM.getFrameOwner", json!({ "frameId": id })).await else { continue };
-            let Some(backend) = owner.get("backendNodeId").cloned() else { continue };
-            let Ok(boxed) = self.cdp.call("DOM.getBoxModel", json!({ "backendNodeId": backend })).await else {
-                continue;
-            };
-            let at = |i: usize| boxed.pointer(&format!("/model/content/{i}")).and_then(Value::as_f64);
-            let (Some(x), Some(y)) = (at(0), at(1)) else { continue };
+            let Some(offset) = self.frame_offset(&id).await else { continue };
             let place = match places.get(&id) {
                 Some(p) => p.clone(),
                 None => {
@@ -816,9 +812,35 @@ impl BrowserDriver {
                     p
                 }
             };
-            out.push((id, Frame { place, offset: (x, y) }));
+            out.push((id.clone(), Frame { id, place, offset }));
         }
         out
+    }
+
+    /// Where a frame is on the page now.
+    async fn frame_offset(&self, id: &str) -> Option<(f64, f64)> {
+        let owner = self.cdp.call("DOM.getFrameOwner", json!({ "frameId": id })).await.ok()?;
+        let backend = owner.get("backendNodeId")?.clone();
+        let boxed = self.cdp.call("DOM.getBoxModel", json!({ "backendNodeId": backend })).await.ok()?;
+        let at = |i: usize| boxed.pointer(&format!("/model/content/{i}")).and_then(Value::as_f64);
+        Some((at(0)?, at(1)?))
+    }
+
+    /// Where a node's frame is once it stays there: an element brought into view inside a frame
+    /// moves the page around it too, and that page is another process's, a moment later. `None` for
+    /// the page's own nodes, and for a frame that has gone.
+    async fn frame_at_rest(&self, node: NodeId) -> Option<(f64, f64)> {
+        let id = lock(&self.frames).get(((node.0 >> FRAME_SHIFT) as usize).checked_sub(1)?)?.id.clone();
+        let until = Instant::now() + Duration::from_secs(1);
+        let mut at = self.frame_offset(&id).await?;
+        let mut same = 0;
+        while same < 2 && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let now = self.frame_offset(&id).await?;
+            same = if now == at { same + 1 } else { 0 };
+            at = now;
+        }
+        Some(at)
     }
 
     /// The page shown as in a window this size, whatever the window's own: a phone's, a tablet's.
@@ -853,7 +875,7 @@ impl BrowserDriver {
     /// it, as a person's would, or the tap waits a moment for what covers it to go, then fails
     /// naming it, rather than click what is on top.
     async fn centre(&self, node: NodeId) -> Result<Point, DriverError> {
-        let (place, (dx, dy), own) = self.place_of(node)?;
+        let (place, offset, own) = self.place_of(node)?;
         let until = Instant::now() + UNCOVERED;
         loop {
             let v = self.eval_at(&place, &centre_js(own)).await?;
@@ -864,7 +886,10 @@ impl BrowserDriver {
                 ));
             };
             match v.get(2).and_then(Value::as_str) {
-                None => return Ok(Point { x: x + dx, y: y + dy }),
+                None => {
+                    let (dx, dy) = self.frame_at_rest(node).await.unwrap_or(offset);
+                    return Ok(Point { x: x + dx, y: y + dy });
+                }
                 Some(cover) if Instant::now() >= until => {
                     return Err(DriverError::new(
                         ErrorCode::NoMatch,
@@ -1021,7 +1046,7 @@ impl Driver for BrowserDriver {
             // A finger's swipe, as on a phone: what is under it scrolls (a page, a list inside
             // it), and the page's touch and pointer handlers see it. A mouse dragged would
             // select the words it passes over instead.
-            Action::Swipe { from, to, duration_ms } => {
+            Action::Swipe { from, to, duration_ms, .. } => {
                 let (from, to) = (self.page_point(from), self.page_point(to));
                 let touch = |kind: &'static str, at: Option<Point>| {
                     let points: Vec<Value> = at.map(|p| json!({ "x": p.x, "y": p.y })).into_iter().collect();
@@ -1046,7 +1071,7 @@ impl Driver for BrowserDriver {
                      if (el.readOnly || el.getAttribute('aria-readonly') === 'true') return 'readOnly'; \
                      if (el.tagName === 'INPUT' && ['date', 'month', 'week', 'time', 'datetime-local'].includes(el.type)) \
                        return 'parts:' + el.type; \
-                     el.scrollIntoView({{ block: 'center' }}); el.focus(); \
+                     el.scrollIntoView({{ block: 'center', behavior: 'instant' }}); el.focus(); \
                      if (typeof el.select === 'function') el.select(); else getSelection().selectAllChildren(el); \
                      return true; }})()"
                 );

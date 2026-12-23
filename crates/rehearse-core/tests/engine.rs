@@ -932,6 +932,8 @@ async fn a_sessions_secrets_are_masked_for_a_client_and_for_a_model() {
     assert_eq!(vars["pin"], "***");
     assert_eq!(vars["greeting"], "pin is ***");
     s.step(step("setText: { id: pin, to: \"${pin}\" }")).await.unwrap();
+    let missed = s.step(step("tap: { text: \"Pay ${pin}\" }\ntimeout: 10ms")).await.unwrap().failure.unwrap();
+    assert!(missed.message.contains("Pay ***") && !missed.message.contains("4711"), "{}", missed.message);
     let shown = s.for_model(None, vec!["to: 4711".into()]).await.unwrap();
     assert!(!shown.elements.contains("4711") && shown.elements.contains("***"), "{}", shown.elements);
     assert_eq!(shown.texts, ["to: ***"]);
@@ -2290,4 +2292,315 @@ async fn a_real_fault_fails_every_try_and_a_guide_runs_once() {
     // Nothing passes by default: a flow runs once.
     let c = run(&r, &flow("  - tap: { id: nowhere }\n"), &options()).await;
     assert_eq!(attempts(&c), [1]);
+}
+
+/// The contract app with its elements replaced under the runner: each of the next `times` actions
+/// on an element finds it gone, in its place the same one under a new node.
+#[derive(Debug)]
+struct Replaced {
+    app: ContractApp,
+    times: u32,
+    /// What is added to the contract app's own nodes now.
+    shift: u64,
+    /// Every scroll replaces them too, as a list built anew.
+    by_scrolling: bool,
+}
+
+impl Replaced {
+    fn new(times: u32) -> Self {
+        Replaced { app: ContractApp::new(), times, shift: 0, by_scrolling: false }
+    }
+}
+
+impl FakeApp for Replaced {
+    fn tree(&self) -> Vec<Element> {
+        let moved = |n: NodeId| NodeId(n.0 + self.shift);
+        let mut elements = self.app.tree();
+        for e in &mut elements {
+            e.node = moved(e.node);
+            e.parent = e.parent.map(moved);
+        }
+        elements
+    }
+
+    fn act(&mut self, action: &Action) -> Result<(), DriverError> {
+        let mut action = action.clone();
+        let node = match &mut action {
+            Action::Tap { node, .. }
+            | Action::DoubleTap { node, .. }
+            | Action::LongPress { node, .. }
+            | Action::Swipe { node, .. }
+            | Action::Scroll { node, .. } => node.as_mut(),
+            Action::SetText { node, .. } => Some(node),
+            _ => None,
+        };
+        if let Some(n) = node {
+            if self.times > 0 {
+                self.times -= 1;
+                self.shift += 1000;
+            }
+            if n.0 < self.shift {
+                return Err(DriverError::new(ErrorCode::StaleRef, format!("node {} is no longer on screen", n.0)));
+            }
+            n.0 -= self.shift;
+        }
+        self.app.act(&action)?;
+        if self.by_scrolling && matches!(action, Action::Scroll { .. }) {
+            self.shift += 1000;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_element_replaced_before_the_step_acts_is_looked_for_again() {
+    let first = |step: &str| flow(&format!("  - {step}\n"));
+    for yaml in [
+        first("setText: { id: pin, to: \"1234\" }"),
+        first("tap: { id: signIn }"),
+        first("doubleTap: { id: signIn }"),
+        first("longPress: { id: signIn }"),
+        first("scroll: { id: pin }"),
+        first("swipe: { from: { id: signIn }, direction: left }"),
+    ] {
+        let r = rig_with(|_| Some(FakeDriver::new(Replaced::new(2))));
+        let c = run(&r, &yaml, &options()).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{yaml}\n{}", c.failure_message());
+    }
+
+    // The list it scrolls, replaced between one page and the next.
+    let r = rig_with(|_| Some(FakeDriver::new(Replaced { by_scrolling: true, ..Replaced::new(0) })));
+    let yaml = flow(&format!("{SIGN_IN}  - scroll: {{ id: items, until: {{ text: Item 25 }} }}\n"));
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+
+    // One replaced every time is stale once the step's time is up, and not before.
+    let r = rig_with(|_| Some(FakeDriver::new(Replaced::new(u32::MAX))));
+    let started = tokio::time::Instant::now();
+    let c = run(&r, &first("tap: { id: signIn }"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    assert!(c.failure_message().starts_with("stale_ref:"), "{}", c.failure_message());
+    assert!(started.elapsed() >= Duration::from_secs(2), "{:?}", started.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ref_whose_element_was_replaced_fails_at_once() {
+    let r = rig_with(|_| Some(FakeDriver::new(Replaced::new(1))));
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let lines = s.tree(None).await.unwrap();
+    let sign_in = lines.iter().find(|l| l.contains("id=signIn")).unwrap().split_whitespace().next().unwrap();
+    let started = tokio::time::Instant::now();
+    let tapped = s.step(step(&format!("tap: {{ ref: {sign_in} }}"))).await.unwrap();
+    assert_eq!(tapped.failure.unwrap().code, ErrorCode::StaleRef);
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    s.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_finds_nothing_says_what_it_wanted_and_what_came_nearest() {
+    let failure = |c: &Collect| {
+        c.events().into_iter().find_map(|e| match e {
+            Event::StepFinished { failure: Some(f), .. } => Some(f),
+            _ => None,
+        })
+    };
+    // Item 7 went by on the first screen; the last one shows items 23 to 30.
+    let r = rig();
+    let c = run(&r, &flow(&format!("{SIGN_IN}  - scroll: {{ until: {{ text: Item 7x }} }}\n")), &options()).await;
+    let f = failure(&c).unwrap();
+    assert_eq!(f.code, ErrorCode::NoMatch);
+    assert_eq!(f.message, "scrolled down to the end, and `text=\"Item 7x\"` never showed");
+    assert_eq!(f.nearest[0], "button \"Item 7\"", "{:?}", f.nearest);
+    assert_eq!(f.nearest.len(), 3);
+
+    // Its time up before the end of the list.
+    let r = rig_with(|_| {
+        let d = FakeDriver::new(ContractApp::new());
+        d.set_faults(Faults { slow: Some(Duration::from_millis(400)), ..Faults::default() });
+        Some(d)
+    });
+    let c = run(&r, &flow(&format!("{SIGN_IN}  - scroll: {{ until: {{ text: Item 7x }} }}\n")), &options()).await;
+    let f = failure(&c).unwrap();
+    assert!(f.message.contains("`text=\"Item 7x\"` did not show within"), "{}", f.message);
+    assert_eq!(f.nearest[0], "button \"Item 7\"", "{:?}", f.nearest);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_cannot_look_says_why_rather_than_scroll_on() {
+    let r = rig();
+    let c =
+        run(&r, &flow(&format!("{SIGN_IN}  - scroll: {{ until: {{ text: \"${{nobody}}\" }} }}\n")), &options()).await;
+    assert!(c.failure_message().starts_with("script_error:"), "{}", c.failure_message());
+    let acts = r.drivers.lock().unwrap()["app"].actions();
+    assert!(!acts.iter().any(|a| matches!(a, Action::Scroll { .. })), "{acts:?}");
+}
+
+#[tokio::test]
+async fn a_ref_from_before_the_app_started_again_is_stale() {
+    let r = rig();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let named = |lines: Vec<String>, what: &str| {
+        let line = lines.into_iter().find(|l| l.contains(what)).unwrap();
+        line.split_whitespace().next().unwrap().to_string()
+    };
+    // Named by its role alone, as an element with no id is: only the start tells the two apart.
+    let before = named(s.tree(None).await.unwrap(), "Remember me");
+    assert_eq!(s.step(step("launch:")).await.unwrap().status, StepStatus::Passed);
+
+    let tapped = s.step(step(&format!("tap: {{ ref: {before} }}"))).await.unwrap();
+    assert_eq!(tapped.failure.expect("the ref is from before").code, ErrorCode::StaleRef);
+    let after = named(s.tree(None).await.unwrap(), "Remember me");
+    let number = |r: &str| r[1..].parse::<u32>().unwrap();
+    assert!(number(&after) > number(&before), "{before}, then {after}: a name is never given twice");
+    assert_eq!(s.step(step(&format!("tap: {{ ref: {after} }}"))).await.unwrap().status, StepStatus::Passed);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_secret_too_long_to_be_told_whole_is_not_told_in_part() {
+    let secret = "correct-horse-battery-staple-and-then-some";
+    let r = rig();
+    let mut o = options();
+    o.workspace.secrets = vec!["pass".into()];
+    let steps =
+        "  - setText: { id: pin, to: \"${pass}\" }\n  - tap: { id: pin }\n  - tap: { id: pim }\n    timeout: 10ms\n";
+    let c = run(&r, &format!("vars: {{ pass: {secret} }}\n{}", flow(steps)), &o).await;
+    let events = serde_json::to_string(&c.events()).unwrap();
+    assert!(events.contains("value=\\\"***"), "the field's element is told, its value masked: {events}");
+    assert!(!events.contains("correct-horse"), "{events}");
+}
+
+/// A rig whose device ends an app when its permissions change, this long after.
+fn rig_ending_on_permissions(after: Duration) -> Rig {
+    let hub = FakeHub::new();
+    let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+    let d2 = drivers.clone();
+    let device = Arc::new(
+        FakeDevice::new("windows", hub.clone(), move |name| {
+            let d = FakeDriver::new(ContractApp::new());
+            d2.lock().unwrap().insert(name.into(), d.clone());
+            Some(d)
+        })
+        .ending_on_permissions(after),
+    );
+    let engine = Engine::new(hub, vec![device.clone()]);
+    Rig { engine, device, drivers }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_its_permissions_ended_is_said_to_be_and_launches_again() {
+    for after in [Duration::ZERO, Duration::from_secs(5)] {
+        let r = rig_ending_on_permissions(after);
+        let c = run(&r, &flow("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+        assert_eq!(c.steps().iter().map(|s| s.2).collect::<Vec<_>>(), [StepStatus::Passed, StepStatus::Failed]);
+        let msg = c.failure_message();
+        assert!(
+            msg.starts_with("not_connected:") && msg.contains("was ended by the change of its permissions"),
+            "{msg}"
+        );
+        assert!(msg.contains("A `launch` step starts it again"), "{msg}");
+        let told = c.events().into_iter().any(|e| {
+            matches!(e, Event::Log { step: Some(s), message, .. } if s == [1] && message.contains("ended app `app`"))
+        });
+        assert!(told, "the step that ended it says so");
+
+        let r = rig_ending_on_permissions(after);
+        let again = flow("  - permissions: { camera: deny }\n  - launch:\n  - tap: { id: signIn }\n");
+        let c = run(&r, &again, &options()).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_its_permissions_left_running_is_hardly_waited_for() {
+    let r = rig();
+    let started = tokio::time::Instant::now();
+    let c = run(&r, &flow("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    // Stopped already: there is nothing to wait for, and why it stopped stays as it was.
+    let r = rig();
+    let c = run(&r, &flow("  - stop:\n  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+    assert!(c.failure_message().contains("was stopped by a `stop` step"), "{}", c.failure_message());
+}
+
+/// A sheet that comes in some looks after the flow starts, and takes no touch until it is still. The
+/// tree has it where it was at that look, as an outside driver's has.
+#[derive(Debug, Default)]
+struct Sheet {
+    looks: std::sync::atomic::AtomicUsize,
+    /// It never stops moving, once it is there.
+    restless: bool,
+    still: bool,
+    chosen: bool,
+}
+
+impl Sheet {
+    /// The look at which the sheet begins to come in.
+    const COMES_AT: usize = 3;
+
+    fn came(&self) -> bool {
+        self.looks.load(std::sync::atomic::Ordering::SeqCst) >= Self::COMES_AT
+    }
+}
+
+impl FakeApp for Sheet {
+    fn tree(&self) -> Vec<Element> {
+        self.looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if !self.came() {
+            return Vec::new();
+        }
+        let y = if self.still { 100.0 } else { 500.0 };
+        vec![Element {
+            node: NodeId(1),
+            id: Some(if self.chosen { "chosen" } else { "photo" }.into()),
+            role: Some("image".into()),
+            rect: rehearse_protocol::Rect { x: 0.0, y, width: 100.0, height: 100.0 },
+            actions: vec!["tap".into()],
+            ..Default::default()
+        }]
+    }
+
+    fn act(&mut self, _: &Action) -> Result<(), DriverError> {
+        self.chosen |= self.still;
+        Ok(())
+    }
+
+    fn comes_to_rest(&mut self) -> bool {
+        self.still = self.came() && !self.restless;
+        self.still || !self.came()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_had_to_be_waited_for_outside_the_app_is_touched_once_the_screen_is_still() {
+    let sheet = |restless| {
+        let hub = FakeHub::new();
+        let system = FakeDriver::new(Sheet { restless, ..Sheet::default() });
+        let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+        let device = Arc::new(
+            FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))).with_system(system),
+        );
+        Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers }
+    };
+    let yaml = flow("  - system: { tap: { id: photo } }\n  - system: { see: { id: chosen } }\n");
+    let moving = |c: &Collect| {
+        c.events().into_iter().any(|e| matches!(e, Event::StepFinished { step, unsettled: true, .. } if step == [1]))
+    };
+    let c = run(&sheet(false), &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(!moving(&c));
+
+    // One that never is still is touched all the same, and the step says so.
+    let c = run(&sheet(true), &flow("  - system: { tap: { id: photo } }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(moving(&c), "the step says that the screen was still moving");
 }

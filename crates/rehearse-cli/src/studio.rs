@@ -1028,11 +1028,11 @@ mod tests {
     }
 
     #[test]
-    fn a_problem_is_put_at_its_step_when_its_line_is_lost() {
+    fn a_problem_is_put_at_its_own_steps_line_whatever_app_the_flow_names() {
         let dir = tempfile::tempdir().unwrap();
         let desk = desk_in(dir.path(), "apps:\n  shop: { web: http://localhost }\n");
         let p = desk.check("name: x\napp: shop\nsteps:\n  - tap: { id: a }\n  - tapp: { id: a }\n");
-        assert_eq!((p[0].line, p[0].step), (None, Some(1)), "{p:?}");
+        assert_eq!((p[0].line, p[0].step), (Some(5), None), "{p:?}");
         assert!(desk.check("name: x\napp: shop\nsteps:\n  - tap: { id: a }\n").is_empty());
         assert!(desk.check("name: x\napp: shop\nsteps:\n").is_empty(), "no steps yet is no mistake");
     }
