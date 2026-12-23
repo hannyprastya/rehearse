@@ -27,7 +27,10 @@ impl Workbench for Bench {
             .iter()
             .map(|p| {
                 let text = std::fs::read_to_string(self.dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
-                Ok(FlowSource { file: p.clone(), flow: Flow::from_yaml(&text).map_err(|e| format!("{p}: {e}"))? })
+                Ok(FlowSource {
+                    file: p.clone(),
+                    flow: Flow::from_yaml_in(&text, &self.ws).map_err(|e| format!("{p}: {e}"))?,
+                })
             })
             .collect()
     }
@@ -163,13 +166,14 @@ async fn an_agent_explores_and_gets_a_flow_that_runs() {
 
     let (err, flow, _) = c.tool("steps_so_far", json!({})).await;
     assert!(!err && flow.contains("id: pin") && !flow.contains("ref:"), "{flow}");
-    // It writes the app out, as a flow file does: saved as one, it runs.
+    // It names the app as the session's flow did, so it runs as it is, and saved as a file.
+    assert!(flow.contains("app: app\n") && !flow.contains("app.exe"), "{flow}");
     let (err, out, _) = c.tool("run_flow", json!({ "yaml": flow })).await;
-    assert!(err && out.contains("save the flow as a file"), "{out}");
-    std::fs::write(dir.path().join("recorded.yaml"), &flow).unwrap();
-    let (err, out, _) = c.tool("run_flow", json!({ "path": "recorded.yaml" })).await;
     assert!(!err, "the recorded flow runs from a fresh start: {out}");
     assert!(out.contains("1 passed, 0 failed") && out.contains("session was stopped first"), "{out}");
+    std::fs::write(dir.path().join("recorded.yaml"), &flow).unwrap();
+    let (err, out, _) = c.tool("run_flow", json!({ "path": "recorded.yaml" })).await;
+    assert!(!err && out.contains("1 passed, 0 failed"), "{out}");
 
     let (err, out, _) = c.tool("tree", json!({})).await;
     assert!(err && out.contains("start_app"), "the session ended with the run: {out}");

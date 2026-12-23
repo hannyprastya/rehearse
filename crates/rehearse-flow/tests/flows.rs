@@ -418,6 +418,25 @@ fn a_flow_names_a_workspace_app() {
 }
 
 #[test]
+fn a_flow_is_written_with_the_names_it_was_read_with() {
+    let ws = rehearse_flow::Workspace::from_yaml("apps:\n  till: { windows: till.exe }\n").unwrap();
+    let again = |yaml: &str| Flow::from_yaml_in(yaml, &ws).unwrap().to_yaml().unwrap();
+    let one = again("name: x\napp: till\nsteps:\n  - wait: 1ms\n");
+    assert!(one.contains("app: till\n") && !one.contains("till.exe"), "{one}");
+    assert_eq!(again(&one), one, "and read again, it is the same flow");
+    let several =
+        again("name: x\napps: { manager: till, back: { windows: b.exe } }\nsteps:\n  - { on: back, tap: { id: a } }\n");
+    assert!(several.contains("manager: till\n") && several.contains("windows: b.exe"), "{several}");
+    // An app written out stays so, and so does one changed since it was read.
+    let written = again("name: x\napp: { windows: till.exe }\nsteps:\n  - wait: 1ms\n");
+    assert!(written.contains("windows: till.exe"), "{written}");
+    let mut changed = Flow::from_yaml_in("name: x\napp: till\nsteps:\n  - wait: 1ms\n", &ws).unwrap();
+    changed.app.as_mut().unwrap().keep_state = true;
+    let changed = changed.to_yaml().unwrap();
+    assert!(changed.contains("keepState: true") && changed.contains("windows: till.exe"), "{changed}");
+}
+
+#[test]
 fn a_flow_that_names_a_workspace_app_says_where_too() {
     let ws = rehearse_flow::Workspace::from_yaml("apps: { till: { windows: till.exe } }").unwrap();
     let read = |yaml: &str| Flow::from_yaml_in(yaml, &ws).unwrap_err().to_string();

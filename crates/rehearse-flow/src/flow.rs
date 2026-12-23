@@ -383,6 +383,10 @@ pub struct FlowOf<A> {
     pub steps: Vec<Step>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub teardown: Vec<Step>,
+    /// The apps the file only names, by their name in the flow: the workspace's name for each, and its
+    /// block as it was then. [`Flow::to_yaml`] writes the name again.
+    #[serde(skip)]
+    named: BTreeMap<String, (String, AppSpec)>,
 }
 
 /// An app in a flow's file: its block, or the name of one in the workspace's `apps:`.
@@ -413,20 +417,28 @@ impl<'de> Deserialize<'de> for AppAsWritten {
 impl FlowOf<AppAsWritten> {
     /// The flow, with the workspace's own app in place of each name.
     fn with_apps_of(self, ws: &crate::Workspace) -> Result<Flow, FlowError> {
-        let app = |a: AppAsWritten| match a {
+        let mut named = BTreeMap::new();
+        let mut app = |in_flow: &str, a: AppAsWritten| match a {
             AppAsWritten::Block(spec) => Ok(*spec),
-            AppAsWritten::Named(name) => ws.apps.get(&name).cloned().ok_or_else(|| {
-                let known: Vec<&str> = ws.apps.keys().map(String::as_str).collect();
-                FlowError::new(if known.is_empty() {
-                    format!("app `{name}` names a workspace app, and rehearse.yaml has no `apps:`")
-                } else {
-                    format!("app `{name}` is not in rehearse.yaml's `apps:`, which has: {}", known.join(", "))
-                })
-            }),
+            AppAsWritten::Named(name) => {
+                let spec = ws.apps.get(&name).cloned().ok_or_else(|| {
+                    let known: Vec<&str> = ws.apps.keys().map(String::as_str).collect();
+                    FlowError::new(if known.is_empty() {
+                        format!("app `{name}` names a workspace app, and rehearse.yaml has no `apps:`")
+                    } else {
+                        format!("app `{name}` is not in rehearse.yaml's `apps:`, which has: {}", known.join(", "))
+                    })
+                })?;
+                named.insert(in_flow.to_string(), (name, spec.clone()));
+                Ok(spec)
+            }
         };
         Ok(Flow {
-            app: self.app.map(app).transpose()?,
-            apps: self.apps.into_iter().map(|(name, a)| Ok((name, app(a)?))).collect::<Result<_, FlowError>>()?,
+            app: self.app.map(|a| app(SINGLE_APP, a)).transpose()?,
+            apps: (self.apps.into_iter())
+                .map(|(name, a)| app(&name, a).map(|spec| (name, spec)))
+                .collect::<Result<_, FlowError>>()?,
+            named,
             name: self.name,
             tags: self.tags,
             properties: self.properties,
@@ -483,9 +495,21 @@ impl Flow {
         Ok(self)
     }
 
-    /// The flow as YAML.
+    /// The flow as YAML. An app its file named from the workspace is named again; one changed since is
+    /// written out.
     pub fn to_yaml(&self) -> Result<String, FlowError> {
-        serde_yaml_ng::to_string(self).map_err(|e| FlowError::new(e.to_string()))
+        let written = |e: serde_yaml_ng::Error| FlowError::new(e.to_string());
+        let mut flow = serde_yaml_ng::to_value(self).map_err(written)?;
+        for (in_flow, (name, spec)) in &self.named {
+            let (now, place) = match &self.app {
+                Some(app) => (Some(app), flow.get_mut("app")),
+                None => (self.apps.get(in_flow), flow.get_mut("apps").and_then(|apps| apps.get_mut(in_flow))),
+            };
+            if let (true, Some(place)) = (now == Some(spec), place) {
+                *place = Value::String(name.clone());
+            }
+        }
+        serde_yaml_ng::to_string(&flow).map_err(written)
     }
 
     /// The flow's apps by name: `app:` is named `app`.

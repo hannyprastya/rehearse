@@ -76,7 +76,7 @@ pub(crate) fn list() -> Value {
           "inputSchema": schema(json!({
               "path": { "type": "string", "description": "A flow file or a folder of them, relative to the workspace. Default: the workspace's flows." },
               "plan": { "type": "string", "description": "One of rehearse.yaml's `plans:`, in place of `path`: its flows, with its variables, platform and devices, as `rehearse test --plan` runs it." },
-              "yaml": { "type": "string", "description": "A flow as YAML, its `app` naming one of rehearse.yaml's `apps:`. One that writes its app out, as `steps_so_far` gives it, is saved as a file and run by `path`." },
+              "yaml": { "type": "string", "description": "A flow as YAML, its `app` naming one of rehearse.yaml's `apps:`. One that writes its app out is saved as a file and run by `path`." },
               "tags": { "type": "array", "items": { "type": "string" } },
               "platform": { "type": "string", "enum": ["windows", "macos", "linux", "android", "ios", "web"] }
           }), &[]) },
