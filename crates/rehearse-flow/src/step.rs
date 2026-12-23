@@ -268,6 +268,11 @@ impl Step {
                 }
                 _ => {
                     if let Some((first, _)) = &verb {
+                        if [first.as_str(), &key] == ["flow", "vars"] || [first.as_str(), &key] == ["vars", "flow"] {
+                            return Err("`vars` goes inside `flow`, not beside it: \
+                                        `flow: { file: shared/sign-in.yaml, vars: { pin: \"0000\" } }`"
+                                .into());
+                        }
                         return Err(format!(
                             "a step has one verb, and this one has `{first}` and `{key}`. Beside the verb go only: {}",
                             Step::MODIFIERS.join(", ")

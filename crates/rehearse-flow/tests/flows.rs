@@ -145,6 +145,17 @@ fn a_step_has_one_verb() {
 }
 
 #[test]
+fn vars_beside_flow_are_told_where_they_go() {
+    for step in ["{ flow: s.yaml, vars: { pin: \"0\" } }", "{ vars: { pin: \"0\" }, flow: s.yaml }"] {
+        let e = one_step(step);
+        assert!(e.contains("`vars` goes inside `flow`, not beside it: `flow: { file: "), "{e}");
+    }
+    // The form it gives is one a flow takes.
+    let e = one_step("vars: { pin: \"0\" }");
+    assert!(e.contains("`vars` is not a step"), "{e}");
+}
+
+#[test]
 fn a_step_without_a_verb() {
     let e = one_step("{ timeout: 2s }");
     assert!(e.contains("no verb"), "{e}");
