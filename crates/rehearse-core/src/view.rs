@@ -72,6 +72,14 @@ impl Refs {
         r
     }
 
+    /// Lets go of every name given to an app's elements, as it starts again: it numbers its nodes
+    /// from the beginning then, and an old number would pass for the same element. The names
+    /// themselves are not given again.
+    pub fn forget(&mut self, app: &str) {
+        self.by_name.retain(|_, n| n.app != app);
+        self.by_element.retain(|(a, _), _| a != app);
+    }
+
     /// The element a ref names in this app's tree, if it is still there.
     pub fn find<'t>(&self, app: &str, r: &str, tree: &'t Tree) -> Result<Option<&'t Element>, RefError> {
         let named = self.by_name.get(r).ok_or(RefError::Unknown)?;
@@ -432,6 +440,18 @@ mod tests {
         let mut changed = tree();
         changed.elements[1].role = Some("text".into());
         assert!(refs.find("app", "e1", &changed).unwrap().is_none(), "node 2 is now something else");
+    }
+
+    #[test]
+    fn an_app_that_starts_again_takes_its_refs_with_it_and_no_other_apps() {
+        let mut refs = Refs::default();
+        render("app", &tree(), &mut refs, None, None);
+        render("other", &tree(), &mut refs, None, None);
+        refs.forget("app");
+        assert_eq!(refs.find("app", "e1", &tree()), Err(RefError::Unknown));
+        assert!(refs.find("other", "e5", &tree()).unwrap().is_some());
+        let again = render("app", &tree(), &mut refs, None, None);
+        assert_eq!(again[0], "e9 button \"Sign in\" id=signIn", "the numbers go on");
     }
 
     #[test]

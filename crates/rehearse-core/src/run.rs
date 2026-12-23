@@ -609,6 +609,7 @@ impl FlowRun<'_> {
             locale: self.opts.locale.clone(),
         };
         self.engine.hub.forget(name).await;
+        self.refs.forget(name);
         let running = device
             .launch(spec, &launch)
             .await

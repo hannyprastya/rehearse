@@ -2434,3 +2434,28 @@ async fn a_scroll_that_cannot_look_says_why_rather_than_scroll_on() {
     let acts = r.drivers.lock().unwrap()["app"].actions();
     assert!(!acts.iter().any(|a| matches!(a, Action::Scroll { .. })), "{acts:?}");
 }
+
+#[tokio::test]
+async fn a_ref_from_before_the_app_started_again_is_stale() {
+    let r = rig();
+    let s = r
+        .engine
+        .start_session(session_source(&flow("  - wait: 1ms\n")), options(), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let named = |lines: Vec<String>, what: &str| {
+        let line = lines.into_iter().find(|l| l.contains(what)).unwrap();
+        line.split_whitespace().next().unwrap().to_string()
+    };
+    // Named by its role alone, as an element with no id is: only the start tells the two apart.
+    let before = named(s.tree(None).await.unwrap(), "Remember me");
+    assert_eq!(s.step(step("launch:")).await.unwrap().status, StepStatus::Passed);
+
+    let tapped = s.step(step(&format!("tap: {{ ref: {before} }}"))).await.unwrap();
+    assert_eq!(tapped.failure.expect("the ref is from before").code, ErrorCode::StaleRef);
+    let after = named(s.tree(None).await.unwrap(), "Remember me");
+    let number = |r: &str| r[1..].parse::<u32>().unwrap();
+    assert!(number(&after) > number(&before), "{before}, then {after}: a name is never given twice");
+    assert_eq!(s.step(step(&format!("tap: {{ ref: {after} }}"))).await.unwrap().status, StepStatus::Passed);
+    s.stop().await;
+}
