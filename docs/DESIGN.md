@@ -848,12 +848,13 @@ schema/                       # the flow, steps-file and workspace JSON Schemas
 examples/                     # a shop (till and server) and a team (two apps and server), with their flows
 docs/
 xtask/                        # cargo xtask check, deps, driver
-.github/workflows/ci.yml      # what a change must pass, on each OS and an Android emulator
+.github/workflows/ci.yml      # what a change must pass, on Linux, Windows and an Android emulator
 deny.toml                     # which licences and sources dependencies may have
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) lists the crates, what each may depend on, and how to add a step, a platform, a driver, a client or a report.
 
 - **Tests.** The core is tested against a fake driver and a fake device, with no app. The protocol's messages are shared vectors that the Rust crates and the Dart driver both run. The driver's parts (its reading of the tree, its input, the protocol, the offline gates) have unit tests under `flutter test`; the driver as a whole is tested by running Rehearse's flows against a real build of its example app (`packages/flutter_driver/example`), on this desktop and, with one attached, an Android device, since `flutter test`'s fake clock and mocked HTTP can't hold the driver's socket. `cargo xtask driver` does both. `cargo xtask examples` builds the two example products (`examples/`) and runs their flows, the till on this desktop and the team apps on an attached Android device. Sessions and the MCP server are tested the same two ways: against the fakes, through a real pipe and a scripted MCP client; and against the example app, from a shell and over MCP.
-- **CI.** Every pull request runs `cargo xtask check` on Linux, Windows and macOS; `cargo deny` for known faults and licences that don't sit with AGPL-3.0 and MPL-2.0; the driver and the example's flows on each desktop (Linux under `xvfb`); and the Android flows on an emulator. Actions are pinned to a commit. Flows from a fork's pull request run with no secrets, as any code from a fork must.
+- **CI.** Every pull request runs `cargo xtask check` on Linux and Windows; `cargo deny` for known faults and licences that don't sit with AGPL-3.0 and MPL-2.0; the driver and the example's flows on both (Linux under `xvfb`); and the Android flows on an emulator. CI has no Mac: `cargo xtask check` and `cargo xtask driver` are run on one by hand, for macOS and iOS. Actions are pinned to a commit. Flows from a fork's pull request run with no secrets, as any code from a fork must.
+- **Releases.** A tag `vX.Y.Z` builds the Windows and Linux binaries on GitHub into a draft release, and publishes the driver on pub.dev. `scripts/release-macos.sh`, on a Mac, adds the macOS binaries and publishes the release.
 - **Versions.** The driver and the binary release together, and `hello` refuses a protocol version the runner doesn't speak, naming both.

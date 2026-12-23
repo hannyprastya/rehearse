@@ -255,7 +255,7 @@ What it costs: with the driver inside, Rehearse tests a test build. A release bu
 
 On Linux, only Flutter apps for now: an outside driver there comes later.
 
-`cargo xtask driver` runs the example's flows end to end on this desktop (Windows, Linux or macOS), in headless Chrome, on an Android emulator (API 35), and on a Mac's booted iOS simulator; CI does the same for every change, all but iOS.
+`cargo xtask driver` runs the example's flows end to end on this desktop (Windows, Linux or macOS), in headless Chrome, on an Android emulator (API 35), and on a Mac's booted iOS simulator; CI does the same for every change, all but macOS and iOS.
 
 ## Learn more
 
