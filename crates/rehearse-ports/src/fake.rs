@@ -37,6 +37,10 @@ pub trait FakeApp: Send + std::fmt::Debug {
         Vec::new()
     }
     fn set_network(&mut self, _online: bool) {}
+    /// A driver waits for the screen to be still: whether it gets there.
+    fn comes_to_rest(&mut self) -> bool {
+        true
+    }
 }
 
 /// The contract app. A sign-in screen (a PIN field, a sign-in button, a
@@ -489,6 +493,10 @@ impl Driver for FakeDriver {
     async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
         self.check().await?;
         if lock(&self.faults).never_settles {
+            tokio::time::sleep(budget).await;
+            return Ok(false);
+        }
+        if !lock(&self.app).comes_to_rest() {
             tokio::time::sleep(budget).await;
             return Ok(false);
         }

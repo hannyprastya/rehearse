@@ -206,11 +206,51 @@ final class Server {
             } else {
                 XCUIDevice.shared.location = nil
             }
+        case "still":
+            res["still"] = still(quiet: try num(req, "quiet") / 1000, timeout: try num(req, "timeout") / 1000)
         case "screenshot":
             res["png"] = XCUIScreen.main.screenshot().pngRepresentation.base64EncodedString()
         default:
             throw Failure(message: "no op \(op)")
         }
+    }
+
+    /// Whether the screen stops moving within `timeout` seconds: nothing on it changed for `quiet`.
+    /// XCUITest waits for SpringBoard alone before a touch, not for the app or a sheet over it.
+    private func still(quiet: TimeInterval, timeout: TimeInterval) -> Bool {
+        let end = Date(timeIntervalSinceNow: timeout)
+        var last = look()
+        var since = Date()
+        while Date().timeIntervalSince(since) < quiet {
+            if Date() >= end { return false }
+            Thread.sleep(forTimeInterval: 0.05)
+            let taken = Date()
+            let now = look()
+            if moved(from: last, to: now) { since = taken }
+            last = now
+        }
+        return true
+    }
+
+    /// The screen, small and grey: enough to see something move.
+    private func look() -> [UInt8] {
+        let (width, height) = (160, 320)
+        var grey = [UInt8](repeating: 0, count: width * height)
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return grey }
+        grey.withUnsafeMutableBytes { bytes in
+            let context = CGContext(
+                data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return grey
+    }
+
+    /// Whether more of the screen changed than a cursor that blinks, a clock or a small spinner does.
+    private func moved(from a: [UInt8], to b: [UInt8]) -> Bool {
+        var changed = 0
+        for i in 0..<min(a.count, b.count) where abs(Int(a[i]) - Int(b[i])) > 8 { changed += 1 }
+        return changed * 500 > a.count
     }
 
     /// A point on the screen, from pixels.

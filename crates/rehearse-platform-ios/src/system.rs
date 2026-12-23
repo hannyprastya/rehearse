@@ -5,9 +5,9 @@
 //!
 //! The tree is that of the apps this simulator started that are in front,
 //! then SpringBoard's, which holds the system's alerts and the home screen.
-//! It answers the same calls as an app's driver, with fewer abilities: no
-//! settling (the core polls its tree instead), and keys only those a
-//! simulator's keyboard has.
+//! It answers the same calls as an app's driver, with fewer keys: only those
+//! a simulator's keyboard has. XCUITest doesn't say when the screen has
+//! stopped moving, so to settle the runner compares pictures of it.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -37,6 +37,9 @@ pub(crate) struct SystemDriver {
     events: broadcast::Sender<DriverEvent>,
 }
 
+/// How long the screen must stay still to count as settled, in milliseconds: as on Android.
+const QUIET: u64 = 300;
+
 fn failed(e: String) -> DriverError {
     DriverError::new(ErrorCode::Internal, e)
 }
@@ -55,7 +58,7 @@ impl SystemDriver {
             platform: "ios".into(),
             locale: None,
             screen: Size { width, height, scale: get("scale").unwrap_or(1.0) },
-            abilities: vec![Ability::Tree, Ability::Act, Ability::Screenshot],
+            abilities: vec![Ability::Tree, Ability::Act, Ability::Settle, Ability::Screenshot],
             actions: ["tap", "doubleTap", "longPress", "setText", "type", "erase", "scroll", "swipe", "key"]
                 .map(String::from)
                 .to_vec(),
@@ -141,8 +144,9 @@ impl Driver for SystemDriver {
         }
     }
 
-    async fn settle(&self, _budget: Duration) -> Result<bool, DriverError> {
-        Ok(true)
+    async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
+        let v = self.call("still", json!({ "quiet": QUIET, "timeout": budget.as_millis() as u64 })).await?;
+        Ok(v.get("still").and_then(Value::as_bool).unwrap_or(true))
     }
 
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {

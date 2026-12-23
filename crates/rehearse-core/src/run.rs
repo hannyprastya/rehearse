@@ -67,6 +67,8 @@ pub(crate) struct FlowRun<'r> {
     pub step_logs: Vec<String>,
     /// An uncaught error in an app during the step now running.
     pub app_error: Option<String>,
+    /// What the step under way touched was on a screen that didn't come to rest.
+    pub moving: bool,
     /// Ports of this machine opened to each device, to close at the end.
     pub opened: Vec<(Arc<dyn Device>, Vec<u16>)>,
     /// Variables a client keeps as secrets, beside the workspace's `secrets:`.
@@ -246,6 +248,7 @@ impl<'r> FlowRun<'r> {
             pending: Vec::new(),
             step_logs: Vec::new(),
             app_error: None,
+            moving: false,
             refs: crate::view::Refs::default(),
             captured: Vec::new(),
             calling: Vec::new(),

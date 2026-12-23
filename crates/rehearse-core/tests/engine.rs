@@ -2531,3 +2531,76 @@ async fn an_app_its_permissions_left_running_is_hardly_waited_for() {
     let c = run(&r, &flow("  - stop:\n  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
     assert!(c.failure_message().contains("was stopped by a `stop` step"), "{}", c.failure_message());
 }
+
+/// A sheet that comes in some looks after the flow starts, and takes no touch until it is still. The
+/// tree has it where it was at that look, as an outside driver's has.
+#[derive(Debug, Default)]
+struct Sheet {
+    looks: std::sync::atomic::AtomicUsize,
+    /// It never stops moving, once it is there.
+    restless: bool,
+    still: bool,
+    chosen: bool,
+}
+
+impl Sheet {
+    /// The look at which the sheet begins to come in.
+    const COMES_AT: usize = 3;
+
+    fn came(&self) -> bool {
+        self.looks.load(std::sync::atomic::Ordering::SeqCst) >= Self::COMES_AT
+    }
+}
+
+impl FakeApp for Sheet {
+    fn tree(&self) -> Vec<Element> {
+        self.looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if !self.came() {
+            return Vec::new();
+        }
+        let y = if self.still { 100.0 } else { 500.0 };
+        vec![Element {
+            node: NodeId(1),
+            id: Some(if self.chosen { "chosen" } else { "photo" }.into()),
+            role: Some("image".into()),
+            rect: rehearse_protocol::Rect { x: 0.0, y, width: 100.0, height: 100.0 },
+            actions: vec!["tap".into()],
+            ..Default::default()
+        }]
+    }
+
+    fn act(&mut self, _: &Action) -> Result<(), DriverError> {
+        self.chosen |= self.still;
+        Ok(())
+    }
+
+    fn comes_to_rest(&mut self) -> bool {
+        self.still = self.came() && !self.restless;
+        self.still || !self.came()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_had_to_be_waited_for_outside_the_app_is_touched_once_the_screen_is_still() {
+    let sheet = |restless| {
+        let hub = FakeHub::new();
+        let system = FakeDriver::new(Sheet { restless, ..Sheet::default() });
+        let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+        let device = Arc::new(
+            FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))).with_system(system),
+        );
+        Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers }
+    };
+    let yaml = flow("  - system: { tap: { id: photo } }\n  - system: { see: { id: chosen } }\n");
+    let moving = |c: &Collect| {
+        c.events().into_iter().any(|e| matches!(e, Event::StepFinished { step, unsettled: true, .. } if step == [1]))
+    };
+    let c = run(&sheet(false), &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(!moving(&c));
+
+    // One that never is still is touched all the same, and the step says so.
+    let c = run(&sheet(true), &flow("  - system: { tap: { id: photo } }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(moving(&c), "the step says that the screen was still moving");
+}

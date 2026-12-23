@@ -34,7 +34,7 @@ async fn touch(
     }
     let timeout = run.timeout(step);
     let el = run
-        .act_on(&app, sel, timeout, |el| match point {
+        .act_on(&app, step, sel, timeout, |el| match point {
             None => action(Some(el.node), None),
             Some(p) => action(None, at(p, el.rect)),
         })
@@ -82,7 +82,7 @@ pub(super) async fn swipe(run: &mut FlowRun<'_>, step: &Step, a: &Swipe) -> Step
             if let Some(sel) = &a.from {
                 let timeout = run.timeout(step);
                 let el = run
-                    .act_on(&app, sel, timeout, |el| {
+                    .act_on(&app, step, sel, timeout, |el| {
                         let (from, to) = swipe_points(dir, Some(el.rect.center()), size.width, size.height);
                         Action::Swipe { node: Some(el.node), from, to, duration_ms }
                     })
@@ -121,6 +121,7 @@ fn signature(t: &rehearse_protocol::Tree) -> Vec<(u64, i64, i64, bool)> {
 async fn scroll_once(
     run: &mut FlowRun<'_>,
     app: &str,
+    step: &Step,
     a: &Scroll,
     area: &mut Option<NodeId>,
     timeout: Duration,
@@ -135,7 +136,7 @@ async fn scroll_once(
             done => return done,
         }
     }
-    *area = Some(run.act_on(app, &a.area, timeout, |e| action(Some(e.node))).await?.node);
+    *area = Some(run.act_on(app, step, &a.area, timeout, |e| action(Some(e.node))).await?.node);
     Ok(())
 }
 
@@ -144,7 +145,7 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
     let timeout = run.timeout(step);
     let mut area = None;
     let Some(until) = &a.until else {
-        scroll_once(run, &app, a, &mut area, timeout).await?;
+        scroll_once(run, &app, step, a, &mut area, timeout).await?;
         return Ok(Done::default());
     };
     if !a.area.is_empty() {
@@ -191,7 +192,7 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
             });
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        scroll_once(run, &app, a, &mut area, left).await?;
+        scroll_once(run, &app, step, a, &mut area, left).await?;
         let d = run.driver(&app)?;
         let budget = run.opts.workspace.timeouts.settle.0;
         let _ = run.call(&app, budget + CALL_LIMIT, d.settle(budget)).await?;

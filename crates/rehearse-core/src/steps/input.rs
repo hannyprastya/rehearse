@@ -9,7 +9,9 @@ pub(super) async fn set_text(run: &mut FlowRun<'_>, step: &Step, a: &SetText) ->
     let app = run.app_name(step)?;
     let text = run.resolve(&a.to)?;
     let timeout = run.timeout(step);
-    let el = run.act_on(&app, &a.selector, timeout, |el| Action::SetText { node: el.node, text: text.clone() }).await?;
+    let el = run
+        .act_on(&app, step, &a.selector, timeout, |el| Action::SetText { node: el.node, text: text.clone() })
+        .await?;
     Ok(Done { element: Some(run.describe(&el)), ..Done::default() })
 }
 
