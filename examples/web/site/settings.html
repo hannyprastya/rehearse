@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Settings</title></head>
+<head><meta charset="utf-8"><title>Settings</title>
+  <!-- Scrolling glides here, as many sites have it. -->
+  <style>html { scroll-behavior: smooth }</style>
+</head>
 <body>
   <h1 data-i18n="settings.title">Settings</h1>
 
@@ -36,6 +39,12 @@
   <iframe id="away" title="Payment" width="320" height="140"></iframe>
   <secret-box></secret-box>
 
+  <!-- Far down the page. -->
+  <div style="height: 4000px"></div>
+  <button id="farewell" data-testid="farewell">Sign out everywhere</button>
+  <p data-testid="farewellSaid">Signed in on two devices</p>
+  <div style="height: 900px"></div>
+
   <script>
     const chosen = document.querySelector('[data-testid=chosen]');
     document.getElementById('language').addEventListener('change', (e) => {
@@ -45,6 +54,10 @@
     document.getElementById('note').addEventListener('paste', (e) => {
       const text = e.clipboardData.getData('text/plain');
       document.querySelector('[data-testid=pasted]').textContent = 'Pasted ' + text.length + ' characters';
+    });
+
+    document.getElementById('farewell').addEventListener('click', () => {
+      document.querySelector('[data-testid=farewellSaid]').textContent = 'Signed out everywhere';
     });
 
     class HelpTip extends HTMLElement {

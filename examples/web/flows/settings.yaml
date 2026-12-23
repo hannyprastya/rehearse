@@ -43,3 +43,6 @@ steps:
   # A closed shadow root: closed to the page's own scripts, not to the browser's.
   - tap: { text: Reveal }
   - see: { id: revealed, text: Revealed }
+  # Far down a page whose scrolling glides: tapped where it is, not where it passes by.
+  - tap: { text: Sign out everywhere, role: button }
+  - see: { id: farewellSaid, text: Signed out everywhere }
