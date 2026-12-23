@@ -348,20 +348,17 @@ final class Surface {
       final ratio = seen.view.flutterView.devicePixelRatio;
       _Spot spot(Offset at) => _Spot(at / ratio, seen.view.flutterView.viewId);
       final drawn = _drawnBy(seen);
-      // What a list has scrolled half away shows only in part.
-      final inList = shown.intersect(drawn.clip);
-      final area = inList.isEmpty ? shown : inList;
-      final centre = spot(area.center);
+      final centre = spot(shown.center);
       final cover = _coverAt(seen, drawn, centre);
       if (cover == null) return centre;
       if (look == 0 && await _centreInList(drawn)) continue;
-      final free = _freePoint(seen, drawn, area, spot);
+      final free = _freePoint(seen, drawn, shown, spot);
       final late = _clock() - started >= uncovered;
       if (free == null && !late) {
         await _wait(const Duration(milliseconds: 100));
         continue;
       }
-      final name = _named(_nameable(cover, seen, area.center));
+      final name = _named(_nameable(cover, seen, shown.center));
       if (free == null) {
         throw DriverException(
           p.ErrorCodes.noMatch,
@@ -514,22 +511,22 @@ final class Surface {
   /// What draws [seen]: the render object its semantics come from, or those that take its place on
   /// the screen, the likeliest first. None for a link inside a text, which has no render object of
   /// its own.
-  _Drawn _drawnBy(Seen seen) {
+  List<RenderObject> _drawnBy(Seen seen) {
     final screen = Offset.zero & seen.view.flutterView.physicalSize;
     final place = _rect(seen);
-    final whole = <(RenderObject, ui.Rect)>[];
-    final inPart = <(RenderObject, ui.Rect)>[];
+    final whole = <RenderObject>[];
+    final inPart = <RenderObject>[];
     void visit(RenderObject object, Matrix4 transform, ui.Rect clip) {
       if (_byPlace) {
         final bounds = MatrixUtils.transformRect(transform, object.semanticBounds);
         if (_same(bounds, place)) {
-          whole.add((object, clip));
+          whole.add(object);
         } else if (_same(bounds.intersect(clip), place.intersect(clip))) {
           // Its semantics may be cut to what its list lets show.
-          inPart.add((object, clip));
+          inPart.add(object);
         }
       } else if (identical(object.debugSemantics, seen.node)) {
-        whole.add((object, clip));
+        whole.add(object);
         return;
       }
       object.visitChildrenForSemantics((child) {
@@ -553,8 +550,7 @@ final class Surface {
       seen.view.applyPaintTransform(child, transform);
       visit(child, transform, screen);
     }
-    final all = [...whole, ...inPart];
-    return _Drawn([for (final (object, _) in all) object], all.isEmpty ? screen : all.first.$2);
+    return [...whole, ...inPart];
   }
 
   /// Whether two rectangles, in the screen's pixels, are one but for rounding.
@@ -587,14 +583,14 @@ final class Surface {
   /// when [seen] takes it. Null too when that can't be told, or when nothing over it is to blame: a
   /// control that ignores touches, or has nothing at that point, takes none anyway, and is touched
   /// as a person would.
-  static List<RenderObject>? _coverAt(Seen seen, _Drawn drawn, _Spot at) {
-    if (drawn.objects.isEmpty) return null;
-    final ours = drawn.objects.toSet();
+  static List<RenderObject>? _coverAt(Seen seen, List<RenderObject> drawn, _Spot at) {
+    if (drawn.isEmpty) return null;
+    final ours = drawn.toSet();
     final path = _hit(seen.view, at);
     if (path.isEmpty || path.any((o) => _isOrIsIn(o, ours))) return null;
     final onTop = <RenderObject>{for (RenderObject? o = path.first; o != null; o = o.parent) o};
     if (ours.any(onTop.contains)) return null;
-    for (final object in drawn.objects) {
+    for (final object in drawn) {
       // From the element up to where its branch parts from that of what was hit: would the touch
       // reach it, with only that branch there?
       RenderBox? branch;
@@ -618,8 +614,8 @@ final class Surface {
 
   /// Moves the lists an element is in so that it is in their middle. False when it is in none, or
   /// nothing moved.
-  Future<bool> _centreInList(_Drawn drawn) async {
-    final context = _contextOf(drawn.objects.first);
+  Future<bool> _centreInList(List<RenderObject> drawn) async {
+    final context = _contextOf(drawn.first);
     if (context == null) return false;
     final before = [
       for (var s = Scrollable.maybeOf(context); s != null; s = Scrollable.maybeOf(s.context)) (s, s.position.pixels),
@@ -648,7 +644,7 @@ final class Surface {
 
   /// A point of what shows of [seen] that takes the touch itself, the nearest to its centre first:
   /// not on something else it holds, such as a row's own button.
-  _Spot? _freePoint(Seen seen, _Drawn drawn, ui.Rect shown, _Spot Function(Offset) spot) {
+  _Spot? _freePoint(Seen seen, List<RenderObject> drawn, ui.Rect shown, _Spot Function(Offset) spot) {
     final all = read();
     final byNode = {for (final s in all) s.node.id: s};
     final inside = [
@@ -659,7 +655,7 @@ final class Surface {
       for (final x in _across)
         for (final y in _across) Offset(shown.left + shown.width * x, shown.top + shown.height * y),
     ]..sort((a, b) => (a - shown.center).distance.compareTo((b - shown.center).distance));
-    final ours = drawn.objects.toSet();
+    final ours = drawn.toSet();
     for (final at in points) {
       if (inside.any((r) => r.contains(at))) continue;
       if (_hit(seen.view, spot(at)).any((o) => _isOrIsIn(o, ours))) return spot(at);
@@ -690,7 +686,7 @@ final class Surface {
     double size(Seen s) => s.element.rect.width * s.element.rect.height;
     there.sort((a, b) => size(a).compareTo(size(b)));
     for (final s in there) {
-      if (_drawnBy(s).objects.any(hit.contains)) return s;
+      if (_drawnBy(s).any(hit.contains)) return s;
     }
     return null;
   }
@@ -894,11 +890,4 @@ final class _Spot {
   const _Spot(this.offset, this.viewId);
   final Offset offset;
   final int viewId;
-}
-
-/// What draws an element, the likeliest first, and how much of the screen its lists let it show in.
-final class _Drawn {
-  const _Drawn(this.objects, this.clip);
-  final List<RenderObject> objects;
-  final ui.Rect clip;
 }
