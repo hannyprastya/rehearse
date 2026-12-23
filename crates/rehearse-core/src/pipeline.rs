@@ -416,6 +416,12 @@ impl FlowRun<'_> {
         (a.and_then(|a| a.texts.clone()), a.and_then(|a| a.driver.hello().locale.clone()))
     }
 
+    /// An element, described for a person, its secrets masked before its words are cut short: half a
+    /// secret no longer reads as one.
+    pub(crate) fn describe(&self, e: &Element) -> String {
+        select::describe(&crate::view::masked(e, &|s| self.bus.mask_text(s)))
+    }
+
     pub(crate) fn resolve_selector(&self, sel: &Selector) -> Result<Selector, Failure> {
         self.vars.resolve_selector(sel).map_err(|e| fail(ErrorCode::ScriptError, e))
     }
@@ -483,7 +489,7 @@ impl FlowRun<'_> {
                                     "`{}` matches {n} elements: add an `index`, or a relation such as `below`",
                                     sel.describe()
                                 ),
-                                nearest: found.iter().take(5).map(|e| select::describe(e)).collect(),
+                                nearest: found.iter().take(5).map(|e| self.describe(e)).collect(),
                             });
                         }
                     }
@@ -500,7 +506,7 @@ impl FlowRun<'_> {
                             .unwrap_or_default()
                             .iter()
                             .take(3)
-                            .map(|e| select::describe(e))
+                            .map(|e| self.describe(e))
                             .collect(),
                     },
                     _ => Failure {
@@ -521,7 +527,7 @@ impl FlowRun<'_> {
                                 (false, None) => format!("nothing matches `{}` after {waited}", sel.describe()),
                             }
                         },
-                        nearest: select::nearest(&tree, &sel, cx),
+                        nearest: select::nearest(&tree, &sel, cx, &|e| self.describe(e)),
                     },
                 });
             }
@@ -594,7 +600,7 @@ impl FlowRun<'_> {
                     return Err(Failure {
                         code: ErrorCode::CheckFailed,
                         message: format!("`{r}` still shows, after the step's whole timeout"),
-                        nearest: vec![select::describe(&e)],
+                        nearest: vec![self.describe(&e)],
                     });
                 }
                 (Want::None, Some(_)) => self.wait_change(app, deadline).await,

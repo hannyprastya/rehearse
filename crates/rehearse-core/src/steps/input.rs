@@ -4,14 +4,13 @@ use rehearse_protocol::Action;
 
 use crate::pipeline::{Done, StepResult};
 use crate::run::FlowRun;
-use crate::select;
 
 pub(super) async fn set_text(run: &mut FlowRun<'_>, step: &Step, a: &SetText) -> StepResult {
     let app = run.app_name(step)?;
     let text = run.resolve(&a.to)?;
     let timeout = run.timeout(step);
     let el = run.act_on(&app, &a.selector, timeout, |el| Action::SetText { node: el.node, text: text.clone() }).await?;
-    Ok(Done { element: Some(select::describe(&el)), ..Done::default() })
+    Ok(Done { element: Some(run.describe(&el)), ..Done::default() })
 }
 
 pub(super) async fn type_text(run: &mut FlowRun<'_>, step: &Step, a: &Type) -> StepResult {

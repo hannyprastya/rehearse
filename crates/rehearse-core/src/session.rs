@@ -441,12 +441,18 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
         StepStatus::Failed => state.failed = true,
         StepStatus::Skipped => {}
     }
+    // The same words as in the results, where the bus masks them.
+    let failure = outcome.failure.map(|f| Failure {
+        message: run.bus.mask_text(&f.message),
+        nearest: f.nearest.iter().map(|n| run.bus.mask_text(n)).collect(),
+        ..f
+    });
     StepReport {
         step: n,
         status: outcome.status,
         app,
-        element: outcome.element,
-        failure: outcome.failure,
+        element: outcome.element.map(|e| run.bus.mask_text(&e)),
+        failure,
         changes,
         written: kept,
     }

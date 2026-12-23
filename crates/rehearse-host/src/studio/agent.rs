@@ -144,7 +144,7 @@ fn told(
     };
     let how = match &failure {
         None => format!("{status:?}").to_lowercase(),
-        Some(f) => format!("{status:?}: {}: {}", f.code, f.message).to_lowercase(),
+        Some(f) => format!("{}: {}: {}", format!("{status:?}").to_lowercase(), f.code, f.message),
     };
     let shown =
         json!({ "turn": turn, "text": text, "why": why, "status": status, "failure": failure, "written": written });

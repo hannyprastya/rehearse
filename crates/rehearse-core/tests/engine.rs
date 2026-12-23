@@ -932,6 +932,8 @@ async fn a_sessions_secrets_are_masked_for_a_client_and_for_a_model() {
     assert_eq!(vars["pin"], "***");
     assert_eq!(vars["greeting"], "pin is ***");
     s.step(step("setText: { id: pin, to: \"${pin}\" }")).await.unwrap();
+    let missed = s.step(step("tap: { text: \"Pay ${pin}\" }\ntimeout: 10ms")).await.unwrap().failure.unwrap();
+    assert!(missed.message.contains("Pay ***") && !missed.message.contains("4711"), "{}", missed.message);
     let shown = s.for_model(None, vec!["to: 4711".into()]).await.unwrap();
     assert!(!shown.elements.contains("4711") && shown.elements.contains("***"), "{}", shown.elements);
     assert_eq!(shown.texts, ["to: ***"]);
@@ -2458,4 +2460,18 @@ async fn a_ref_from_before_the_app_started_again_is_stale() {
     assert!(number(&after) > number(&before), "{before}, then {after}: a name is never given twice");
     assert_eq!(s.step(step(&format!("tap: {{ ref: {after} }}"))).await.unwrap().status, StepStatus::Passed);
     s.stop().await;
+}
+
+#[tokio::test]
+async fn a_secret_too_long_to_be_told_whole_is_not_told_in_part() {
+    let secret = "correct-horse-battery-staple-and-then-some";
+    let r = rig();
+    let mut o = options();
+    o.workspace.secrets = vec!["pass".into()];
+    let steps =
+        "  - setText: { id: pin, to: \"${pass}\" }\n  - tap: { id: pin }\n  - tap: { id: pim }\n    timeout: 10ms\n";
+    let c = run(&r, &format!("vars: {{ pass: {secret} }}\n{}", flow(steps)), &o).await;
+    let events = serde_json::to_string(&c.events()).unwrap();
+    assert!(events.contains("value=\\\"***"), "the field's element is told, its value masked: {events}");
+    assert!(!events.contains("correct-horse"), "{events}");
 }

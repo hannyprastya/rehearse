@@ -9,7 +9,7 @@ use rehearse_protocol::{Action, Direction as Dir, ErrorCode, NodeId, Point, Rect
 
 use crate::pipeline::{CALL_LIMIT, Done, StepResult, Want};
 use crate::run::{FlowRun, fail};
-use crate::select::{self, MatchCx, Nearest};
+use crate::select::{MatchCx, Nearest};
 
 /// Touches the one element a selector names, or a point of it, or with no selector a point of the
 /// screen: its centre, when none is given.
@@ -39,7 +39,7 @@ async fn touch(
             Some(p) => action(None, at(p, el.rect)),
         })
         .await?;
-    Ok(Done { element: Some(select::describe(&el)), ..Done::default() })
+    Ok(Done { element: Some(run.describe(&el)), ..Done::default() })
 }
 
 pub(super) async fn tap(run: &mut FlowRun<'_>, step: &Step, a: &Tap) -> StepResult {
@@ -86,7 +86,7 @@ pub(super) async fn swipe(run: &mut FlowRun<'_>, step: &Step, a: &Swipe) -> Step
                         .wait_for(&app, sel, Want::One, timeout)
                         .await?
                         .ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
-                    element = Some(select::describe(&el));
+                    element = Some(run.describe(&el));
                     Some(el.rect.center())
                 }
                 None => None,
@@ -154,7 +154,7 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
         area = run.wait_for(&app, &a.area, Want::One, timeout).await?.map(|e| e.node);
     }
     let deadline = Instant::now() + timeout;
-    // As it was written, with its variables in: what a failure names, and what comes near it.
+    // With its variables in, for what comes near it.
     let wanted = run.resolve_selector(until)?;
     let (texts, locale) = run.match_cx(&app);
     let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
@@ -164,13 +164,13 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
     loop {
         // Look once (a zero wait), then scroll.
         match run.wait_for(&app, until, Want::Any, Duration::ZERO).await {
-            Ok(Some(el)) => return Ok(Done { element: Some(select::describe(&el)), ..Done::default() }),
+            Ok(Some(el)) => return Ok(Done { element: Some(run.describe(&el)), ..Done::default() }),
             Ok(None) => {}
             Err(f) if f.code == ErrorCode::NoMatch => {}
             Err(f) => return Err(f),
         }
         let tree = run.tree(&app).await?;
-        nearest.add(&tree, &wanted, cx);
+        nearest.add(&tree, &wanted, cx, &|e| run.describe(e));
         let sig = signature(&tree);
         if last.as_ref() == Some(&sig) {
             still += 1;
@@ -178,7 +178,7 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
                 let way = format!("{:?}", a.direction).to_lowercase();
                 return Err(Failure {
                     code: ErrorCode::NoMatch,
-                    message: format!("scrolled {way} to the end, and `{}` never showed", wanted.describe()),
+                    message: format!("scrolled {way} to the end, and `{}` never showed", until.describe()),
                     nearest: nearest.into_words(),
                 });
             }
@@ -189,7 +189,7 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
         if Instant::now() >= deadline {
             return Err(Failure {
                 code: ErrorCode::NoMatch,
-                message: format!("`{}` did not show within the step's timeout of scrolling", wanted.describe()),
+                message: format!("`{}` did not show within the step's timeout of scrolling", until.describe()),
                 nearest: nearest.into_words(),
             });
         }

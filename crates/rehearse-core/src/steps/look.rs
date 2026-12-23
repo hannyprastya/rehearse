@@ -6,13 +6,12 @@ use rehearse_protocol::ErrorCode;
 use crate::picture::{Picture, compare};
 use crate::pipeline::{CALL_LIMIT, Done, StepResult, Want};
 use crate::run::{FlowRun, fail};
-use crate::select;
 
 pub(super) async fn see(run: &mut FlowRun<'_>, step: &Step, a: &See) -> StepResult {
     let app = run.app_name(step)?;
     let timeout = run.timeout(step);
     let el = run.wait_for(&app, &a.selector, Want::Any, timeout).await?;
-    Ok(Done { element: el.as_ref().map(select::describe), ..Done::default() })
+    Ok(Done { element: el.as_ref().map(|e| run.describe(e)), ..Done::default() })
 }
 
 pub(super) async fn not_see(run: &mut FlowRun<'_>, step: &Step, a: &NotSee) -> StepResult {
@@ -31,7 +30,7 @@ pub(super) async fn read(run: &mut FlowRun<'_>, step: &Step, a: &Read) -> StepRe
         .ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
     let shown = el.shown().unwrap_or_default().to_string();
     run.capture(&a.into, serde_json::Value::String(shown));
-    Ok(Done { element: Some(select::describe(&el)), ..Done::default() })
+    Ok(Done { element: Some(run.describe(&el)), ..Done::default() })
 }
 
 /// The screen as a PNG, or cut to the element `of` finds; and what was found.
@@ -57,7 +56,7 @@ async fn picture_of(
     let Some(el) = found else { return Ok((png, None)) };
     let bad = |e: String| fail(ErrorCode::Internal, format!("cutting the picture to the element: {e}"));
     let cut = Picture::from_png(&png).map_err(bad)?.crop(el.rect).map_err(bad)?.to_png().map_err(bad)?;
-    Ok((cut, Some(select::describe(&el))))
+    Ok((cut, Some(run.describe(&el))))
 }
 
 pub(super) async fn screenshot(run: &mut FlowRun<'_>, step: &Step, a: &Screenshot, path: &[usize]) -> StepResult {

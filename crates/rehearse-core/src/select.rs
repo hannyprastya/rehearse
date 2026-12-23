@@ -280,8 +280,13 @@ pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
 }
 
 /// For a selector that matched nothing: the elements it might have meant,
-/// most likely first, at most three.
-pub fn nearest(tree: &Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<String> {
+/// most likely first, at most three, each in `describe`'s words.
+pub fn nearest(
+    tree: &Tree,
+    sel: &Selector,
+    cx: MatchCx<'_>,
+    describe: &(dyn Fn(&Element) -> String + Send + Sync),
+) -> Vec<String> {
     ranked(tree, sel, cx).into_iter().take(3).map(|(_, e)| describe(e)).collect()
 }
 
@@ -291,7 +296,13 @@ pub(crate) struct Nearest(Vec<(f64, String)>);
 
 impl Nearest {
     /// Counts in what one screen shows.
-    pub(crate) fn add(&mut self, tree: &Tree, sel: &Selector, cx: MatchCx<'_>) {
+    pub(crate) fn add(
+        &mut self,
+        tree: &Tree,
+        sel: &Selector,
+        cx: MatchCx<'_>,
+        describe: &(dyn Fn(&Element) -> String + Send + Sync),
+    ) {
         for (score, e) in ranked(tree, sel, cx).into_iter().filter(|(_, e)| !e.hidden).take(3) {
             let words = describe(e);
             // The same element, or one that reads the same, on an earlier screen.
@@ -465,9 +476,9 @@ mod tests {
     #[test]
     fn nearest_matches_for_a_typo() {
         let t = sign_in();
-        let n = nearest(&t, &sel("{ text: Sign inn }"), MatchCx::default());
+        let n = nearest(&t, &sel("{ text: Sign inn }"), MatchCx::default(), &describe);
         assert_eq!(n.first().map(String::as_str), Some("button \"Sign in\" id=signIn"));
-        let n = nearest(&t, &sel("{ id: sigin }"), MatchCx::default());
+        let n = nearest(&t, &sel("{ id: sigin }"), MatchCx::default(), &describe);
         assert!(n.iter().any(|d| d.contains("id=signIn")), "{n:?}");
     }
 
