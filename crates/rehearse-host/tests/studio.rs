@@ -171,6 +171,7 @@ impl Bench for Desk {
             code: rehearse_protocol::ErrorCode::BadFlow,
             message: e.to_string(),
             nearest: Vec::new(),
+            said: Vec::new(),
         })?;
         let hub = FakeHub::new();
         let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))));

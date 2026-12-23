@@ -178,6 +178,7 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
                     code: ErrorCode::NoMatch,
                     message: format!("scrolled {way} to the end, and `{}` never showed", until.describe()),
                     nearest: nearest.into_words(),
+                    said: Vec::new(),
                 });
             }
         } else {
@@ -189,6 +190,7 @@ pub(super) async fn scroll(run: &mut FlowRun<'_>, step: &Step, a: &Scroll) -> St
                 code: ErrorCode::NoMatch,
                 message: format!("`{}` did not show within the step's timeout of scrolling", until.describe()),
                 nearest: nearest.into_words(),
+                said: Vec::new(),
             });
         }
         let left = deadline.saturating_duration_since(Instant::now());

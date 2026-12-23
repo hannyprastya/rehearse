@@ -263,7 +263,7 @@ struct WebRunning {
     /// The page that opened the app, with the run's token in it: removed when it stops, kept profile or not.
     opening: Option<PathBuf>,
     /// For a page with its own driver: the browser's connection, kept while the page runs.
-    _inside: Option<Arc<Inside>>,
+    inside: Option<Arc<Inside>>,
 }
 
 #[async_trait]
@@ -302,6 +302,20 @@ impl Running for WebRunning {
         // Read all the same, so its pipe never fills.
         let _ = self.browser.take_output();
         Vec::new()
+    }
+
+    /// What the browser printed, how far the page came, and what it wrote to its console.
+    async fn last_words(&self) -> Vec<String> {
+        let mut said: Vec<String> =
+            self.browser.take_output().into_iter().map(|l| format!("the browser printed: {l}")).collect();
+        let Some(devtools) = self.inside.as_ref().and_then(|i| crate::lock(&i.devtools).take()) else { return said };
+        let limit = std::time::Duration::from_secs(4);
+        match tokio::time::timeout(limit, crate::cdp::Cdp::attach(devtools, limit)).await {
+            Ok(Ok(cdp)) => said.extend(crate::browser::how_far(&cdp).await),
+            Ok(Err(e)) => said.push(format!("the browser: {e}")),
+            Err(_) => said.push(format!("the browser does not answer within {}s", limit.as_secs())),
+        }
+        said
     }
 
     fn driver(&self) -> Option<Arc<dyn rehearse_ports::Driver>> {
@@ -445,7 +459,7 @@ impl Device for Web {
             profile: (!app.keep_state).then_some(profile.clone()),
             driver: None,
             opening: (!outside).then(|| profile.join(OPENING)),
-            _inside: inside,
+            inside,
         };
         if let Some(devtools) = devtools {
             let connected = async {

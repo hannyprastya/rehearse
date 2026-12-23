@@ -50,6 +50,8 @@ export interface Failure {
   code: string;
   message: string;
   nearest?: string[];
+  /** For an app that never connected: the last lines it said. */
+  said?: string[];
 }
 
 export interface StepReport {

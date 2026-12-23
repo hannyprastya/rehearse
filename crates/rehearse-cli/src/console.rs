@@ -63,8 +63,8 @@ impl Sink for Console {
                 outln!("{}  {} {:>6} {verb}  {}ms{moving}", self.prefix, mark(*status), num.join("."), duration_ms);
                 if let Some(f) = failure {
                     outln!("{}         {}: {}", self.prefix, f.code, f.message);
-                    for n in &f.nearest {
-                        outln!("{}         nearest: {n}", self.prefix);
+                    for n in f.notes() {
+                        outln!("{}         {n}", self.prefix);
                     }
                 }
             }
@@ -82,6 +82,9 @@ impl Sink for Console {
                 }
                 if let (FlowStatus::Error, Some(f)) = (status, failure) {
                     outln!("{}     {}: {}", self.prefix, f.code, f.message);
+                    for n in f.notes() {
+                        outln!("{}       {n}", self.prefix);
+                    }
                 }
             }
             Event::RunFinished { passed, failed, duration_ms, flaky } => {

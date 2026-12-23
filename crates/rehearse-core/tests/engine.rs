@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{Flow, Workspace};
+use rehearse_ports::Hub;
 use rehearse_ports::events::{ArtifactKind, FlowStatus, StepStatus};
 use rehearse_ports::fake::{ContractApp, FakeApp, FakeDevice, FakeDriver, FakeHub, Faults, fake_hello};
 use rehearse_ports::{DriverError, Event, Sink};
@@ -357,6 +358,43 @@ async fn an_app_that_never_connects_says_what_to_check() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_app_that_never_connects_is_quoted() {
+    let hub = FakeHub::new();
+    let lines =
+        ["first", "", "opened #REHEARSE_TOKEN=$TOKEN", "a", "b", "c", "d", "e\n f", "g", "no such file: x.wasm"];
+    let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| None).printing(&lines));
+    let token = hub.endpoint().token;
+    let r = Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() };
+    let c = run(&r, &flow("  - see: { id: pin }\n"), &options()).await;
+    let m = c.failure_message();
+    assert!(m.starts_with("not_connected") && !m.contains("x.wasm"), "the app's words are not the message: {m}");
+    let said_last = c.events().iter().find_map(|e| match e {
+        Event::FlowFinished { failure: Some(f), .. } => Some(f.said.clone()),
+        _ => None,
+    });
+    let said_last = said_last.unwrap();
+    assert_eq!(said_last.last().unwrap(), "no such file: x.wasm");
+    assert!(said_last.len() == 8 && said_last.contains(&"e f".to_string()), "a line each: {said_last:?}");
+    let said = serde_json::to_string(&c.events()).unwrap();
+    assert!(said.contains("first") && !said.contains(&token), "all of it in the log, but for the token: {said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_secret_address_an_app_said_is_masked_before_it_is_cut() {
+    let hub = FakeHub::new();
+    let lines = ["can't reach https://hooks.example/T0/s3cret?key=1", "nor https://ada:pw@b.example/x?sig=2"];
+    let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| None).printing(&lines));
+    let r = Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() };
+    let mut o = options();
+    o.workspace.secrets = vec!["hook".into()];
+    let vars = "vars: { hook: \"https://hooks.example/T0/s3cret?key=1\" }\n";
+    let c = run(&r, &flow("  - see: { id: pin }\n").replacen("steps:", &format!("{vars}steps:"), 1), &o).await;
+    let said = serde_json::to_string(&c.events()).unwrap();
+    assert!(said.contains("can't reach ***") && said.contains("nor https://…@b.example/x…"), "{said}");
+    assert!(!said.contains("s3cret") && !said.contains("ada:pw") && !said.contains("sig="), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_app_that_exits_before_connecting() {
     let r = rig_with(|_| None);
     let device = r.device.clone();
@@ -561,7 +599,7 @@ async fn app_errors_fail_the_step_when_the_workspace_says_so() {
         }
     });
     let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 1s\n"), &o).await;
-    assert!(c.failure_message().starts_with("app_error: the app threw: Bad state"), "{}", c.failure_message());
+    assert!(c.failure_message().starts_with("app_error: the app threw: \"Bad state"), "{}", c.failure_message());
 }
 
 #[tokio::test]
@@ -2657,4 +2695,30 @@ async fn what_had_to_be_waited_for_outside_the_app_is_touched_once_the_screen_is
     let c = run(&sheet(true), &flow("  - system: { tap: { id: photo } }\n"), &options()).await;
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(moving(&c), "the step says that the screen was still moving");
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_waits_for_a_field_to_take_the_focus() {
+    let unfocused = |n: u32| {
+        rig_with(move |_| {
+            let d = FakeDriver::new(ContractApp::new());
+            d.set_faults(Faults { unfocused: n, ..Faults::default() });
+            Some(d)
+        })
+    };
+    let steps = "  - setText: { id: pin, to: \"12\" }\n  - clipboard: \"34\"\n";
+    for (step, left) in [("paste:", "1234"), ("type: \"5\"", "125"), ("erase: 1", "1")] {
+        let yaml = flow(&format!("{steps}  - {step}\n  - see: {{ id: pin, value: \"{left}\" }}\n"));
+        let c = run(&unfocused(3), &yaml, &options()).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{step}: {}", c.failure_message());
+    }
+    let started = tokio::time::Instant::now();
+    let c = run(&unfocused(u32::MAX), &flow(&format!("{steps}  - paste:\n    timeout: 3s\n")), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    assert!(
+        c.failure_message().starts_with("no_match: no text field has the focus after 3s"),
+        "{}",
+        c.failure_message()
+    );
+    assert!(started.elapsed() >= Duration::from_secs(3), "{:?}", started.elapsed());
 }

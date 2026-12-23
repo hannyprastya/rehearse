@@ -506,15 +506,30 @@ impl AndroidDevice {
         Ok(())
     }
 
-    /// Fails, saying why, when the device can't start an app now.
+    /// Wakes the device and has its lock screen go, or fails, saying why it can't start an app now. One
+    /// started with the screen off, or before the lock screen is gone, connects but draws nothing: its
+    /// steps would act on a screen that never changes.
     async fn check_unlocked(&self) -> Result<(), DeviceError> {
-        // A swipe-only lock screen goes; one with a PIN stays, and is reported.
-        let _ = self.shell("wm dismiss-keyguard").await;
-        let users = self.shell("dumpsys user").await?;
-        let trust = self.shell("dumpsys trust").await.unwrap_or_default();
-        match locked_reason(&users, &trust) {
-            Some(why) => Err(DeviceError(format!("{}: {why}", self.serial))),
-            None => Ok(()),
+        let until = tokio::time::Instant::now() + people::UNLOCKING;
+        loop {
+            // A swipe-only lock screen goes; one with a PIN stays, and is reported.
+            let _ = self.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard").await;
+            let users = self.shell("dumpsys user").await?;
+            let trust = self.shell("dumpsys trust").await.unwrap_or_default();
+            if let Some(why) = locked_reason(&users, &trust) {
+                return Err(DeviceError(format!("{}: {why}", self.serial)));
+            }
+            if !keyguard_showing(&self.shell("dumpsys window").await.unwrap_or_default()) {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() > until {
+                return Err(DeviceError(format!(
+                    "{}: the lock screen is still up after {}s: unlock the device",
+                    self.serial,
+                    people::UNLOCKING.as_secs()
+                )));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 
@@ -827,8 +842,14 @@ impl Device for AndroidDevice {
     async fn enter_pin(&self, pin: &str) -> Result<(), DeviceError> {
         self.show_pin_pad().await?;
         // The lock screen's pad is tapped; the system's prompt over an app has a field, which is typed in.
-        if keyguard_showing(&self.shell("dumpsys window").await?) && self.tap_pin(pin, Duration::from_secs(3)).await? {
-            return Ok(());
+        if keyguard_showing(&self.shell("dumpsys window").await?) {
+            if self.is_the_flows(pin) {
+                // It does open the lock: the step is done once the screen is open, not once the PIN is in.
+                return self.unlock().await;
+            }
+            if self.tap_pin(pin, Duration::from_secs(3)).await? {
+                return Ok(());
+            }
         }
         let typed = input_text(pin).map_err(|e| DeviceError(e.message))?;
         self.shell(&format!("input text {typed}")).await?;

@@ -34,7 +34,7 @@ pub use registry::{SessionFile, alive, find, find_for, index_dir, latest_runs};
 pub use wire::{Answer, Reply, Request};
 
 fn fail(code: ErrorCode, message: impl Into<String>) -> Failure {
-    Failure { code, message: message.into(), nearest: Vec::new() }
+    Failure::new(code, message)
 }
 
 /// How long a host nobody has spoken to stays up.

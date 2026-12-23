@@ -445,6 +445,7 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
     let failure = outcome.failure.map(|f| Failure {
         message: run.bus.mask_text(&f.message),
         nearest: f.nearest.iter().map(|n| run.bus.mask_text(n)).collect(),
+        said: f.said.iter().map(|l| run.bus.mask_text(l)).collect(),
         ..f
     });
     StepReport {
@@ -649,12 +650,10 @@ async fn for_model(run: &mut FlowRun<'_>, app: Option<String>, texts: Vec<String
 
 /// The session's passed steps as a flow, with what it was started from.
 fn recorded_flow(started_from: &Flow, steps: &[Step]) -> Result<String, Failure> {
-    let flow = Flow {
-        name: format!("{} (recorded)", started_from.name),
-        tags: Vec::new(),
-        steps: steps.to_vec(),
-        teardown: Vec::new(),
-        ..started_from.clone()
-    };
+    let mut flow = started_from.clone();
+    flow.name = format!("{} (recorded)", started_from.name);
+    flow.tags = Vec::new();
+    flow.steps = steps.to_vec();
+    flow.teardown = Vec::new();
     flow.to_yaml().map_err(|e| fail(ErrorCode::Internal, e.to_string()))
 }

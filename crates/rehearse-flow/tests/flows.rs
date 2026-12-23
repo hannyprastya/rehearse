@@ -145,6 +145,17 @@ fn a_step_has_one_verb() {
 }
 
 #[test]
+fn vars_beside_flow_are_told_where_they_go() {
+    for step in ["{ flow: s.yaml, vars: { pin: \"0\" } }", "{ vars: { pin: \"0\" }, flow: s.yaml }"] {
+        let e = one_step(step);
+        assert!(e.contains("`vars` goes inside `flow`, not beside it: `flow: { file: "), "{e}");
+    }
+    // The form it gives is one a flow takes.
+    let e = one_step("vars: { pin: \"0\" }");
+    assert!(e.contains("`vars` is not a step"), "{e}");
+}
+
+#[test]
 fn a_step_without_a_verb() {
     let e = one_step("{ timeout: 2s }");
     assert!(e.contains("no verb"), "{e}");
@@ -404,6 +415,25 @@ fn a_flow_names_a_workspace_app() {
     let e =
         Flow::from_yaml_in("name: x\napp: { windows: a.exe }\nsteps:\n  - tapp: {}\n", &ws).unwrap_err().to_string();
     assert!(e.contains("line 4"), "a flow that names nothing keeps its line numbers: {e}");
+}
+
+#[test]
+fn a_flow_is_written_with_the_names_it_was_read_with() {
+    let ws = rehearse_flow::Workspace::from_yaml("apps:\n  till: { windows: till.exe }\n").unwrap();
+    let again = |yaml: &str| Flow::from_yaml_in(yaml, &ws).unwrap().to_yaml().unwrap();
+    let one = again("name: x\napp: till\nsteps:\n  - wait: 1ms\n");
+    assert!(one.contains("app: till\n") && !one.contains("till.exe"), "{one}");
+    assert_eq!(again(&one), one, "and read again, it is the same flow");
+    let several =
+        again("name: x\napps: { manager: till, back: { windows: b.exe } }\nsteps:\n  - { on: back, tap: { id: a } }\n");
+    assert!(several.contains("manager: till\n") && several.contains("windows: b.exe"), "{several}");
+    // An app written out stays so, and so does one changed since it was read.
+    let written = again("name: x\napp: { windows: till.exe }\nsteps:\n  - wait: 1ms\n");
+    assert!(written.contains("windows: till.exe"), "{written}");
+    let mut changed = Flow::from_yaml_in("name: x\napp: till\nsteps:\n  - wait: 1ms\n", &ws).unwrap();
+    changed.app.as_mut().unwrap().keep_state = true;
+    let changed = changed.to_yaml().unwrap();
+    assert!(changed.contains("keepState: true") && changed.contains("windows: till.exe"), "{changed}");
 }
 
 #[test]

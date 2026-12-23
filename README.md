@@ -81,7 +81,7 @@ irm https://github.com/hannyprastya/rehearse/releases/latest/download/install.ps
 
 Each script checks the download against the release's `SHA256SUMS`, installs `rehearse` (to `~/.local/bin` on macOS and Linux, `%LOCALAPPDATA%\Programs\rehearse` on Windows), and updates when run again. Check it with `rehearse --version`. To pin a version or choose another folder, pass `REHEARSE_VERSION` or `REHEARSE_INSTALL` to the shell (`curl -fsSL …/install.sh | REHEARSE_VERSION=1.0.0 sh`, or `$env:REHEARSE_VERSION = '1.0.0'; irm …/install.ps1 | iex`).
 
-To install by hand, download the archive for your machine from [the latest release](https://github.com/hannyprastya/rehearse/releases/latest) (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64), check it against `SHA256SUMS` or `gh attestation verify <file> --repo hannyprastya/rehearse`, unpack it and put `rehearse` on your PATH. Or build it from a clone, with Rust installed:
+To install by hand, download the archive for your machine from [the latest release](https://github.com/hannyprastya/rehearse/releases/latest) (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64), check it against `SHA256SUMS` or `gh attestation verify <file> --repo hannyprastya/rehearse`, unpack it and put `rehearse` on your PATH. The binaries are not signed yet: macOS refuses one a browser downloaded ("cannot be verified") until you run `xattr -d com.apple.quarantine rehearse`, and Windows SmartScreen may warn. Or build it from a clone, with Rust installed:
 
 ```sh
 cargo install --path crates/rehearse-cli
@@ -108,7 +108,7 @@ Give the elements flows need an identifier where the toolkit has one: an `Automa
 ```yaml
 # pubspec.yaml
 dependencies:
-  rehearse_driver: ^1.0.0                      # from pub.dev, the version your `rehearse` is
+  rehearse_driver: ^1.0.1                      # from pub.dev, the version your `rehearse` is
 ```
 
 ```dart
@@ -255,7 +255,7 @@ What it costs: with the driver inside, Rehearse tests a test build. A release bu
 
 On Linux, only Flutter apps for now: an outside driver there comes later.
 
-`cargo xtask driver` runs the example's flows end to end on this desktop (Windows, Linux or macOS), in headless Chrome, on an Android emulator (API 35), and on a Mac's booted iOS simulator; CI does the same for every change, all but iOS.
+`cargo xtask driver` runs the example's flows end to end on this desktop (Windows, Linux or macOS), in headless Chrome, on an Android emulator (API 35), and on a Mac's booted iOS simulator; CI does the same for every change, all but macOS and iOS.
 
 ## Learn more
 

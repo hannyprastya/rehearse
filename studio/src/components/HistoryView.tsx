@@ -347,7 +347,14 @@ export function HistoryView({ client, studio, history, flows, onOpenFlow }: Prop
                   </div>
                   {f.videos?.map((v) => <FlowVideo key={v} client={client} run={full.run} path={v} />)}
                   {f.failure && f.steps.every((s) => s.status !== "failed") && (
-                    <div className="whitespace-pre-wrap text-xs text-rose-600 dark:text-rose-400">{f.failure.message}</div>
+                    <div className="whitespace-pre-wrap text-xs text-rose-600 dark:text-rose-400">
+                      {f.failure.message}
+                      {f.failure.said?.map((l, i) => (
+                        <div key={i} className="mt-1 break-words font-mono">
+                          it said: {l}
+                        </div>
+                      ))}
+                    </div>
                   )}
                   <div className="overflow-hidden rounded-lg border border-border">
                     {f.steps.map((s) => (

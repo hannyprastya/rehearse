@@ -57,8 +57,8 @@ pub(crate) fn render(doc: &RunDoc) -> String {
         if let Some(fl) = &f.failure {
             let tag = if f.status == Some(FlowStatus::Error) { "error" } else { "failure" };
             let mut body = fl.message.clone();
-            for n in &fl.nearest {
-                body.push_str(&format!("\n  nearest: {n}"));
+            for n in fl.notes() {
+                body.push_str(&format!("\n  {n}"));
             }
             s.push_str(&format!(
                 "      <{tag} type=\"{}\" message=\"{}\">{}</{tag}>\n",

@@ -31,7 +31,7 @@ const LOCK_SCREEN: Duration = Duration::from_secs(6);
 const LOCKED_SCREEN: Duration = Duration::from_secs(45);
 /// How long its pad may take to show, and the screen to open once it has its PIN. Waited out only
 /// on a machine too busy to keep up, where a second try over the first would only add to it.
-const UNLOCKING: Duration = Duration::from_secs(25);
+pub(crate) const UNLOCKING: Duration = Duration::from_secs(25);
 /// How long an app may take to be seen again once its person is back in front.
 const SEEN_AGAIN: Duration = Duration::from_secs(30);
 /// The lock screen's keys, by their ids.
@@ -276,6 +276,11 @@ impl AndroidDevice {
 
     pub(crate) fn keep_pin(&self, pin: &str) {
         lock(&self.people).pin = Some(pin.to_string());
+    }
+
+    /// Whether this is the PIN the flow gave the device, which opens its lock.
+    pub(crate) fn is_the_flows(&self, pin: &str) -> bool {
+        lock(&self.people).pin.as_deref() == Some(pin)
     }
 
     pub(crate) fn started_package(&self, package: &str) {

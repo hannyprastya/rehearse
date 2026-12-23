@@ -382,6 +382,8 @@ pub struct Faults {
     pub hung: bool,
     /// Every call takes this long before it answers.
     pub slow: Option<Duration>,
+    /// No field has the focus for this many of the actions that need one.
+    pub unfocused: u32,
 }
 
 /// A driver over a [`FakeApp`], in this process.
@@ -472,6 +474,13 @@ impl Driver for FakeDriver {
         lock(&self.actions).push(action.clone());
         if let Action::SetClipboard { text } = &action {
             *lock(&self.clipboard) = Some(text.clone());
+        }
+        if matches!(action, Action::Type { .. } | Action::Erase { .. } | Action::Paste) {
+            let left = &mut lock(&self.faults).unfocused;
+            if *left > 0 {
+                *left -= 1;
+                return Err(DriverError::new(ErrorCode::NoMatch, "no text field has the focus"));
+            }
         }
         // A paste is the clipboard typed into the focused field.
         let action = match action {
@@ -604,6 +613,8 @@ pub struct FakeDevice {
     permissions_end: Option<Duration>,
     /// The driver of each app it launched.
     launched: Mutex<HashMap<String, Arc<FakeDriver>>>,
+    /// What each app it launches prints as it starts, when a test says.
+    prints: Vec<String>,
 }
 
 impl std::fmt::Debug for FakeDevice {
@@ -635,7 +646,14 @@ impl FakeDevice {
             locked: AtomicBool::new(false),
             permissions_end: None,
             launched: Default::default(),
+            prints: Vec::new(),
         }
+    }
+
+    /// Makes each app it launches print these lines as it starts.
+    pub fn printing(mut self, lines: &[&str]) -> Self {
+        self.prints = lines.iter().map(ToString::to_string).collect();
+        self
     }
 
     /// Ends its apps when their permissions change, as phones do: they stop answering at once, and
@@ -695,10 +713,14 @@ struct FakeRunning {
     log: Arc<Mutex<Vec<String>>>,
     /// For an app with `driver: outside`: its driver comes with it, and none dials in.
     driver: Option<Arc<dyn Driver>>,
+    printed: Mutex<Vec<String>>,
 }
 
 #[async_trait]
 impl Running for FakeRunning {
+    fn take_output(&self) -> Vec<String> {
+        std::mem::take(&mut lock(&self.printed))
+    }
     fn pid(&self) -> Option<u32> {
         None
     }
@@ -762,7 +784,14 @@ impl Device for FakeDevice {
                 self.hub.connect(&launch.name, d);
             }
         }
-        Ok(Box::new(FakeRunning { name: launch.name.clone(), exited, log: self.log.clone(), driver }))
+        let printed = self.prints.iter().map(|l| l.replace("$TOKEN", &launch.endpoint.token)).collect();
+        Ok(Box::new(FakeRunning {
+            name: launch.name.clone(),
+            exited,
+            log: self.log.clone(),
+            driver,
+            printed: Mutex::new(printed),
+        }))
     }
 
     async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {

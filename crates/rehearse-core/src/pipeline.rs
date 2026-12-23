@@ -256,7 +256,10 @@ impl FlowRun<'_> {
         }
         if result.is_ok() && self.opts.workspace.fail_on_app_error {
             if let Some(e) = self.app_error.take() {
-                result = Err(fail(ErrorCode::AppError, format!("the app threw: {e}")));
+                result = Err(fail(
+                    ErrorCode::AppError,
+                    format!("the app threw: {}", crate::view::quoted(&self.bus.mask_text(&e))),
+                ));
             }
         }
 
@@ -398,7 +401,7 @@ impl FlowRun<'_> {
                     self.check_alive(app).await?;
                     return Err(fail(ErrorCode::AppCrashed, format!("app `{app}`: {}", e.message)));
                 }
-                Err(Failure { code: e.code, message: e.message, nearest: Vec::new() })
+                Err(Failure::new(e.code, e.message))
             }
         }
     }
@@ -506,6 +509,7 @@ impl FlowRun<'_> {
                                     sel.describe()
                                 ),
                                 nearest: found.iter().take(5).map(|e| self.describe(e)).collect(),
+                                said: Vec::new(),
                             });
                         }
                     }
@@ -524,6 +528,7 @@ impl FlowRun<'_> {
                             .take(3)
                             .map(|e| self.describe(e))
                             .collect(),
+                        said: Vec::new(),
                     },
                     _ => Failure {
                         code: ErrorCode::NoMatch,
@@ -531,7 +536,7 @@ impl FlowRun<'_> {
                             // One that matches is there, only not shown: off screen, as a long page's
                             // lower part, or hidden.
                             let unseen = select::find(&tree, &sel, cx, true).is_ok_and(|f| !f.is_empty());
-                            match (unseen, select::found_inside(&tree, &sel)) {
+                            match (unseen, select::found_inside(&tree, &sel, &|s| self.bus.mask_text(s))) {
                                 (true, _) => format!(
                                     "nothing shown matches `{}` after {waited}: one is there but off screen or \
                                      hidden. `scroll: {{ until: … }}` brings one that is off screen into view",
@@ -544,6 +549,7 @@ impl FlowRun<'_> {
                             }
                         },
                         nearest: select::nearest(&tree, &sel, cx, &|e| self.describe(e)),
+                        said: Vec::new(),
                     },
                 });
             }
@@ -556,6 +562,25 @@ impl FlowRun<'_> {
     pub(crate) async fn act(&self, app: &str, action: Action) -> Result<(), Failure> {
         let d = self.driver(app)?;
         self.call(app, CALL_LIMIT * 2, d.act(action)).await
+    }
+
+    /// Does something to the field that has the focus (`type`, `erase`, `paste`). A field may take it a
+    /// moment after it is shown, so while none has it one is waited for, until the step's time is up.
+    pub(crate) async fn act_on_focus(&mut self, app: &str, step: &Step, action: Action) -> Result<(), Failure> {
+        let timeout = self.timeout(step);
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.act(app, action.clone()).await {
+                Err(f) if f.code == ErrorCode::NoMatch && Instant::now() < deadline => {
+                    self.wait_change(app, deadline).await;
+                }
+                Err(mut f) if f.code == ErrorCode::NoMatch => {
+                    f.message = format!("{} after {}", f.message, rehearse_flow::Dur(timeout));
+                    return Err(f);
+                }
+                done => return done,
+            }
+        }
     }
 
     /// Finds the one element a selector names, and does to it what `action` says. An element
@@ -625,6 +650,7 @@ impl FlowRun<'_> {
                         code: ErrorCode::CheckFailed,
                         message: format!("`{r}` still shows, after the step's whole timeout"),
                         nearest: vec![self.describe(&e)],
+                        said: Vec::new(),
                     });
                 }
                 (Want::None, Some(_)) => self.wait_change(app, deadline).await,

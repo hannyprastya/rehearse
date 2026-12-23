@@ -134,8 +134,52 @@ pub fn line(r: &str, e: &Element, key: Option<&str>) -> String {
 }
 
 fn short(s: &str) -> String {
-    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one.chars().count() > 80 { format!("{}…", one.chars().take(79).collect::<String>()) } else { one }
+    cut(&s.split_whitespace().collect::<Vec<_>>().join(" "), 80)
+}
+
+/// An app's words within one of Rehearse's own sentences: in quotes, on one line, and not too long.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("{:?}", cut(&s.split_whitespace().collect::<Vec<_>>().join(" "), 300))
+}
+
+/// Words with each web address cut before its `?` or `#`, and without what signs in to it: that is
+/// where one holds a key or a password, and a page the run's settings. An address may hold almost any
+/// character, another address too, so the cut goes on to the next space: more goes rather than less.
+pub(crate) fn bare_addresses(words: &str) -> String {
+    // Whether the `:` in `site` stands before a port, and no password: only of a host that is surely one.
+    let has_port = |site: &str| {
+        let host = |h: &str| h == "localhost" || h.parse::<std::net::Ipv4Addr>().is_ok() || h.starts_with('[');
+        site.rsplit_once(':').is_some_and(|(h, port)| host(h) && port.parse::<u16>().is_ok())
+    };
+    let word = |piece: &str| {
+        let word = piece.trim_end();
+        let mut parts = word.split("://");
+        let mut out = parts.next().unwrap_or_default().to_string();
+        for address in parts {
+            out.push_str("://");
+            let site = &address[..address.find(['/', '?', '#']).unwrap_or(address.len())];
+            // A password may have a `/` or a `?` of its own.
+            let password = site.contains(':') && !has_port(site);
+            let signs_in = if password { address.rfind('@') } else { site.rfind('@') };
+            let shown = signs_in.map_or(address, |at| {
+                out.push('…');
+                &address[at..]
+            });
+            if let Some(end) = shown.find(['?', '#']) {
+                out.push_str(&shown[..end]);
+                out.push('…');
+                break;
+            }
+            out.push_str(shown);
+        }
+        out + &piece[word.len()..]
+    };
+    words.split_inclusive(char::is_whitespace).map(word).collect()
+}
+
+/// Words of `most` characters at the most, with `…` for the rest.
+pub(crate) fn cut(s: &str, most: usize) -> String {
+    if s.chars().count() > most { format!("{}…", s.chars().take(most - 1).collect::<String>()) } else { s.into() }
 }
 
 /// A screen as data, for a client that draws it (Studio): its picture's
@@ -409,6 +453,39 @@ mod tests {
             ],
             settled: true,
             origin: None,
+        }
+    }
+
+    #[test]
+    fn an_address_is_told_without_its_query_or_sign_in() {
+        for (words, bare) in [
+            (
+                "404 https://a.example/x.js?key=s3cret\n at wss://b.example/#t0ken why? #1",
+                "404 https://a.example/x.js…\n at wss://b.example/… why? #1",
+            ),
+            // Several, however they are joined.
+            (
+                r#"{"a":"https://a.example/x","b":"https://u:pw@b.example/y"}"#,
+                r#"{"a":"https://a.example/x","b":"https://…@b.example/y"}"#,
+            ),
+            ("https://a.example/x,https://u:pw@b.example/y,1", "https://a.example/x,https://…@b.example/y,1"),
+            ("https://a.example/x?k=1,https://u:pw@b.example/y", "https://a.example/x…"),
+            ("https://a.example/x?next=https://b.example/y&token=s3cret", "https://a.example/x…"),
+            // Characters that end no address: more goes rather than less.
+            ("https://a.example/x,y?key=s3cret", "https://a.example/x,y…"),
+            ("https://a.example/x?key=it's<s3cret>\"1 more", "https://a.example/x… more"),
+            ("https://u:p'w/d?1#\"2@a.example/x", "https://…@a.example/x"),
+            ("https://u:12/pw@a.example/x", "https://…@a.example/x"),
+            ("https://u:/pw@a.example/x", "https://…@a.example/x"),
+            ("https://key@a.example/x", "https://…@a.example/x"),
+            ("https://a.example:8443/x", "https://a.example:8443/x"),
+            ("http://localhost:5000/@me", "http://localhost:5000/@me"),
+            ("at http://127.0.0.1:5000/app.js:1:55", "at http://127.0.0.1:5000/app.js:1:55"),
+            ("http://127.0.0.1:5000/x?to=ada@b.example", "http://127.0.0.1:5000/x…"),
+            ("https://a.example/@me", "https://a.example/@me"),
+            ("no renderer, ada@b.example ://", "no renderer, ada@b.example ://"),
+        ] {
+            assert_eq!(bare_addresses(words), bare);
         }
     }
 

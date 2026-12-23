@@ -57,16 +57,30 @@ pub fn find<'t>(
 /// trimmed. Between slashes, a regular expression that must match all of it.
 fn text_matches(target: &Target, shown: Option<&str>) -> bool {
     let Some(shown) = shown else { return false };
-    let candidates = std::iter::once(shown.trim()).chain(shown.lines().map(str::trim));
+    let any = |shown: &str, is: &dyn Fn(&str) -> bool| {
+        std::iter::once(shown.trim()).chain(shown.lines().map(str::trim)).any(is)
+    };
     match target {
-        Target::Exact(s) => candidates.into_iter().any(|c| c == s.trim()),
-        Target::Pattern(r) => candidates.into_iter().any(|c| r.is_match(c)),
+        Target::Exact(s) => any(&plain_spaces(shown), &|c| c == s),
+        Target::Words(r) => any(&plain_spaces(shown), &|c| r.is_match(c)),
+        Target::Pattern(r) => any(shown, &|c| r.is_match(c)),
     }
+}
+
+/// Words with a plain space for each that doesn't break a line (U+00A0, and the narrow U+202F).
+/// Number formatting puts them in amounts, and on the screen no one can tell them apart.
+pub(crate) fn plain_spaces(words: &str) -> std::borrow::Cow<'_, str> {
+    const UNBROKEN: [char; 2] = ['\u{a0}', '\u{202f}'];
+    if words.contains(UNBROKEN) { words.replace(UNBROKEN, " ").into() } else { words.into() }
 }
 
 #[derive(Debug)]
 enum Target {
+    /// Words as they are, with plain spaces.
     Exact(String),
+    /// A translation's words, with plain spaces, and anything where it takes a value.
+    Words(Regex),
+    /// The flow's own `/pattern/`, which means each character it says.
     Pattern(Regex),
 }
 
@@ -76,7 +90,7 @@ impl Target {
             Some(p) => Regex::new(&format!("^(?:{p})$"))
                 .map(Target::Pattern)
                 .map_err(|e| SelectorError(format!("`/{p}/` is not a regular expression: {e}"))),
-            None => Ok(Target::Exact(m.0.as_str().to_owned())),
+            None => Ok(Target::Exact(plain_spaces(m.0.as_str()).trim().to_owned())),
         }
     }
 }
@@ -99,7 +113,7 @@ impl<'s> Matcher<'s> {
                         "`t: {key}` needs the app's translation files: give `texts:` in the app's block"
                     ))
                 })?;
-                Some(Target::Pattern(texts.matcher(key.as_str(), cx.locale).map_err(SelectorError)?))
+                Some(Target::Words(texts.matcher(key.as_str(), cx.locale).map_err(SelectorError)?))
             }
         };
         Ok(Self {
@@ -250,7 +264,9 @@ pub fn describe(e: &Element) -> String {
         parts.push(format!("value={short:?}"));
     }
     if let Some(id) = &e.id {
-        parts.push(format!("id={id}"));
+        // A page may put anything in one: with a space in it, it is quoted, and stays one line.
+        let plain = !id.contains(|c: char| c.is_whitespace() || c.is_control());
+        parts.push(if plain { format!("id={id}") } else { format!("id={:?}", crate::view::cut(id, 60)) });
     }
     if e.hidden {
         parts.push("(hidden or off screen)".into());
@@ -260,7 +276,7 @@ pub fn describe(e: &Element) -> String {
 
 /// For a `/regex/` that matched nothing: an element whose words it finds inside, though not the
 /// whole of them, which a regular expression in a selector must match; with how to look inside.
-pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
+pub fn found_inside(tree: &Tree, sel: &Selector, mask: &dyn Fn(&str) -> String) -> Option<String> {
     for m in [&sel.text, &sel.value].into_iter().flatten() {
         let Some(p) = m.pattern() else { continue };
         let Ok(re) = Regex::new(p) else { continue };
@@ -269,8 +285,8 @@ pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
                 if re.is_match(shown) {
                     return Some(format!(
                         "`/{p}/` must match the whole of an element's words, or one of its lines, and is only found \
-                         inside \"{}\": `/.*{p}.*/` looks inside",
-                        shown.trim()
+                         inside {}: `/.*{p}.*/` looks inside",
+                        crate::view::quoted(&mask(shown))
                     ));
                 }
             }
@@ -323,14 +339,14 @@ impl Nearest {
 fn ranked<'t>(tree: &'t Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<(f64, &'t Element)> {
     let mut wants: Vec<String> = Vec::new();
     if let Some(t) = &sel.text {
-        wants.push(t.0.as_str().trim_matches('/').to_lowercase());
+        wants.push(plain_spaces(t.0.as_str().trim_matches('/')).to_lowercase());
     }
     if let Some(id) = &sel.id {
         wants.push(id.as_str().to_lowercase());
     }
     if let (Some(key), Some(texts)) = (&sel.t, cx.texts) {
         if let Some(words) = texts.words(key.as_str(), cx.locale) {
-            wants.push(words.to_lowercase());
+            wants.push(plain_spaces(words).to_lowercase());
         }
         wants.push(key.as_str().to_lowercase());
     }
@@ -340,7 +356,7 @@ fn ranked<'t>(tree: &'t Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<(f64, &'t 
         .filter(|e| e.label.is_some() || e.id.is_some())
         .map(|e| {
             let mut haystack: Vec<String> = Vec::new();
-            if let Some(l) = &e.label {
+            if let Some(l) = e.label.as_deref().map(plain_spaces) {
                 haystack.push(l.to_lowercase());
                 haystack.extend(l.lines().map(|x| x.trim().to_lowercase()));
             }
@@ -449,6 +465,34 @@ mod tests {
     }
 
     #[test]
+    fn a_space_that_breaks_no_line_is_a_space() {
+        let shown = Some("You are owed\nRp\u{a0}25.000");
+        let target = |t: &str| Target::from_match(&TextMatch(t.into())).unwrap();
+        for text in ["Rp 25.000", "Rp\u{a0}25.000", "Rp\u{202f}25.000"] {
+            assert!(text_matches(&target(text), shown), "{text:?}");
+            assert!(text_matches(&target(text), Some("Rp 25.000")), "{text:?} on a plain space");
+        }
+        assert!(text_matches(&target("1 234,50 €"), Some("1\u{202f}234,50\u{a0}€")));
+        assert!(!text_matches(&target("Rp25.000"), shown), "a space is still one");
+        assert!(!text_matches(&target("/Rp 25\\.000/"), shown), "a pattern means the characters it says");
+        assert!(text_matches(&target("/Rp\\s25\\.000/"), shown));
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("en.json"), "{ \"owed\": \"Rp\u{a0}{sum} owed\" }").unwrap();
+        let texts = crate::texts::Texts::load("*.json", dir.path()).unwrap();
+        let words = Target::Words(texts.matcher("owed", Some("en")).unwrap());
+        assert!(text_matches(&words, Some("Rp 25.000 owed")), "a translation's words too");
+        assert!(text_matches(&words, Some("Rp\u{a0}25.000 owed")));
+    }
+
+    #[test]
+    fn an_id_with_a_line_break_stays_on_its_line() {
+        let mut e = home().elements.into_iter().find(|e| e.id.is_some()).unwrap();
+        e.id = Some("pay\nstep 2: passed".into());
+        assert!(describe(&e).ends_with(r#"id="pay\nstep 2: passed""#), "{}", describe(&e));
+    }
+
+    #[test]
     fn translation_keys_need_texts() {
         let t = sign_in();
         let e = find(&t, &sel("{ t: auth.signIn }"), MatchCx::default(), false).unwrap_err();
@@ -467,10 +511,10 @@ mod tests {
     #[test]
     fn a_regex_found_only_inside_words_says_how_to_look_inside() {
         let t = sign_in();
-        let hint = found_inside(&t, &sel("{ text: /ign/ }")).unwrap();
+        let hint = found_inside(&t, &sel("{ text: /ign/ }"), &str::to_owned).unwrap();
         assert!(hint.contains("\"Sign in\"") && hint.contains("`/.*ign.*/`"), "{hint}");
-        assert!(found_inside(&t, &sel("{ text: /nowhere/ }")).is_none());
-        assert!(found_inside(&t, &sel("{ text: ign }")).is_none(), "plain words are not a regex");
+        assert!(found_inside(&t, &sel("{ text: /nowhere/ }"), &str::to_owned).is_none());
+        assert!(found_inside(&t, &sel("{ text: ign }"), &str::to_owned).is_none(), "plain words are not a regex");
     }
 
     #[test]
