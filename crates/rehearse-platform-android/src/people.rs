@@ -23,11 +23,17 @@ use crate::{AndroidDevice, keyguard_showing, lock, shell_quote, system};
 
 /// How long a user may take to come to the front: the first time, Android starts all that is theirs.
 const SWITCH_LIMIT: Duration = Duration::from_secs(60);
-/// How long the lock screen may take to come up after a switch: there may be none to come.
+/// How long the lock screen may take to come up after a switch where there may be none to come, and
+/// how long one with no lock may take to go.
 const LOCK_SCREEN: Duration = Duration::from_secs(6);
+/// The same after a switch in a flow with a PIN, where each person has a lock, so theirs does come. A
+/// person is in front seconds before it: 5 to 15 on an emulator with two cores.
+const LOCKED_SCREEN: Duration = Duration::from_secs(45);
 /// How long its pad may take to show, and the screen to open once it has its PIN. Waited out only
 /// on a machine too busy to keep up, where a second try over the first would only add to it.
 const UNLOCKING: Duration = Duration::from_secs(25);
+/// How long an app may take to be seen again once its person is back in front.
+const SEEN_AGAIN: Duration = Duration::from_secs(30);
 /// The lock screen's keys, by their ids.
 const KEY: &str = "com.android.systemui:id/key";
 const PIN_ENTRY: &str = "com.android.systemui:id/pinEntry";
@@ -299,9 +305,16 @@ impl AndroidDevice {
         if !self.to_front(user).await? {
             return Ok(());
         }
-        // Their lock screen comes up a moment after they do.
-        self.wait_for_lock_screen(true, LOCK_SCREEN).await;
+        self.wait_for_lock_screen(true, self.lock_screen_within(user).await?).await;
         self.unlock().await
+    }
+
+    /// How long to wait for a user's lock screen, which comes up after they do. Until then nothing says
+    /// that they are locked, not even `dumpsys trust`: taken for unlocked, they would be behind their PIN
+    /// pad for the steps to come. So where one is sure to come, it is waited for as long as it may take.
+    async fn lock_screen_within(&self, user: u32) -> Result<Duration, DeviceError> {
+        let has_a_lock = lock(&self.people).pin.is_some() && self.everyone().await?.contains(&user);
+        Ok(if has_a_lock { LOCKED_SCREEN } else { LOCK_SCREEN })
     }
 
     /// Brings a user to the front, their screen as it comes. Whether another was there.
@@ -334,6 +347,22 @@ impl AndroidDevice {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         false
+    }
+
+    /// Waits until the outside driver sees the app in front, once its person has come back. Android has the
+    /// apps of whoever goes behind leave the windows it tells of, and they come back one by one: the app is
+    /// on the screen, drawn, seconds before, and that time is not the step's. One that does not come is left
+    /// to the step, which says what it sees in its place.
+    pub(crate) async fn wait_until_seen(&self) {
+        let Ok(helper) = crate::helper::Helper::get(self, &self.undo).await else { return };
+        let until = tokio::time::Instant::now() + SEEN_AGAIN;
+        while tokio::time::Instant::now() < until {
+            match helper.call("shows", serde_json::json!({})).await {
+                Ok(answer) if answer.get("shown").and_then(serde_json::Value::as_bool) == Some(false) => {}
+                _ => return,
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     /// Unlocks the screen of whoever is in front, as they would: woken, and the PIN tapped.
@@ -409,6 +438,25 @@ mod tests {
         assert!(parse_users("Error: no such service").is_empty());
         assert_eq!(created_user("Success: created user id 12\n"), Some(12));
         assert_eq!(created_user("Error: couldn't create User.\n"), None);
+    }
+
+    #[tokio::test]
+    async fn a_lock_screen_that_is_sure_to_come_is_waited_for() {
+        let device = AndroidDevice::new(crate::Adb::new("no-adb".into()), "x".into());
+        {
+            let mut p = lock(&device.people);
+            p.unnamed = Some(0);
+            p.named.insert("staff".into(), 10);
+        }
+        assert_eq!(device.lock_screen_within(10).await.unwrap(), LOCK_SCREEN, "no PIN, so there may be none");
+        device.keep_pin("2580");
+        assert_eq!(device.lock_screen_within(10).await.unwrap(), LOCKED_SCREEN);
+        assert_eq!(device.lock_screen_within(0).await.unwrap(), LOCKED_SCREEN);
+        assert_eq!(
+            device.lock_screen_within(11).await.unwrap(),
+            LOCK_SCREEN,
+            "not the flow's: their lock is not known"
+        );
     }
 
     #[test]

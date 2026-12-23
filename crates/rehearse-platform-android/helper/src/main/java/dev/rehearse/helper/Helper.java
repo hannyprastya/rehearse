@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -114,6 +115,10 @@ public class Helper extends Instrumentation {
             case "tree":
                 res.put("elements", tree());
                 break;
+            case "shows":
+                forget();
+                res.put("shown", showsAnApp());
+                break;
             case "tap":
                 tap((float) req.getDouble("x"), (float) req.getDouble("y"), 50);
                 break;
@@ -151,6 +156,9 @@ public class Helper extends Instrumentation {
     /** Every window's nodes, the back window first, as UIAutomator's dump names their attributes. */
     private JSONArray tree() throws Exception {
         JSONArray out = new JSONArray();
+        if (!showsAnApp()) {
+            forget();
+        }
         List<AccessibilityWindowInfo> windows = new ArrayList<>(ui.getWindows());
         Collections.sort(windows, (a, b) -> Integer.compare(a.getLayer(), b.getLayer()));
         if (windows.isEmpty()) {
@@ -166,6 +174,30 @@ public class Helper extends Instrumentation {
             }
         }
         return out;
+    }
+
+    /** Whether an app's window is among those known, and can be read. A lock screen is no app's. */
+    private boolean showsAnApp() {
+        for (AccessibilityWindowInfo w : ui.getWindows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && w.getRoot() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Forgets the windows known, so Android is asked again. It keeps them until it is told of a change, and
+     * is not told of all of them while another user comes to the front: it can go on knowing the lock screen
+     * alone, with that user's app on the screen.
+     */
+    private void forget() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ui.clearCache();
+        } else {
+            // Before Android 14 the same comes with a change of what the service asks for.
+            ui.setServiceInfo(ui.getServiceInfo());
+        }
     }
 
     private void walk(AccessibilityNodeInfo n, int parent, JSONArray out, int depth) throws Exception {
