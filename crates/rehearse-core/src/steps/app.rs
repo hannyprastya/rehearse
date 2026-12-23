@@ -41,6 +41,11 @@ async fn stop_app(run: &mut FlowRun<'_>, name: &str, why: &str) -> Result<(), Fa
 }
 
 pub(super) async fn launch(run: &mut FlowRun<'_>, step: &Step, a: &Launch) -> StepResult {
+    start(run, step, a, None).await
+}
+
+/// Starts the app again, from a link when one is given.
+async fn start(run: &mut FlowRun<'_>, step: &Step, a: &Launch, link: Option<String>) -> StepResult {
     let (name, mut spec) = spec_of(run, step)?;
     // What a `permissions` step answered stands over the app block's, for the rest of the flow.
     if let Some(given) = run.permissions.get(&name) {
@@ -55,7 +60,7 @@ pub(super) async fn launch(run: &mut FlowRun<'_>, step: &Step, a: &Launch) -> St
         None => run.resolve_all(&spec.args)?,
     };
     let device = run.device_of(&name)?;
-    run.launch_one(&device, &name, &spec, a.clear_state, args).await?;
+    run.launch_one(&device, &name, &spec, a.clear_state, args, link).await?;
     Ok(Done::default())
 }
 
@@ -98,6 +103,10 @@ pub(super) async fn open_link(run: &mut FlowRun<'_>, step: &Step, a: &OpenLink) 
         && !link.contains('\\');
     if !in_the_app {
         run.link_allowed(&link)?;
+    }
+    // An app that a step ended is started by its link, as it is for a person, and dials in anew.
+    if device.starts_from_links() && run.apps.get(&name).is_some_and(|app| app.stopped.is_some()) {
+        return start(run, step, &Launch::default(), Some(link)).await;
     }
     device.open_link(&spec, &link).await.map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
     run.now_in_front(&name);

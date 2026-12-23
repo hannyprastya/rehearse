@@ -1,6 +1,7 @@
 # Steps on the app itself: a deep link while it runs, a permission taken away
 # mid-flow (which Android answers by ending the app), and the app ended in the
-# background as the system would under pressure, then started again.
+# background as the system would under pressure, then started again: by a
+# `launch`, and by a link.
 name: a link, a permission taken away, and the app ended and started again
 app:
   android: { apk: build/app/outputs/flutter-apk/app-release.apk, package: dev.rehearse.rehearse_example }
@@ -19,3 +20,7 @@ steps:
   - kill:
   - launch:
   - see: { id: pin }
+  - kill:
+  - openLink: "rehearse-example://orders/43?from=mail&n=1"
+  - flow: flows/shared/sign-in.yaml
+  - see: { id: status, text: "Started from rehearse-example://orders/43?from=mail&n=1" }

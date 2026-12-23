@@ -772,6 +772,9 @@ impl Device for FakeDevice {
             line.push(' ');
             line.push_str(a);
         }
+        if let Some(link) = &launch.link {
+            line.push_str(&format!(" from {link}"));
+        }
         lock(&self.log).push(line);
         let exited = Arc::new(AtomicBool::new(false));
         lock(&self.running).insert(launch.name.clone(), exited.clone());
@@ -796,6 +799,10 @@ impl Device for FakeDevice {
 
     async fn close_left_alerts(&self) {
         lock(&self.log).push("close alerts".into());
+    }
+
+    fn starts_from_links(&self) -> bool {
+        self.platform == "android"
     }
 
     async fn open_ports(&self, ports: &[u16]) -> Result<(), DeviceError> {

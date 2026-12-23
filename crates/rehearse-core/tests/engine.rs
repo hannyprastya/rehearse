@@ -1117,6 +1117,40 @@ async fn an_app_is_stopped_launched_again_killed_and_cleared_by_steps() {
 }
 
 #[tokio::test]
+async fn a_link_starts_an_app_a_step_ended_on_a_phone() {
+    let (r, _) = rig_with_system_on("android");
+    let yaml = phone_too(&format!(
+        "{SIGN_IN}  - openLink: \"myapp://orders/41\"\n  - kill:\n  - openLink: \"myapp://orders/42\"\n  - see: {{ id: pin }}\n  - stop:\n  - openLink: \"myapp://orders/43\"\n  - see: {{ id: pin }}\n"
+    ));
+    let c = run(&r, &yaml, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(
+        r.device.log(),
+        [
+            "clear ?",
+            "launch app",
+            "link myapp://orders/41",
+            "kill",
+            "stop app",
+            "launch app from myapp://orders/42",
+            "stop app",
+            "launch app from myapp://orders/43",
+            "stop app"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_link_starts_no_app_where_the_device_cannot_hand_it_the_run() {
+    let r = rig();
+    let c = run(&r, &flow("  - kill:\n  - openLink: \"myapp://orders/42\"\n  - see: { id: pin }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    let msg = c.failure_message();
+    assert!(msg.starts_with("not_connected:") && msg.contains("was ended by a `kill` step"), "{msg}");
+    assert!(r.device.log().contains(&"link myapp://orders/42".to_string()), "{:?}", r.device.log());
+}
+
+#[tokio::test]
 async fn alerts_left_by_an_earlier_flow_are_closed_before_one_that_looks_at_the_systems_screens() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("allow.yaml"), "steps:\n  - system: { see: { id: pin } }\n").unwrap();

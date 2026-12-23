@@ -50,6 +50,7 @@ async fn an_app_started_here_dials_in_and_passes_the_contract() {
         args: vec![],
         base: std::env::temp_dir(),
         locale: None,
+        link: None,
     };
     let running = device.launch(&app, &launch).await.unwrap();
     let d = hub.wait_for("till", Duration::from_secs(20)).await.unwrap();
@@ -74,6 +75,7 @@ async fn a_crash_is_seen() {
         args: vec!["--crash-on=signIn".into()],
         base: std::env::temp_dir(),
         locale: None,
+        link: None,
     };
     let running = device.launch(&app, &launch).await.unwrap();
     let d = hub.wait_for("till", Duration::from_secs(20)).await.unwrap();
@@ -100,6 +102,7 @@ async fn a_missing_build_says_how_to_make_it() {
         args: vec![],
         base: std::env::temp_dir(),
         locale: None,
+        link: None,
     };
     let e = Desktop::this_machine().launch(&app, &launch).await.unwrap_err();
     assert!(e.0.contains("main_rehearse.dart"), "{e}");

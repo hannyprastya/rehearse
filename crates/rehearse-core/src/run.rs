@@ -603,7 +603,7 @@ impl FlowRun<'_> {
             let args = self.resolve_all(&spec.args)?;
             self.first_args.insert(name.clone(), args.clone());
             let device = self.device_of(&name)?;
-            self.launch_one(&device, &name, &spec, !spec.keep_state, args).await?;
+            self.launch_one(&device, &name, &spec, !spec.keep_state, args, None).await?;
         }
         Ok(())
     }
@@ -617,6 +617,7 @@ impl FlowRun<'_> {
         spec: &AppSpec,
         clear: bool,
         args: Vec<String>,
+        link: Option<String>,
     ) -> Result<(), Failure> {
         self.vars.set_given("app", name);
         let texts = match &spec.texts {
@@ -637,6 +638,7 @@ impl FlowRun<'_> {
             args,
             base: self.opts.base.clone(),
             locale: self.opts.locale.clone(),
+            link,
         };
         self.engine.hub.forget(name).await;
         self.refs.forget(name);
