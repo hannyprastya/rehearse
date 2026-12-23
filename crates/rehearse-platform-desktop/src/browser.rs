@@ -429,6 +429,62 @@ fn failed(e: String) -> DriverError {
     DriverError::new(ErrorCode::Internal, e)
 }
 
+/// What a page wrote to its console, from `Runtime.consoleAPICalled`.
+fn console_words(p: &Value) -> String {
+    let word = |v: &Value| match v.get("value") {
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+        None => v.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+    };
+    let args = p.get("args").and_then(Value::as_array);
+    args.map(|a| a.iter().map(word).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+}
+
+/// An error no one caught in a page, from `Runtime.exceptionThrown`.
+fn uncaught(p: &Value) -> String {
+    let d = p.get("exceptionDetails").cloned().unwrap_or_default();
+    let words = d.pointer("/exception/description").or_else(|| d.get("text")).and_then(Value::as_str);
+    words.unwrap_or("an uncaught error").to_string()
+}
+
+/// How far a page came, and all it wrote to its console, asked for the first time now: the browser
+/// keeps what was said before anyone listened. For a page whose own driver never connected.
+pub(crate) async fn how_far(cdp: &crate::cdp::Cdp) -> Vec<String> {
+    let mut heard = cdp.events();
+    let mut said = Vec::new();
+    for method in ["Runtime.enable", "Log.enable"] {
+        if let Err(e) = cdp.call_within(method, json!({}), Duration::from_secs(3)).await {
+            // A page too busy to answer is the finding.
+            return vec![format!("the page does not answer: {e}")];
+        }
+    }
+    // What was kept is sent before each answer, and passed on by a task of its own.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    while let Ok((method, p)) = heard.try_recv() {
+        match method.as_str() {
+            "Runtime.consoleAPICalled" => said.push(format!("console: {}", console_words(&p))),
+            "Runtime.exceptionThrown" => said.push(format!("uncaught: {}", uncaught(&p))),
+            "Log.entryAdded" => {
+                let of = |k: &str| p.pointer(&format!("/entry/{k}")).and_then(Value::as_str).unwrap_or_default();
+                // Without what follows a `#`, where a page's address holds the run's settings.
+                let url = of("url").split('#').next().unwrap_or_default().to_string();
+                said.push(format!("browser: {} {url}", of("text")).trim_end().to_string());
+            }
+            _ => {}
+        }
+    }
+    let state = "(() => { const files = performance.getEntriesByType('resource'); const last = files.at(-1); \
+                 return `the page ${location.origin}${location.pathname} is ${document.readyState}, open for \
+                 ${Math.round(performance.now() / 1000)}s, with ${files.length} files loaded` + \
+                 (last ? `, the last ${last.name.split(/[?#]/)[0]}` : ''); })()";
+    let params = json!({ "expression": state, "returnByValue": true });
+    said.push(match cdp.call_within("Runtime.evaluate", params, Duration::from_secs(3)).await {
+        Ok(r) => r.pointer("/result/value").and_then(Value::as_str).unwrap_or("the page gave no state").to_string(),
+        Err(e) => format!("the page does not answer: {e}"),
+    });
+    said
+}
+
 impl BrowserDriver {
     pub(crate) async fn new(cdp: Cdp) -> Result<Self, String> {
         let cdp = Arc::new(cdp);
@@ -465,32 +521,10 @@ impl BrowserDriver {
                                 Some("debug") => LogLevel::Debug,
                                 _ => LogLevel::Info,
                             };
-                            let words: Vec<String> = p
-                                .get("args")
-                                .and_then(Value::as_array)
-                                .map(|a| {
-                                    a.iter()
-                                        .map(|v| match v.get("value") {
-                                            Some(Value::String(s)) => s.clone(),
-                                            Some(other) => other.to_string(),
-                                            None => {
-                                                v.get("description").and_then(Value::as_str).unwrap_or("").to_string()
-                                            }
-                                        })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            let _ = events.send(DriverEvent::Log { level, message: words.join(" ") });
+                            let _ = events.send(DriverEvent::Log { level, message: console_words(&p) });
                         }
                         "Runtime.exceptionThrown" => {
-                            let d = p.get("exceptionDetails").cloned().unwrap_or_default();
-                            let message = d
-                                .pointer("/exception/description")
-                                .or_else(|| d.get("text"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("an uncaught error")
-                                .to_string();
-                            let _ = events.send(DriverEvent::Error { message, stack: None });
+                            let _ = events.send(DriverEvent::Error { message: uncaught(&p), stack: None });
                         }
                         "Page.loadEventFired" | "Page.frameNavigated" => {
                             let _ = events.send(DriverEvent::Changed);

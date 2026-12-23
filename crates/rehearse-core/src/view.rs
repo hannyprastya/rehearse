@@ -134,8 +134,12 @@ pub fn line(r: &str, e: &Element, key: Option<&str>) -> String {
 }
 
 fn short(s: &str) -> String {
-    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one.chars().count() > 80 { format!("{}…", one.chars().take(79).collect::<String>()) } else { one }
+    cut(&s.split_whitespace().collect::<Vec<_>>().join(" "), 80)
+}
+
+/// Words of `most` characters at the most, with `…` for the rest.
+pub(crate) fn cut(s: &str, most: usize) -> String {
+    if s.chars().count() > most { format!("{}…", s.chars().take(most - 1).collect::<String>()) } else { s.into() }
 }
 
 /// A screen as data, for a client that draws it (Studio): its picture's

@@ -626,6 +626,7 @@ impl FlowRun<'_> {
         let driver = match driver {
             Ok(d) => d,
             Err(f) => {
+                let f = self.with_last_words(f, name, running.as_ref(), &launch.endpoint.token).await;
                 let _ = running.stop().await;
                 return Err(f);
             }
@@ -650,6 +651,28 @@ impl FlowRun<'_> {
         // What started last is in front, on its device.
         self.now_in_front(name);
         Ok(())
+    }
+
+    /// The failure of an app that never connected, with the last of what it said: the only clue there is.
+    /// The whole of it goes in the log. The run's token, which a page has in its address, is left out.
+    async fn with_last_words(&mut self, mut f: Failure, name: &str, app: &dyn Running, token: &str) -> Failure {
+        const LIMIT: Duration = Duration::from_secs(10);
+        const SHOWN: usize = 8;
+        let said = tokio::time::timeout(LIMIT, app.last_words()).await.unwrap_or_default();
+        let said: Vec<String> = (said.iter())
+            .map(|l| if token.is_empty() { l.clone() } else { l.replace(token, crate::bus::MASK) })
+            .map(|l| self.bus.mask_text(l.trim_end()))
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !said.is_empty() {
+            let last = said[said.len().saturating_sub(SHOWN)..].iter().map(|l| crate::view::cut(l, 300));
+            f.message = format!("{}\nThe last it said:\n  {}", f.message, last.collect::<Vec<_>>().join("\n  "));
+        }
+        for message in said {
+            let level = rehearse_protocol::LogLevel::Info;
+            self.pending.push((name.to_string(), DriverEvent::Log { level, message }));
+        }
+        f
     }
 
     /// Notes that an app is in front on its device, and its person with it.

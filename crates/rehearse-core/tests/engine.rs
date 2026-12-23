@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{Flow, Workspace};
+use rehearse_ports::Hub;
 use rehearse_ports::events::{ArtifactKind, FlowStatus, StepStatus};
 use rehearse_ports::fake::{ContractApp, FakeApp, FakeDevice, FakeDriver, FakeHub, Faults, fake_hello};
 use rehearse_ports::{DriverError, Event, Sink};
@@ -354,6 +355,21 @@ async fn an_app_that_never_connects_says_what_to_check() {
     let m = c.failure_message();
     assert!(m.starts_with("not_connected") && m.contains("main_rehearse.dart"), "{m}");
     assert_eq!(r.device.log(), ["clear app.exe", "launch app", "stop app"], "the app is stopped even so");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_never_connects_is_quoted() {
+    let hub = FakeHub::new();
+    let lines = ["first", "", "opened #REHEARSE_TOKEN=$TOKEN", "a", "b", "c", "d", "e", "f", "no such file: x.wasm"];
+    let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| None).printing(&lines));
+    let token = hub.endpoint().token;
+    let r = Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() };
+    let c = run(&r, &flow("  - see: { id: pin }\n"), &options()).await;
+    let m = c.failure_message();
+    assert!(m.starts_with("not_connected") && m.contains("The last it said:\n") && m.contains("x.wasm"), "{m}");
+    assert!(!m.contains("first"), "the last of it: {m}");
+    let said = serde_json::to_string(&c.events()).unwrap();
+    assert!(said.contains("first") && !said.contains(&token), "all of it in the log, but for the token: {said}");
 }
 
 #[tokio::test(start_paused = true)]

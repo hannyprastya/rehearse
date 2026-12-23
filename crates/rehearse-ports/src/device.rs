@@ -55,6 +55,11 @@ pub trait Running: Send + Sync + fmt::Debug {
     fn take_output(&self) -> Vec<String> {
         Vec::new()
     }
+    /// What there is to say of one that started and never connected, for whoever looks into why: what
+    /// it printed, unless its platform knows more.
+    async fn last_words(&self) -> Vec<String> {
+        self.take_output()
+    }
     /// Its driver, when it comes with the app rather than dialling in: an
     /// outside driver, for an app with `driver: outside`.
     fn driver(&self) -> Option<Arc<dyn Driver>> {

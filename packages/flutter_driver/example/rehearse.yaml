@@ -15,4 +15,5 @@
 # `flows/web/` holds what only the web does: `rehearse test --platform web flows/web`.
 flows: [flows/*.yaml]
 screenshots: all
-timeouts: { step: 10s }
+# CI starts several browsers at once on a small machine, where a web app may take its time to connect.
+timeouts: { step: 10s, launch: 60s }
