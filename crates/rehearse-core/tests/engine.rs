@@ -2475,3 +2475,57 @@ async fn a_secret_too_long_to_be_told_whole_is_not_told_in_part() {
     assert!(events.contains("value=\\\"***"), "the field's element is told, its value masked: {events}");
     assert!(!events.contains("correct-horse"), "{events}");
 }
+
+/// A rig whose device ends an app when its permissions change, this long after.
+fn rig_ending_on_permissions(after: Duration) -> Rig {
+    let hub = FakeHub::new();
+    let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+    let d2 = drivers.clone();
+    let device = Arc::new(
+        FakeDevice::new("windows", hub.clone(), move |name| {
+            let d = FakeDriver::new(ContractApp::new());
+            d2.lock().unwrap().insert(name.into(), d.clone());
+            Some(d)
+        })
+        .ending_on_permissions(after),
+    );
+    let engine = Engine::new(hub, vec![device.clone()]);
+    Rig { engine, device, drivers }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_its_permissions_ended_is_said_to_be_and_launches_again() {
+    for after in [Duration::ZERO, Duration::from_secs(5)] {
+        let r = rig_ending_on_permissions(after);
+        let c = run(&r, &flow("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+        assert_eq!(c.steps().iter().map(|s| s.2).collect::<Vec<_>>(), [StepStatus::Passed, StepStatus::Failed]);
+        let msg = c.failure_message();
+        assert!(
+            msg.starts_with("not_connected:") && msg.contains("was ended by the change of its permissions"),
+            "{msg}"
+        );
+        assert!(msg.contains("A `launch` step starts it again"), "{msg}");
+        let told = c.events().into_iter().any(|e| {
+            matches!(e, Event::Log { step: Some(s), message, .. } if s == [1] && message.contains("ended app `app`"))
+        });
+        assert!(told, "the step that ended it says so");
+
+        let r = rig_ending_on_permissions(after);
+        let again = flow("  - permissions: { camera: deny }\n  - launch:\n  - tap: { id: signIn }\n");
+        let c = run(&r, &again, &options()).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_its_permissions_left_running_is_hardly_waited_for() {
+    let r = rig();
+    let started = tokio::time::Instant::now();
+    let c = run(&r, &flow("  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    // Stopped already: there is nothing to wait for, and why it stopped stays as it was.
+    let r = rig();
+    let c = run(&r, &flow("  - stop:\n  - permissions: { camera: deny }\n  - tap: { id: signIn }\n"), &options()).await;
+    assert!(c.failure_message().contains("was stopped by a `stop` step"), "{}", c.failure_message());
+}
