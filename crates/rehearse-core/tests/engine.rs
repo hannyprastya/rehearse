@@ -1476,6 +1476,48 @@ steps:
 }
 
 #[tokio::test]
+async fn a_variable_chooses_only_for_the_apps_whose_device_nobody_named() {
+    let hub = FakeHub::new();
+    let make = |_: &str| Some(FakeDriver::new(ContractApp::new()));
+    let phone =
+        |serial: &str, chosen| FakeDevice::new("android", hub.clone(), make).with_serial(serial).with_chosen(chosen);
+    let a = Arc::new(phone("emulator-5554", true));
+    let b = Arc::new(phone("emulator-5556", false));
+    let engine = Engine::new(hub.clone(), vec![a.clone(), b.clone()]);
+    let launched = |d: &FakeDevice, app: &str| d.log().iter().any(|l| *l == format!("launch {app}"));
+    // A flow that names no device runs on the one the variable names, without asking.
+    let plain = "name: One phone
+app: { android: { apk: t.apk, package: dev.till } }
+steps:
+  - tap: { id: signIn }
+";
+    let c = run_on(&engine, plain, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(launched(&a, "app") && b.log().is_empty(), "{:?}", b.log());
+    // `--device manager=…` names the other; the cashier's, which nobody named, is the variable's.
+    let two = "name: Two phones
+devices: { cashier: {}, manager: {} }
+apps:
+  till: { android: { apk: t.apk, package: dev.till }, device: cashier }
+  team: { android: { apk: m.apk, package: dev.team }, device: manager }
+steps:
+  - { on: till, tap: { id: signIn } }
+  - { on: team, tap: { id: signIn } }
+";
+    let mut opts = options();
+    opts.devices.insert("manager".into(), "emulator-5556".into());
+    let c = run_on(&engine, two, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert!(launched(&a, "till") && launched(&b, "team"), "{:?} {:?}", a.log(), b.log());
+    // One that names nothing here is no reason to take another: it is said.
+    let engine = Engine::new(hub.clone(), vec![b.clone()]);
+    let c = run_on(&engine, plain, &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Error]);
+    let m = c.failure_message();
+    assert!(m.contains("FAKE_SERIAL names none of those attached that can: emulator-5556"), "{m}");
+}
+
+#[tokio::test]
 async fn a_device_entrys_platform_chooses_between_builds() {
     let (engine, desktop, phone) = desktop_and_phone();
     // The till has builds for both; its entry says the phone, the team app is on the desktop.

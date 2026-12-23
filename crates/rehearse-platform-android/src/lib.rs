@@ -72,6 +72,9 @@ pub fn start_command(user: u32, activity: &str, url: &str, token: &str, name: &s
 /// The settings that make a device's animations run, each `0` while an app runs.
 const ANIMATIONS: [&str; 3] = ["window_animation_scale", "transition_animation_scale", "animator_duration_scale"];
 
+/// The variable that names the one device to use, by its serial: `adb`'s own.
+const CHOSEN: &str = "ANDROID_SERIAL";
+
 /// The `adb` program.
 #[derive(Debug, Clone)]
 pub struct Adb {
@@ -405,17 +408,11 @@ impl AndroidDevice {
         Self { adb, serial, installed: Default::default(), people: Default::default(), undo }
     }
 
-    /// Every device `adb` has ready, or only `$ANDROID_SERIAL` when it is set.
-    /// None when there is no `adb`.
+    /// Every device `adb` has ready, whichever `$ANDROID_SERIAL` names. None when there is no `adb`.
     pub async fn connected() -> Vec<AndroidDevice> {
         let Some(adb) = Adb::find() else { return Vec::new() };
         let serials = adb.devices().await.unwrap_or_default();
-        let only = std::env::var("ANDROID_SERIAL").ok();
-        serials
-            .into_iter()
-            .filter(|s| only.as_deref().is_none_or(|o| o == s))
-            .map(|s| AndroidDevice::new(adb.clone(), s))
-            .collect()
+        serials.into_iter().map(|s| AndroidDevice::new(adb.clone(), s)).collect()
     }
 
     pub fn serial(&self) -> &str {
@@ -661,7 +658,11 @@ impl Device for AndroidDevice {
     }
 
     fn chosen_by(&self) -> Option<&str> {
-        Some("ANDROID_SERIAL")
+        Some(CHOSEN)
+    }
+
+    fn is_chosen(&self) -> Option<bool> {
+        std::env::var(CHOSEN).ok().filter(|v| !v.is_empty()).map(|c| c == self.serial)
     }
 
     fn can_run(&self, app: &AppSpec) -> bool {

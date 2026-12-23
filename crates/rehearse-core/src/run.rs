@@ -779,6 +779,20 @@ impl std::fmt::Display for Choice {
     }
 }
 
+/// Those of some devices left for apps whose device nobody named: where a variable names one of its
+/// kind (`ANDROID_SERIAL`, `REHEARSE_SIMULATOR`), that one alone.
+fn unnamed(d: &Arc<dyn Device>) -> bool {
+    d.is_chosen() != Some(false)
+}
+
+/// Said when a variable names none of the devices that would do: that it does, and what they are.
+fn passed_over(fits: impl Iterator<Item = Arc<dyn Device>>) -> String {
+    let left: Vec<Arc<dyn Device>> = fits.filter(|d| !unnamed(d)).collect();
+    let Some(variable) = left.first().and_then(|d| d.chosen_by()) else { return String::new() };
+    let serials: Vec<&str> = left.iter().filter_map(|d| d.serial()).collect();
+    format!("; {variable} names none of those attached that can: {}", serials.join(", "))
+}
+
 /// The device a flow runs on: one that can run all its apps, on the platform
 /// asked for. With none asked for, the platform must be the only one that fits;
 /// the run never guesses between, say, this desktop and an attached phone, nor
@@ -789,10 +803,9 @@ pub fn choose_device(
     asked: Option<&str>,
 ) -> Result<Arc<dyn Device>, Choice> {
     let apps = flow.all_apps();
-    let fits: Vec<&Arc<dyn Device>> = devices
-        .iter()
-        .filter(|d| asked.is_none_or(|p| p == d.platform()) && apps.values().all(|a| d.can_run(a)))
-        .collect();
+    let able =
+        || devices.iter().filter(|d| asked.is_none_or(|p| p == d.platform()) && apps.values().all(|a| d.can_run(a)));
+    let fits: Vec<&Arc<dyn Device>> = able().filter(|d| unnamed(d)).collect();
     let mut platforms: Vec<&str> = fits.iter().map(|d| d.platform()).collect();
     platforms.dedup();
     // Several phones or simulators of one platform: one of them may be a person's own.
@@ -819,9 +832,10 @@ pub fn choose_device(
                 apps.iter().map(|(n, a)| format!("`{n}` has builds for {}", a.platforms().join(", "))).collect();
             let asked = asked.map(|p| format!(" on {p}")).unwrap_or_default();
             Err(Choice::Nothing(format!(
-                "nothing here can run this flow{asked}: {}; this machine offers {}",
+                "nothing here can run this flow{asked}: {}; this machine offers {}{}",
                 wanted.join("; "),
-                if offered.is_empty() { "no device".into() } else { offered.join(", ") }
+                if offered.is_empty() { "no device".into() } else { offered.join(", ") },
+                passed_over(able().cloned())
             )))
         }
     }
@@ -890,12 +904,14 @@ pub fn place_apps(
             if name.is_empty() { "the apps that name no device".to_string() } else { format!("device `{name}`") };
         let platform = flow.devices.get(name).and_then(|s| s.platform.as_deref()).or(asked);
         let serial = serials.get(name);
-        let fits: Vec<&Arc<dyn Device>> = devices
-            .iter()
-            .filter(|d| platform.is_none_or(|p| p == d.platform()))
-            .filter(|d| serial.is_none_or(|s| d.serial() == Some(s.as_str())))
-            .filter(|d| members.iter().all(|(_, a)| d.can_run(a)))
-            .collect();
+        let able = || {
+            devices
+                .iter()
+                .filter(|d| platform.is_none_or(|p| p == d.platform()))
+                .filter(|d| serial.is_none_or(|s| d.serial() == Some(s.as_str())))
+                .filter(|d| members.iter().all(|(_, a)| d.can_run(a)))
+        };
+        let fits: Vec<&Arc<dyn Device>> = able().filter(|d| serial.is_some() || unnamed(d)).collect();
         let mut platforms: Vec<&str> = fits.iter().map(|d| d.platform()).collect();
         platforms.dedup();
         match fits.as_slice() {
@@ -907,8 +923,9 @@ pub fn place_apps(
                 let on = platform.map(|p| format!(" on {p}")).unwrap_or_default();
                 let serial = serial.map(|s| format!(" with the serial {s}")).unwrap_or_default();
                 return Err(Choice::Nothing(format!(
-                    "nothing here{on}{serial} can be {shown}, for {}",
-                    names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                    "nothing here{on}{serial} can be {shown}, for {}{}",
+                    names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                    passed_over(able().cloned())
                 )));
             }
             _ if platforms.len() > 1 => {

@@ -35,7 +35,7 @@ use tokio::process::Child;
 
 use crate::changes::Changes;
 use crate::runner::{Runner, Target};
-use crate::{ARGS, CHOSEN, follow, language_args, lock, system};
+use crate::{ARGS, CHOSEN, chosen, follow, language_args, lock, system};
 
 /// The longest one `devicectl` command may take: an install over the cable is the slow one.
 const DEVICECTL_LIMIT: Duration = Duration::from_secs(300);
@@ -198,18 +198,13 @@ impl Drop for Iphone {
 }
 
 impl Iphone {
-    /// Every wired iPhone, or only the one [`CHOSEN`] names. None but on a Mac.
+    /// Every wired iPhone, whichever [`CHOSEN`] names. None but on a Mac.
     pub async fn wired() -> Vec<Iphone> {
         if !cfg!(target_os = "macos") {
             return Vec::new();
         }
         let Ok(list) = devicectl(&["list", "devices"]).await else { return Vec::new() };
-        let only = std::env::var(CHOSEN).ok().filter(|v| !v.is_empty());
-        parse_wired(&list.to_string())
-            .into_iter()
-            .filter(|w| only.as_ref().is_none_or(|o| *o == w.udid || *o == w.name))
-            .map(Iphone::new)
-            .collect()
+        parse_wired(&list.to_string()).into_iter().map(Iphone::new).collect()
     }
 
     fn new(w: Wired) -> Self {
@@ -364,6 +359,10 @@ impl Device for Iphone {
 
     fn chosen_by(&self) -> Option<&str> {
         Some(CHOSEN)
+    }
+
+    fn is_chosen(&self) -> Option<bool> {
+        chosen().map(|c| c == self.udid || c == self.name)
     }
 
     fn can_run(&self, app: &AppSpec) -> bool {
