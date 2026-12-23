@@ -56,9 +56,15 @@ fn with_the_apps(ours: String, its: &[String]) -> String {
     format!("{ours}\n{FROM_APP}\n{}", its.join("\n"))
 }
 
+/// What failed, in Rehearse's words. They may quote the app, so a further line is set in: none
+/// stands as a line of the answer's own.
+fn failed_with(f: &Failure) -> String {
+    format!("{}: {}", f.code, f.message.replace('\n', "\n    "))
+}
+
 /// A failure in words: what it found on the screen, and what the app said, are the app's.
 fn words_of(f: &Failure) -> String {
-    with_the_apps(format!("{}: {}", f.code, f.message), &f.notes())
+    with_the_apps(failed_with(f), &f.notes())
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -278,7 +284,7 @@ impl Server {
                 let mut out = format!("step {}: {:?}", r.step, r.status).to_lowercase();
                 let mut its: Vec<String> = r.element.iter().map(|e| format!("on: {e}")).collect();
                 if let Some(f) = &r.failure {
-                    out.push_str(&format!("\n{}: {}", f.code, f.message));
+                    out.push_str(&format!("\n{}", failed_with(f)));
                     its.extend(f.notes());
                 }
                 if !r.changes.is_empty() {

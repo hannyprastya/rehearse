@@ -256,7 +256,10 @@ impl FlowRun<'_> {
         }
         if result.is_ok() && self.opts.workspace.fail_on_app_error {
             if let Some(e) = self.app_error.take() {
-                result = Err(fail(ErrorCode::AppError, format!("the app threw: {e}")));
+                result = Err(fail(
+                    ErrorCode::AppError,
+                    format!("the app threw: {}", crate::view::quoted(&self.bus.mask_text(&e))),
+                ));
             }
         }
 
@@ -533,7 +536,7 @@ impl FlowRun<'_> {
                             // One that matches is there, only not shown: off screen, as a long page's
                             // lower part, or hidden.
                             let unseen = select::find(&tree, &sel, cx, true).is_ok_and(|f| !f.is_empty());
-                            match (unseen, select::found_inside(&tree, &sel)) {
+                            match (unseen, select::found_inside(&tree, &sel, &|s| self.bus.mask_text(s))) {
                                 (true, _) => format!(
                                     "nothing shown matches `{}` after {waited}: one is there but off screen or \
                                      hidden. `scroll: {{ until: … }}` brings one that is off screen into view",

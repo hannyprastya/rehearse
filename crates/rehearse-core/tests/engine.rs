@@ -599,7 +599,7 @@ async fn app_errors_fail_the_step_when_the_workspace_says_so() {
         }
     });
     let c = run(&r, &flow("  - see: { id: pin }\n  - wait: 1s\n"), &o).await;
-    assert!(c.failure_message().starts_with("app_error: the app threw: Bad state"), "{}", c.failure_message());
+    assert!(c.failure_message().starts_with("app_error: the app threw: \"Bad state"), "{}", c.failure_message());
 }
 
 #[tokio::test]

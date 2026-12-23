@@ -276,7 +276,7 @@ pub fn describe(e: &Element) -> String {
 
 /// For a `/regex/` that matched nothing: an element whose words it finds inside, though not the
 /// whole of them, which a regular expression in a selector must match; with how to look inside.
-pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
+pub fn found_inside(tree: &Tree, sel: &Selector, mask: &dyn Fn(&str) -> String) -> Option<String> {
     for m in [&sel.text, &sel.value].into_iter().flatten() {
         let Some(p) = m.pattern() else { continue };
         let Ok(re) = Regex::new(p) else { continue };
@@ -285,8 +285,8 @@ pub fn found_inside(tree: &Tree, sel: &Selector) -> Option<String> {
                 if re.is_match(shown) {
                     return Some(format!(
                         "`/{p}/` must match the whole of an element's words, or one of its lines, and is only found \
-                         inside \"{}\": `/.*{p}.*/` looks inside",
-                        shown.trim()
+                         inside {}: `/.*{p}.*/` looks inside",
+                        crate::view::quoted(&mask(shown))
                     ));
                 }
             }
@@ -511,10 +511,10 @@ mod tests {
     #[test]
     fn a_regex_found_only_inside_words_says_how_to_look_inside() {
         let t = sign_in();
-        let hint = found_inside(&t, &sel("{ text: /ign/ }")).unwrap();
+        let hint = found_inside(&t, &sel("{ text: /ign/ }"), &str::to_owned).unwrap();
         assert!(hint.contains("\"Sign in\"") && hint.contains("`/.*ign.*/`"), "{hint}");
-        assert!(found_inside(&t, &sel("{ text: /nowhere/ }")).is_none());
-        assert!(found_inside(&t, &sel("{ text: ign }")).is_none(), "plain words are not a regex");
+        assert!(found_inside(&t, &sel("{ text: /nowhere/ }"), &str::to_owned).is_none());
+        assert!(found_inside(&t, &sel("{ text: ign }"), &str::to_owned).is_none(), "plain words are not a regex");
     }
 
     #[test]

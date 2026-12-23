@@ -137,22 +137,26 @@ fn short(s: &str) -> String {
     cut(&s.split_whitespace().collect::<Vec<_>>().join(" "), 80)
 }
 
+/// An app's words within one of Rehearse's own sentences: in quotes, on one line, and not too long.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("{:?}", cut(&s.split_whitespace().collect::<Vec<_>>().join(" "), 300))
+}
+
 /// Words with each web address cut before its `?` or `#`, and without what signs in to it: that is
-/// where one holds a key or a password, and a page the run's settings.
+/// where one holds a key or a password, and a page the run's settings. Where it is not clear what
+/// signs in (an `@` further on, after a `:`), more goes rather than less.
 pub(crate) fn bare_addresses(words: &str) -> String {
-    let bare = |piece: &str| {
-        let word = piece.trim_end();
-        let Some(host) = word.find("://").map(|at| at + 3) else { return piece.to_string() };
-        let end = word[host..].find(['?', '#']).map(|n| host + n);
-        let shown = &word[host..end.unwrap_or(word.len())];
-        let site = shown.find('/').unwrap_or(shown.len());
-        let shown = match shown[..site].rfind('@') {
-            Some(at) => format!("…{}", &shown[at..]),
-            None => shown.to_string(),
-        };
-        format!("{}{shown}{}{}", &word[..host], if end.is_some() { "…" } else { "" }, &piece[word.len()..])
+    static ADDRESS: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        let (scheme, end) = ("[A-Za-z][A-Za-z0-9+.-]*://", r#"\s"'<>"#);
+        let signs_in = format!("[^{end}/?#]*(?::[^{end}]*)?@");
+        regex::Regex::new(&format!("({scheme})({signs_in})?([^{end}?#,]*)([?#][^{end}]*)?")).ok()
+    });
+    let Some(address) = ADDRESS.as_ref() else { return words.into() };
+    let bare = |c: &regex::Captures<'_>| {
+        let signs_in = if c.get(2).is_some() { "…@" } else { "" };
+        format!("{}{signs_in}{}{}", &c[1], &c[3], if c.get(4).is_some() { "…" } else { "" })
     };
-    words.split_inclusive(char::is_whitespace).map(bare).collect()
+    address.replace_all(words, bare).into_owned()
 }
 
 /// Words of `most` characters at the most, with `…` for the rest.
@@ -436,12 +440,26 @@ mod tests {
 
     #[test]
     fn an_address_is_told_without_its_query_or_sign_in() {
-        assert_eq!(
-            bare_addresses("404 https://a.example/x.js?key=s3cret\n at wss://b.example/#t0ken why? #1"),
-            "404 https://a.example/x.js…\n at wss://b.example/… why? #1"
-        );
-        assert_eq!(bare_addresses("(https://ada:p@ss@a.example/@me)"), "(https://…@a.example/@me)");
-        assert_eq!(bare_addresses("no renderer, ada@b.example ://"), "no renderer, ada@b.example ://");
+        for (words, bare) in [
+            (
+                "404 https://a.example/x.js?key=s3cret\n at wss://b.example/#t0ken why? #1",
+                "404 https://a.example/x.js…\n at wss://b.example/… why? #1",
+            ),
+            // Each of several, however they are joined.
+            (
+                r#"{"a":"https://a.example/x?k=1","b":"https://u:pw@b.example/y"}"#,
+                r#"{"a":"https://a.example/x…","b":"https://…@b.example/y"}"#,
+            ),
+            ("https://a.example/x,https://u:pw@b.example/y,1", "https://a.example/x,https://…@b.example/y,1"),
+            // A password with characters an address should not have.
+            ("https://u:p/w?d#1@a.example/x", "https://…@a.example/x"),
+            ("https://key@a.example/x", "https://…@a.example/x"),
+            ("at http://127.0.0.1:5000/app.js:1:55", "at http://127.0.0.1:5000/app.js:1:55"),
+            ("https://a.example/@me", "https://a.example/@me"),
+            ("no renderer, ada@b.example ://", "no renderer, ada@b.example ://"),
+        ] {
+            assert_eq!(bare_addresses(words), bare);
+        }
     }
 
     #[test]
