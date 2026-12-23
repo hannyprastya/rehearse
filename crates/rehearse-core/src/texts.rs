@@ -136,7 +136,7 @@ impl Texts {
         }
     }
 
-    /// A pattern matching what the key shows on screen.
+    /// A pattern matching what the key shows on screen, once that has plain spaces.
     pub fn matcher(&self, key: &str, locale: Option<&str>) -> Result<Regex, String> {
         let Some(map) = self.pick(locale) else {
             return Err(format!(
@@ -156,7 +156,8 @@ impl Texts {
             let hint = if near.is_empty() { String::new() } else { format!(" Nearest: {}.", near.join(", ")) };
             return Err(format!("`{key}` is not a key in the app's translation files.{hint}"));
         };
-        Regex::new(&format!("^{}$", words_pattern(words))).map_err(|e| format!("`{key}`: {e}"))
+        Regex::new(&format!("^{}$", words_pattern(&crate::select::plain_spaces(words))))
+            .map_err(|e| format!("`{key}`: {e}"))
     }
 }
 

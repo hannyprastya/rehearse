@@ -57,16 +57,30 @@ pub fn find<'t>(
 /// trimmed. Between slashes, a regular expression that must match all of it.
 fn text_matches(target: &Target, shown: Option<&str>) -> bool {
     let Some(shown) = shown else { return false };
-    let candidates = std::iter::once(shown.trim()).chain(shown.lines().map(str::trim));
+    let any = |shown: &str, is: &dyn Fn(&str) -> bool| {
+        std::iter::once(shown.trim()).chain(shown.lines().map(str::trim)).any(is)
+    };
     match target {
-        Target::Exact(s) => candidates.into_iter().any(|c| c == s.trim()),
-        Target::Pattern(r) => candidates.into_iter().any(|c| r.is_match(c)),
+        Target::Exact(s) => any(&plain_spaces(shown), &|c| c == s),
+        Target::Words(r) => any(&plain_spaces(shown), &|c| r.is_match(c)),
+        Target::Pattern(r) => any(shown, &|c| r.is_match(c)),
     }
+}
+
+/// Words with a plain space for each that doesn't break a line (U+00A0, and the narrow U+202F).
+/// Number formatting puts them in amounts, and on the screen no one can tell them apart.
+pub(crate) fn plain_spaces(words: &str) -> std::borrow::Cow<'_, str> {
+    const UNBROKEN: [char; 2] = ['\u{a0}', '\u{202f}'];
+    if words.contains(UNBROKEN) { words.replace(UNBROKEN, " ").into() } else { words.into() }
 }
 
 #[derive(Debug)]
 enum Target {
+    /// Words as they are, with plain spaces.
     Exact(String),
+    /// A translation's words, with plain spaces, and anything where it takes a value.
+    Words(Regex),
+    /// The flow's own `/pattern/`, which means each character it says.
     Pattern(Regex),
 }
 
@@ -76,7 +90,7 @@ impl Target {
             Some(p) => Regex::new(&format!("^(?:{p})$"))
                 .map(Target::Pattern)
                 .map_err(|e| SelectorError(format!("`/{p}/` is not a regular expression: {e}"))),
-            None => Ok(Target::Exact(m.0.as_str().to_owned())),
+            None => Ok(Target::Exact(plain_spaces(m.0.as_str()).trim().to_owned())),
         }
     }
 }
@@ -99,7 +113,7 @@ impl<'s> Matcher<'s> {
                         "`t: {key}` needs the app's translation files: give `texts:` in the app's block"
                     ))
                 })?;
-                Some(Target::Pattern(texts.matcher(key.as_str(), cx.locale).map_err(SelectorError)?))
+                Some(Target::Words(texts.matcher(key.as_str(), cx.locale).map_err(SelectorError)?))
             }
         };
         Ok(Self {
@@ -323,14 +337,14 @@ impl Nearest {
 fn ranked<'t>(tree: &'t Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<(f64, &'t Element)> {
     let mut wants: Vec<String> = Vec::new();
     if let Some(t) = &sel.text {
-        wants.push(t.0.as_str().trim_matches('/').to_lowercase());
+        wants.push(plain_spaces(t.0.as_str().trim_matches('/')).to_lowercase());
     }
     if let Some(id) = &sel.id {
         wants.push(id.as_str().to_lowercase());
     }
     if let (Some(key), Some(texts)) = (&sel.t, cx.texts) {
         if let Some(words) = texts.words(key.as_str(), cx.locale) {
-            wants.push(words.to_lowercase());
+            wants.push(plain_spaces(words).to_lowercase());
         }
         wants.push(key.as_str().to_lowercase());
     }
@@ -340,7 +354,7 @@ fn ranked<'t>(tree: &'t Tree, sel: &Selector, cx: MatchCx<'_>) -> Vec<(f64, &'t 
         .filter(|e| e.label.is_some() || e.id.is_some())
         .map(|e| {
             let mut haystack: Vec<String> = Vec::new();
-            if let Some(l) = &e.label {
+            if let Some(l) = e.label.as_deref().map(plain_spaces) {
                 haystack.push(l.to_lowercase());
                 haystack.extend(l.lines().map(|x| x.trim().to_lowercase()));
             }
@@ -446,6 +460,27 @@ mod tests {
         let cx = MatchCx::default();
         assert_eq!(find(&t, &sel("{ width: 360, height: 48 }"), cx, false).unwrap().len(), 2);
         assert_eq!(find(&t, &sel("{ width: 355, tolerance: 6 }"), cx, false).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_space_that_breaks_no_line_is_a_space() {
+        let shown = Some("You are owed\nRp\u{a0}25.000");
+        let target = |t: &str| Target::from_match(&TextMatch(t.into())).unwrap();
+        for text in ["Rp 25.000", "Rp\u{a0}25.000", "Rp\u{202f}25.000"] {
+            assert!(text_matches(&target(text), shown), "{text:?}");
+            assert!(text_matches(&target(text), Some("Rp 25.000")), "{text:?} on a plain space");
+        }
+        assert!(text_matches(&target("1 234,50 €"), Some("1\u{202f}234,50\u{a0}€")));
+        assert!(!text_matches(&target("Rp25.000"), shown), "a space is still one");
+        assert!(!text_matches(&target("/Rp 25\\.000/"), shown), "a pattern means the characters it says");
+        assert!(text_matches(&target("/Rp\\s25\\.000/"), shown));
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("en.json"), "{ \"owed\": \"Rp\u{a0}{sum} owed\" }").unwrap();
+        let texts = crate::texts::Texts::load("*.json", dir.path()).unwrap();
+        let words = Target::Words(texts.matcher("owed", Some("en")).unwrap());
+        assert!(text_matches(&words, Some("Rp 25.000 owed")), "a translation's words too");
+        assert!(text_matches(&words, Some("Rp\u{a0}25.000 owed")));
     }
 
     #[test]
