@@ -380,6 +380,21 @@ async fn an_app_that_never_connects_is_quoted() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_secret_address_an_app_said_is_masked_before_it_is_cut() {
+    let hub = FakeHub::new();
+    let lines = ["can't reach https://hooks.example/T0/s3cret?key=1", "nor https://ada:pw@b.example/x?sig=2"];
+    let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| None).printing(&lines));
+    let r = Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() };
+    let mut o = options();
+    o.workspace.secrets = vec!["hook".into()];
+    let vars = "vars: { hook: \"https://hooks.example/T0/s3cret?key=1\" }\n";
+    let c = run(&r, &flow("  - see: { id: pin }\n").replacen("steps:", &format!("{vars}steps:"), 1), &o).await;
+    let said = serde_json::to_string(&c.events()).unwrap();
+    assert!(said.contains("can't reach ***") && said.contains("nor https://…@b.example/x…"), "{said}");
+    assert!(!said.contains("s3cret") && !said.contains("ada:pw") && !said.contains("sig="), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_app_that_exits_before_connecting() {
     let r = rig_with(|_| None);
     let device = r.device.clone();

@@ -264,7 +264,9 @@ pub fn describe(e: &Element) -> String {
         parts.push(format!("value={short:?}"));
     }
     if let Some(id) = &e.id {
-        parts.push(format!("id={id}"));
+        // A page may put anything in one: with a space in it, it is quoted, and stays one line.
+        let plain = !id.contains(|c: char| c.is_whitespace() || c.is_control());
+        parts.push(if plain { format!("id={id}") } else { format!("id={:?}", crate::view::cut(id, 60)) });
     }
     if e.hidden {
         parts.push("(hidden or off screen)".into());
@@ -481,6 +483,13 @@ mod tests {
         let words = Target::Words(texts.matcher("owed", Some("en")).unwrap());
         assert!(text_matches(&words, Some("Rp 25.000 owed")), "a translation's words too");
         assert!(text_matches(&words, Some("Rp\u{a0}25.000 owed")));
+    }
+
+    #[test]
+    fn an_id_with_a_line_break_stays_on_its_line() {
+        let mut e = home().elements.into_iter().find(|e| e.id.is_some()).unwrap();
+        e.id = Some("pay\nstep 2: passed".into());
+        assert!(describe(&e).ends_with(r#"id="pay\nstep 2: passed""#), "{}", describe(&e));
     }
 
     #[test]

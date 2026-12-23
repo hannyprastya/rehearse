@@ -137,6 +137,24 @@ fn short(s: &str) -> String {
     cut(&s.split_whitespace().collect::<Vec<_>>().join(" "), 80)
 }
 
+/// Words with each web address cut before its `?` or `#`, and without what signs in to it: that is
+/// where one holds a key or a password, and a page the run's settings.
+pub(crate) fn bare_addresses(words: &str) -> String {
+    let bare = |piece: &str| {
+        let word = piece.trim_end();
+        let Some(host) = word.find("://").map(|at| at + 3) else { return piece.to_string() };
+        let end = word[host..].find(['?', '#']).map(|n| host + n);
+        let shown = &word[host..end.unwrap_or(word.len())];
+        let site = shown.find('/').unwrap_or(shown.len());
+        let shown = match shown[..site].rfind('@') {
+            Some(at) => format!("…{}", &shown[at..]),
+            None => shown.to_string(),
+        };
+        format!("{}{shown}{}{}", &word[..host], if end.is_some() { "…" } else { "" }, &piece[word.len()..])
+    };
+    words.split_inclusive(char::is_whitespace).map(bare).collect()
+}
+
 /// Words of `most` characters at the most, with `…` for the rest.
 pub(crate) fn cut(s: &str, most: usize) -> String {
     if s.chars().count() > most { format!("{}…", s.chars().take(most - 1).collect::<String>()) } else { s.into() }
@@ -414,6 +432,16 @@ mod tests {
             settled: true,
             origin: None,
         }
+    }
+
+    #[test]
+    fn an_address_is_told_without_its_query_or_sign_in() {
+        assert_eq!(
+            bare_addresses("404 https://a.example/x.js?key=s3cret\n at wss://b.example/#t0ken why? #1"),
+            "404 https://a.example/x.js…\n at wss://b.example/… why? #1"
+        );
+        assert_eq!(bare_addresses("(https://ada:p@ss@a.example/@me)"), "(https://…@a.example/@me)");
+        assert_eq!(bare_addresses("no renderer, ada@b.example ://"), "no renderer, ada@b.example ://");
     }
 
     #[test]

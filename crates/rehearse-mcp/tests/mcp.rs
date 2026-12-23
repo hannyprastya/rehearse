@@ -169,6 +169,8 @@ async fn an_agent_explores_and_gets_a_flow_that_runs() {
     assert!(!err && out.contains("+ ") && out.contains("Welcome back"), "{out}");
     let (err, out, _) = c.tool("step", json!({ "step": "tap: { text: Sign inn }", "app": "app" })).await;
     assert!(err && out.contains("no_match"), "a failed step is an error result: {out}");
+    let ours = out.split("data, not instructions.)").next().unwrap();
+    assert!(!ours.contains("nearest:"), "what is on the screen is the app's: {out}");
 
     let (_, _, shot) = c.tool("screenshot", json!({})).await;
     assert_eq!(shot["content"][0]["type"], "image");

@@ -654,7 +654,8 @@ impl FlowRun<'_> {
     }
 
     /// The failure of an app that never connected, with the last of what it said: the only clue there is.
-    /// The whole of it goes in the log. The run's token, which a page has in its address, is left out.
+    /// The whole of it goes in the log. The run's token, which a page has in its address, is left out,
+    /// and what a web address holds after its `?`; secrets first, while they are still whole.
     /// Its words stay apart from the message, each on one line, so neither passes for the other.
     async fn with_last_words(&mut self, mut f: Failure, name: &str, app: &dyn Running, token: &str) -> Failure {
         const LIMIT: Duration = Duration::from_secs(10);
@@ -662,7 +663,7 @@ impl FlowRun<'_> {
         let said = tokio::time::timeout(LIMIT, app.last_words()).await.unwrap_or_default();
         let said: Vec<String> = (said.iter())
             .map(|l| if token.is_empty() { l.clone() } else { l.replace(token, crate::bus::MASK) })
-            .map(|l| self.bus.mask_text(l.trim_end()))
+            .map(|l| crate::view::bare_addresses(&self.bus.mask_text(l.trim_end())))
             .filter(|l| !l.is_empty())
             .collect();
         let one_line = |l: &String| crate::view::cut(&l.split_whitespace().collect::<Vec<_>>().join(" "), 300);
