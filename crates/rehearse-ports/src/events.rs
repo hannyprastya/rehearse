@@ -46,6 +46,22 @@ pub struct Failure {
     /// For `no_match` and `several_match`: the elements it might have meant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nearest: Vec<String>,
+    /// For an app that never connected: the last lines it said. They are the app's words, not
+    /// Rehearse's, so whoever hands a failure to a model marks them as such.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
+}
+
+impl Failure {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Failure { code, message: message.into(), nearest: Vec::new(), said: Vec::new() }
+    }
+
+    /// What goes under its message, a line each.
+    pub fn notes(&self) -> Vec<String> {
+        let nearest = self.nearest.iter().map(|n| format!("nearest: {n}"));
+        nearest.chain(self.said.iter().map(|l| format!("it said: {l}"))).collect()
+    }
 }
 
 /// A file a step made: a screenshot, a tree. The bytes go to the results

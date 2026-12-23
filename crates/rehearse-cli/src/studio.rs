@@ -584,7 +584,7 @@ impl Bench for Desk {
     }
 
     async fn open(&self, path: &str, text: &str, feed: Box<dyn Sink>) -> Result<Opened, Failure> {
-        let fail = |code: ErrorCode, message: String| Failure { code, message, nearest: Vec::new() };
+        let fail = |code: ErrorCode, message: String| Failure::new(code, message);
         let setup = |e: String| fail(ErrorCode::SetupFailed, e);
         let ws = self.now().map_err(setup)?;
         let platform = prep::platform(self.platform.as_deref(), &ws).map_err(setup)?;

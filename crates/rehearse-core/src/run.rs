@@ -134,7 +134,7 @@ pub(crate) fn slug(index: usize, name: &str) -> String {
 }
 
 pub(crate) fn fail(code: ErrorCode, message: impl Into<String>) -> Failure {
-    Failure { code, message: message.into(), nearest: Vec::new() }
+    Failure::new(code, message)
 }
 
 fn status_of(f: &Failure) -> FlowStatus {
@@ -655,6 +655,7 @@ impl FlowRun<'_> {
 
     /// The failure of an app that never connected, with the last of what it said: the only clue there is.
     /// The whole of it goes in the log. The run's token, which a page has in its address, is left out.
+    /// Its words stay apart from the message, each on one line, so neither passes for the other.
     async fn with_last_words(&mut self, mut f: Failure, name: &str, app: &dyn Running, token: &str) -> Failure {
         const LIMIT: Duration = Duration::from_secs(10);
         const SHOWN: usize = 8;
@@ -664,10 +665,8 @@ impl FlowRun<'_> {
             .map(|l| self.bus.mask_text(l.trim_end()))
             .filter(|l| !l.is_empty())
             .collect();
-        if !said.is_empty() {
-            let last = said[said.len().saturating_sub(SHOWN)..].iter().map(|l| crate::view::cut(l, 300));
-            f.message = format!("{}\nThe last it said:\n  {}", f.message, last.collect::<Vec<_>>().join("\n  "));
-        }
+        let one_line = |l: &String| crate::view::cut(&l.split_whitespace().collect::<Vec<_>>().join(" "), 300);
+        f.said = said[said.len().saturating_sub(SHOWN)..].iter().map(one_line).collect();
         for message in said {
             let level = rehearse_protocol::LogLevel::Info;
             self.pending.push((name.to_string(), DriverEvent::Log { level, message }));

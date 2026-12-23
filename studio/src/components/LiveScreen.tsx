@@ -354,6 +354,11 @@ function Waiting({ studio }: { studio: Studio }) {
         <>
           <div className="w-full whitespace-pre-wrap rounded-md border border-rose-500/25 bg-rose-500/10 p-2.5 text-left text-rose-700 dark:text-rose-300">
             <strong>The app did not start.</strong> {session.failure.message}
+            {session.failure.said?.map((l, i) => (
+              <div key={i} className="mt-1 break-words font-mono text-xs">
+                it said: {l}
+              </div>
+            ))}
           </div>
           {start}
         </>

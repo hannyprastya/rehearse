@@ -96,6 +96,7 @@ fn events() -> Vec<Event> {
                 code: ErrorCode::NoMatch,
                 message: "nothing matches `text=\"Paid\"` after 10s".into(),
                 nearest: vec!["\"Pay\" & more".into()],
+                said: Vec::new(),
             }),
         },
         Event::FlowFinished {
@@ -106,6 +107,7 @@ fn events() -> Vec<Event> {
                 code: ErrorCode::NoMatch,
                 message: "nothing matches `text=\"Paid\"` after 10s".into(),
                 nearest: vec!["\"Pay\" & more".into()],
+                said: Vec::new(),
             }),
         },
         Event::FlowStarted {
@@ -124,6 +126,7 @@ fn events() -> Vec<Event> {
                 code: ErrorCode::NotConnected,
                 message: "did not connect".into(),
                 nearest: vec![],
+                said: Vec::new(),
             }),
         },
         Event::RunFinished { passed: 0, failed: 2, duration_ms: 40200, flaky: 0 },
@@ -251,6 +254,7 @@ fn flaky_events() -> Vec<Event> {
         code: ErrorCode::NoMatch,
         message: "nothing matches `text=\"Synced\"` after 10s".into(),
         nearest: vec![],
+        said: Vec::new(),
     };
     let mut ev = vec![Event::RunStarted {
         version: "rehearse-results/1".into(),

@@ -18,11 +18,6 @@ impl Console {
         Self { json, prefix: String::new(), attempt: 1 }
     }
 
-    /// Words of several lines, each further one marked and set in as the first is.
-    fn under(&self, words: &str, by: usize) -> String {
-        words.replace('\n', &format!("\n{}{:by$}", self.prefix, ""))
-    }
-
     /// Lines marked as one shard's: `[2] `.
     pub fn for_shard(json: bool, shard: usize) -> Self {
         Self { json, prefix: format!("[{shard}] "), attempt: 1 }
@@ -67,9 +62,9 @@ impl Sink for Console {
                 let moving = if *unsettled { "  (screen still moving)" } else { "" };
                 outln!("{}  {} {:>6} {verb}  {}ms{moving}", self.prefix, mark(*status), num.join("."), duration_ms);
                 if let Some(f) = failure {
-                    outln!("{}         {}: {}", self.prefix, f.code, self.under(&f.message, 9));
-                    for n in &f.nearest {
-                        outln!("{}         nearest: {n}", self.prefix);
+                    outln!("{}         {}: {}", self.prefix, f.code, f.message);
+                    for n in f.notes() {
+                        outln!("{}         {n}", self.prefix);
                     }
                 }
             }
@@ -86,7 +81,10 @@ impl Sink for Console {
                     _ => outln!("{}  => {word}", self.prefix),
                 }
                 if let (FlowStatus::Error, Some(f)) = (status, failure) {
-                    outln!("{}     {}: {}", self.prefix, f.code, self.under(&f.message, 5));
+                    outln!("{}     {}: {}", self.prefix, f.code, f.message);
+                    for n in f.notes() {
+                        outln!("{}       {n}", self.prefix);
+                    }
                 }
             }
             Event::RunFinished { passed, failed, duration_ms, flaky } => {
@@ -100,17 +98,5 @@ impl Sink for Console {
             _ => {}
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn further_lines_are_marked_and_set_in_as_the_first() {
-        let c = Console { json: false, prefix: "[2] ".into(), attempt: 1 };
-        assert_eq!(c.under("one", 5), "one");
-        assert_eq!(c.under("one\n  two", 5), "one\n[2]        two");
     }
 }

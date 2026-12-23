@@ -288,8 +288,7 @@ async fn open_session(
     vars: &[String],
     results: &Path,
 ) -> Result<(rehearse_core::Session, String, PathBuf), Failure> {
-    let setup =
-        |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
+    let setup = |e: String| Failure::new(rehearse_protocol::ErrorCode::SetupFailed, e);
     let (ws, base) = prep::load_workspace(workspace).map_err(setup)?;
     let ws = prep::settle(ws, environment).map_err(setup)?;
     let source = prep::one_flow(flow, &ws, &base).map_err(setup)?;
@@ -316,8 +315,7 @@ pub async fn host(a: HostArgs) -> ExitCode {
         let _ = std::fs::write(&err_file, serde_json::to_string(&f).unwrap_or_default());
         ExitCode::from(exit::FAILED)
     };
-    let setup =
-        |e: String| Failure { code: rehearse_protocol::ErrorCode::SetupFailed, message: e, nearest: Vec::new() };
+    let setup = |e: String| Failure::new(rehearse_protocol::ErrorCode::SetupFailed, e);
     let (session, flow_file, base) = match open_session(
         &a.flow,
         a.workspace.as_deref(),
@@ -348,8 +346,8 @@ pub async fn host(a: HostArgs) -> ExitCode {
 
 fn failure_text(f: &Failure) -> String {
     let mut s = format!("{}: {}", f.code, f.message);
-    for n in &f.nearest {
-        s.push_str(&format!("\n  nearest: {n}"));
+    for n in f.notes() {
+        s.push_str(&format!("\n  {n}"));
     }
     s
 }

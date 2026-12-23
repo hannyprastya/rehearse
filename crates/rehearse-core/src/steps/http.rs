@@ -347,6 +347,7 @@ pub(super) async fn http(run: &mut FlowRun<'_>, a: &Http, path: &[usize]) -> Ste
                     excerpt(&answer.text)
                 ),
                 nearest: Vec::new(),
+                said: Vec::new(),
             });
         }
         tokio::time::sleep(AGAIN).await;

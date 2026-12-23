@@ -87,6 +87,9 @@ pub(crate) fn render(doc: &RunDoc) -> String {
         ));
         if let Some(fl) = &f.failure {
             s.push_str(&format!("<pre class=\"{class}\">{}: {}</pre>", fl.code, esc(&fl.message)));
+            for n in fl.said.iter().map(|l| format!("it said: {l}")) {
+                s.push_str(&format!("<div>{}</div>", esc(&n)));
+            }
         }
         for v in &f.videos {
             s.push_str(&format!("<video controls preload=\"metadata\" src=\"{}\"></video>", href(v)));
@@ -126,8 +129,8 @@ fn steps_table(steps: &[crate::StepDoc]) -> String {
         }
         if let Some(fl) = &st.failure {
             detail.push_str(&format!("<pre>{}: {}</pre>", fl.code, esc(&fl.message)));
-            for n in &fl.nearest {
-                detail.push_str(&format!("<div>nearest: {}</div>", esc(n)));
+            for n in fl.notes() {
+                detail.push_str(&format!("<div>{}</div>", esc(&n)));
             }
         }
         for file in &st.files {

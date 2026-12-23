@@ -447,6 +447,19 @@ fn uncaught(p: &Value) -> String {
     words.unwrap_or("an uncaught error").to_string()
 }
 
+/// Words with each web address cut before its `?` or `#`: that is where one holds a key or a
+/// signature, and a page the run's settings.
+fn bare_addresses(words: &str) -> String {
+    let bare = |piece: &str| {
+        let word = piece.trim_end();
+        match word.find("://").and_then(|at| word[at..].find(['?', '#']).map(|end| at + end)) {
+            Some(end) => format!("{}…{}", &word[..end], &piece[word.len()..]),
+            None => piece.to_string(),
+        }
+    };
+    words.split_inclusive(char::is_whitespace).map(bare).collect()
+}
+
 /// How far a page came, and all it wrote to its console, asked for the first time now: the browser
 /// keeps what was said before anyone listened. For a page whose own driver never connected.
 pub(crate) async fn how_far(cdp: &crate::cdp::Cdp) -> Vec<String> {
@@ -466,9 +479,7 @@ pub(crate) async fn how_far(cdp: &crate::cdp::Cdp) -> Vec<String> {
             "Runtime.exceptionThrown" => said.push(format!("uncaught: {}", uncaught(&p))),
             "Log.entryAdded" => {
                 let of = |k: &str| p.pointer(&format!("/entry/{k}")).and_then(Value::as_str).unwrap_or_default();
-                // Without what follows a `#`, where a page's address holds the run's settings.
-                let url = of("url").split('#').next().unwrap_or_default().to_string();
-                said.push(format!("browser: {} {url}", of("text")).trim_end().to_string());
+                said.push(format!("browser: {} {}", of("text"), of("url")));
             }
             _ => {}
         }
@@ -482,7 +493,7 @@ pub(crate) async fn how_far(cdp: &crate::cdp::Cdp) -> Vec<String> {
         Ok(r) => r.pointer("/result/value").and_then(Value::as_str).unwrap_or("the page gave no state").to_string(),
         Err(e) => format!("the page does not answer: {e}"),
     });
-    said
+    said.iter().map(|l| bare_addresses(l.trim_end())).collect()
 }
 
 impl BrowserDriver {
@@ -1304,6 +1315,15 @@ impl Driver for BrowserDriver {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_told_without_its_query() {
+        assert_eq!(
+            bare_addresses("404 https://a.example/x.js?key=s3cret\n at wss://b.example/#t0ken why? #1"),
+            "404 https://a.example/x.js…\n at wss://b.example/… why? #1"
+        );
+        assert_eq!(bare_addresses("no renderer"), "no renderer");
+    }
 
     #[test]
     fn keys_as_the_browser_takes_them() {

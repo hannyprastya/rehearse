@@ -398,7 +398,7 @@ impl FlowRun<'_> {
                     self.check_alive(app).await?;
                     return Err(fail(ErrorCode::AppCrashed, format!("app `{app}`: {}", e.message)));
                 }
-                Err(Failure { code: e.code, message: e.message, nearest: Vec::new() })
+                Err(Failure::new(e.code, e.message))
             }
         }
     }
@@ -506,6 +506,7 @@ impl FlowRun<'_> {
                                     sel.describe()
                                 ),
                                 nearest: found.iter().take(5).map(|e| self.describe(e)).collect(),
+                                said: Vec::new(),
                             });
                         }
                     }
@@ -524,6 +525,7 @@ impl FlowRun<'_> {
                             .take(3)
                             .map(|e| self.describe(e))
                             .collect(),
+                        said: Vec::new(),
                     },
                     _ => Failure {
                         code: ErrorCode::NoMatch,
@@ -544,6 +546,7 @@ impl FlowRun<'_> {
                             }
                         },
                         nearest: select::nearest(&tree, &sel, cx, &|e| self.describe(e)),
+                        said: Vec::new(),
                     },
                 });
             }
@@ -644,6 +647,7 @@ impl FlowRun<'_> {
                         code: ErrorCode::CheckFailed,
                         message: format!("`{r}` still shows, after the step's whole timeout"),
                         nearest: vec![self.describe(&e)],
+                        said: Vec::new(),
                     });
                 }
                 (Want::None, Some(_)) => self.wait_change(app, deadline).await,

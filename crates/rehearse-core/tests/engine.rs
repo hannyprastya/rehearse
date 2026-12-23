@@ -360,14 +360,21 @@ async fn an_app_that_never_connects_says_what_to_check() {
 #[tokio::test(start_paused = true)]
 async fn an_app_that_never_connects_is_quoted() {
     let hub = FakeHub::new();
-    let lines = ["first", "", "opened #REHEARSE_TOKEN=$TOKEN", "a", "b", "c", "d", "e", "f", "no such file: x.wasm"];
+    let lines =
+        ["first", "", "opened #REHEARSE_TOKEN=$TOKEN", "a", "b", "c", "d", "e\n f", "g", "no such file: x.wasm"];
     let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| None).printing(&lines));
     let token = hub.endpoint().token;
     let r = Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() };
     let c = run(&r, &flow("  - see: { id: pin }\n"), &options()).await;
     let m = c.failure_message();
-    assert!(m.starts_with("not_connected") && m.contains("The last it said:\n") && m.contains("x.wasm"), "{m}");
-    assert!(!m.contains("first"), "the last of it: {m}");
+    assert!(m.starts_with("not_connected") && !m.contains("x.wasm"), "the app's words are not the message: {m}");
+    let said_last = c.events().iter().find_map(|e| match e {
+        Event::FlowFinished { failure: Some(f), .. } => Some(f.said.clone()),
+        _ => None,
+    });
+    let said_last = said_last.unwrap();
+    assert_eq!(said_last.last().unwrap(), "no such file: x.wasm");
+    assert!(said_last.len() == 8 && said_last.contains(&"e f".to_string()), "a line each: {said_last:?}");
     let said = serde_json::to_string(&c.events()).unwrap();
     assert!(said.contains("first") && !said.contains(&token), "all of it in the log, but for the token: {said}");
 }

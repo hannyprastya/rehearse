@@ -445,6 +445,7 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
     let failure = outcome.failure.map(|f| Failure {
         message: run.bus.mask_text(&f.message),
         nearest: f.nearest.iter().map(|n| run.bus.mask_text(n)).collect(),
+        said: f.said.iter().map(|l| run.bus.mask_text(l)).collect(),
         ..f
     });
     StepReport {
