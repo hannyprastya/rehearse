@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Released together with Rehearse 1.1.0, where `openLink` can start the app on Android and on an iOS
+  simulator. Nothing else changes in the driver: an app built with 1.0.1 works as before.
+
 ## 1.0.1
 
 - A tap, a double tap, a long press, `setText` and a swipe from an element no longer land on what

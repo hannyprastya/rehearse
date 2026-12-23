@@ -108,7 +108,7 @@ Give the elements flows need an identifier where the toolkit has one: an `Automa
 ```yaml
 # pubspec.yaml
 dependencies:
-  rehearse_driver: ^1.0.1                      # from pub.dev, the version your `rehearse` is
+  rehearse_driver: ^1.1.0                      # from pub.dev, the version your `rehearse` is
 ```
 
 ```dart

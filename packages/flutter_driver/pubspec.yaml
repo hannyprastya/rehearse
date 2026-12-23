@@ -2,7 +2,7 @@ name: rehearse_driver
 description: >-
   Lets Rehearse drive a Flutter app through flows written in YAML. Compiled
   into the app's test build only, from a separate entry point.
-version: 1.0.1
+version: 1.1.0
 homepage: https://github.com/hannyprastya/rehearse
 repository: https://github.com/hannyprastya/rehearse/tree/main/packages/flutter_driver
 issue_tracker: https://github.com/hannyprastya/rehearse/issues
