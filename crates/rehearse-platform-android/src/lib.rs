@@ -47,6 +47,12 @@ const ADB_LIMIT: Duration = Duration::from_secs(180);
 /// The intent extra the app's own arguments travel in.
 const ARGS_EXTRA: &str = "REHEARSE_ARGS";
 
+/// What `am` said of a start that failed, from its first error on, out of adb's words for the failure.
+pub fn am_said(failure: &str) -> Option<&str> {
+    let said = failure.split_once("` failed: ")?.1;
+    said.find("Error").map(|at| said[at..].trim())
+}
+
 /// What starts an app.
 #[derive(Debug, Clone, Copy)]
 pub enum Opened<'a> {
@@ -760,7 +766,14 @@ impl Device for AndroidDevice {
             None => Opened::Activity(&activity),
         };
         let line = start_command(user, opened, &l.endpoint.url, &l.endpoint.token, &l.name, &l.args);
-        let started = self.shell(&line).await?;
+        // A failure of `am` comes as adb's, which repeats the line: only `am`'s own words are told.
+        let started = match self.shell(&line).await {
+            Ok(out) => out,
+            Err(e) => match am_said(&e.0) {
+                Some(said) => said.to_string(),
+                None => return Err(e),
+            },
+        };
         if started.contains("Error") {
             return Err(DeviceError(match &l.link {
                 Some(link) => format!("{package} has nothing that opens {link}: {}", started.trim()),
@@ -1419,6 +1432,14 @@ mod tests {
             start_command(10, Opened::Activity("a/.B"), "u", "t", "n", &["--server=x".into(), "a,b".into()]);
         assert!(with_args.starts_with("am start -W --user 10 -n 'a/.B'"), "{with_args}");
         assert!(with_args.ends_with(" --esal REHEARSE_ARGS '--server=x,a\\,b'"), "{with_args}");
+    }
+
+    #[test]
+    fn a_failed_start_is_told_in_ams_words_without_the_line() {
+        let failure = "`adb shell am start -d 'x://a' --es REHEARSE_TOKEN 't0k3n' 'dev.x'` failed: Starting: Intent { }\n\
+                       Error: Activity not started, unable to resolve Intent { }";
+        assert_eq!(am_said(failure), Some("Error: Activity not started, unable to resolve Intent { }"));
+        assert_eq!(am_said("`adb shell am start` took over 60s"), None);
     }
 
     #[test]

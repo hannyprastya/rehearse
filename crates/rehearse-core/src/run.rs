@@ -642,10 +642,11 @@ impl FlowRun<'_> {
         };
         self.engine.hub.forget(name).await;
         self.refs.forget(name);
-        let running = device
-            .launch(spec, &launch)
-            .await
-            .map_err(|e| fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}")))?;
+        let running = device.launch(spec, &launch).await.map_err(|e| {
+            // A device's own words for a failure may repeat the command, with the run's token in it.
+            let e = without_token(&e.0, &launch.endpoint.token);
+            fail(ErrorCode::SetupFailed, format!("app `{name}` could not start: {e}"))
+        })?;
         let given = running.driver();
         let outside = given.is_some();
         let driver = match given {
@@ -691,7 +692,7 @@ impl FlowRun<'_> {
         const SHOWN: usize = 8;
         let said = tokio::time::timeout(LIMIT, app.last_words()).await.unwrap_or_default();
         let said: Vec<String> = (said.iter())
-            .map(|l| if token.is_empty() { l.clone() } else { l.replace(token, crate::bus::MASK) })
+            .map(|l| without_token(l, token))
             .map(|l| crate::view::bare_addresses(&self.bus.mask_text(l.trim_end())))
             .filter(|l| !l.is_empty())
             .collect();
@@ -918,6 +919,10 @@ impl Placement {
         }
         out
     }
+}
+
+fn without_token(text: &str, token: &str) -> String {
+    if token.is_empty() { text.to_string() } else { text.replace(token, crate::bus::MASK) }
 }
 
 /// Where each of a flow's apps runs. Apps grouped by the device they name

@@ -394,6 +394,29 @@ async fn a_secret_address_an_app_said_is_masked_before_it_is_cut() {
     assert!(!said.contains("s3cret") && !said.contains("ada:pw") && !said.contains("sig="), "{said}");
 }
 
+#[tokio::test]
+async fn a_failed_start_does_not_tell_the_runs_token() {
+    let hub = FakeHub::new();
+    let device = FakeDevice::new("windows", hub.clone(), |_| None).failing("`start --token '$TOKEN'` failed: no");
+    let device = Arc::new(device);
+    let r = Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() };
+    let c = run(
+        &r,
+        &flow(
+            "  - see: { id: pin }
+",
+        ),
+        &options(),
+    )
+    .await;
+    assert!(
+        c.failure_message().contains("could not start: `start --token '***'` failed: no"),
+        "{}",
+        c.failure_message()
+    );
+    assert!(!serde_json::to_string(&c.events()).unwrap().contains("fake-token"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_app_that_exits_before_connecting() {
     let r = rig_with(|_| None);
