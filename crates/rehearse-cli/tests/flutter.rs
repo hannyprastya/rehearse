@@ -189,6 +189,8 @@ fn android_the_systems_own_screens_are_answered() {
     let apk = example().join("build/app/outputs/flutter-apk/app-release.apk");
     assert!(apk.is_file(), "{} is not built: run `cargo xtask driver` with a device attached", apk.display());
     let mocking = mock_locations();
+    // Its screen off, as one left alone is: the first launch wakes it, or its app would draw nothing.
+    on_device("input keyevent KEYCODE_SLEEP");
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(
         &example(),

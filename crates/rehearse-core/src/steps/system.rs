@@ -4,16 +4,21 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use rehearse_flow::Step;
 use rehearse_flow::steps::{Dialog, System};
 use rehearse_protocol::ErrorCode;
 
-use crate::pipeline::{CALL_LIMIT, Done, StepResult};
+use crate::pipeline::{Done, StepResult};
 use crate::run::{FlowRun, fail};
 
 /// The Wait button of Android's app-not-responding dialog.
 pub(crate) const ANR_WAIT: &str = "android:id/aerr_wait";
+
+/// How long, past the step's own time, a device may take over its PIN: its lock screen comes and goes
+/// in its own time on a slow machine, and the device gives up by itself.
+const UNLOCK_LIMIT: Duration = Duration::from_secs(60);
 
 pub(super) fn system<'a>(
     run: &'a mut FlowRun<'_>,
@@ -40,7 +45,7 @@ pub(super) fn system<'a>(
                     Some(app) => run.device_of(app)?,
                     None => run.device()?,
                 };
-                let limit = run.timeout(step) + CALL_LIMIT;
+                let limit = run.timeout(step) + UNLOCK_LIMIT;
                 match tokio::time::timeout(limit, device.enter_pin(&pin)).await {
                     Err(_) => {
                         Err(fail(ErrorCode::Internal, format!("entering the PIN took over {}s", limit.as_secs())))
