@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -30,16 +31,21 @@ final class Seen {
 /// pixels; Flutter's are logical pixels, so points are divided by the
 /// view's pixel ratio on the way in.
 final class Surface {
-  Surface({required Wait wait, Duration Function()? clock, bool Function()? drawn})
+  Surface({required Wait wait, Duration Function()? clock, bool Function()? drawn, bool byPlace = kReleaseMode})
     : _wait = wait, // ignore: prefer_initializing_formals (a private field, a public name)
       _clock = clock ?? _stopwatch(),
-      _drawn = drawn ?? (() => WidgetsBinding.instance.firstFrameRasterized);
+      _drawn = drawn ?? (() => WidgetsBinding.instance.firstFrameRasterized),
+      _byPlace = byPlace; // ignore: prefer_initializing_formals (a private field, a public name)
 
   final Wait _wait;
 
   /// Whether the first frame has reached the screen. Tests, which draw no
   /// real frames, say so themselves.
   final bool Function() _drawn;
+
+  /// Whether what draws an element is found by its place on the screen: Flutter tells it only
+  /// where the app isn't a release build.
+  final bool _byPlace;
 
   /// Time since the driver started.
   final Duration Function() _clock;
@@ -59,6 +65,9 @@ final class Surface {
 
   /// The longest an action waits for the frame it caused.
   static const frameLimit = Duration(seconds: 1);
+
+  /// How long an action waits for what covers its element to go, as the web's driver does.
+  static const uncovered = Duration(seconds: 5);
 
   // The tree ----------------------------------------------------------------
 
@@ -274,9 +283,12 @@ final class Surface {
         }, 'erase from');
       case p.Scroll(:final node, :final direction):
         await _scroll(node, direction);
-      case p.Swipe(:final from, :final to, :final durationMs):
+      case p.Swipe(:final node, :final from, :final to, :final durationMs):
         final view = _firstView();
-        await _drag(_logical(view, from), _logical(view, to), Duration(milliseconds: durationMs));
+        final by = _logical(view, to).offset - _logical(view, from).offset;
+        // From an element: from where it can be touched now, as far as was asked.
+        final start = node == null ? _logical(view, from) : await _target(node, null);
+        await _drag(start, _Spot(start.offset + by, start.viewId), Duration(milliseconds: durationMs));
       case p.Key(:final key):
         await _key(Chord.parse(key));
       case p.HideKeyboard():
@@ -313,22 +325,54 @@ final class Surface {
     return _Spot(Offset(point.x / ratio, point.y / ratio), view.flutterView.viewId);
   }
 
-  /// Where to touch: the centre of what shows of a node (scrolled into view
-  /// first), or a point.
+  /// Where to touch: a point, or the centre of what shows of a node, scrolled into view first.
+  ///
+  /// Where something else would take the touch at that centre (a bar floating over a list, a snack
+  /// bar), the node is moved to the middle of the list it is in; if it is covered there too, another
+  /// point of it is touched. With none free, the touch waits for the cover to go, then fails naming
+  /// it, rather than land on it.
   Future<_Spot> _target(int? node, p.Point? point) async {
     if (node == null) {
       if (point == null) throw const FormatException('an action needs a node or a point');
       return _logical(_firstView(), point);
     }
-    final seen = await _bringIntoView(node);
-    final r = seen.element.rect;
-    final screen = Offset.zero & seen.view.flutterView.physicalSize;
-    final shown = ui.Rect.fromLTWH(r.x, r.y, r.width, r.height).intersect(screen);
-    if (seen.element.hidden || shown.isEmpty) {
-      throw DriverException(p.ErrorCodes.noMatch, 'node $node is off screen and could not be scrolled into view');
+    final started = _clock();
+    for (var look = 0; ; look++) {
+      final seen = await _bringIntoView(node);
+      final r = seen.element.rect;
+      final screen = Offset.zero & seen.view.flutterView.physicalSize;
+      final shown = ui.Rect.fromLTWH(r.x, r.y, r.width, r.height).intersect(screen);
+      if (seen.element.hidden || shown.isEmpty) {
+        throw DriverException(p.ErrorCodes.noMatch, 'node $node is off screen and could not be scrolled into view');
+      }
+      final ratio = seen.view.flutterView.devicePixelRatio;
+      _Spot spot(Offset at) => _Spot(at / ratio, seen.view.flutterView.viewId);
+      final drawn = _drawnBy(seen);
+      // What a list has scrolled half away shows only in part.
+      final inList = shown.intersect(drawn.clip);
+      final area = inList.isEmpty ? shown : inList;
+      final centre = spot(area.center);
+      final cover = _coverAt(seen, drawn, centre);
+      if (cover == null) return centre;
+      if (look == 0 && await _centreInList(drawn)) continue;
+      final free = _freePoint(seen, drawn, area, spot);
+      final late = _clock() - started >= uncovered;
+      if (free == null && !late) {
+        await _wait(const Duration(milliseconds: 100));
+        continue;
+      }
+      final name = _named(_nameable(cover, seen, area.center));
+      if (free == null) {
+        throw DriverException(
+          p.ErrorCodes.noMatch,
+          'it is covered by $name, which would take the touch: nothing was touched. '
+          'Close or wait for what covers it, or scroll it clear',
+        );
+      }
+      // In the step's log: a touch that is not at the centre needs its reason.
+      debugPrint('rehearse: node $node is covered by $name at its centre, so it is touched beside that');
+      return free;
     }
-    final ratio = seen.view.flutterView.devicePixelRatio;
-    return _Spot(shown.center / ratio, seen.view.flutterView.viewId);
   }
 
   /// Scrolls a node that is built but out of view into view: by its own
@@ -344,7 +388,9 @@ final class Surface {
     }
     for (var page = 0; page < 20 && seen.element.hidden; page++) {
       final byNode = {for (final s in read()) s.node.id: s};
-      final list = _scrollableAround(seen, byNode, down: false);
+      // One around it: what the element itself scrolls (a row swiped aside) does not bring it in.
+      final around = byNode[seen.element.parent];
+      final list = around == null ? null : _scrollableAround(around, byNode, down: false);
       if (list == null) break;
       final r = seen.element.rect;
       final s = list.element.rect;
@@ -461,6 +507,200 @@ final class Surface {
       last = at;
     }
     _send(_up(id, _Spot(to.offset, from.viewId)));
+  }
+
+  // What covers what --------------------------------------------------------
+
+  /// What draws [seen]: the render object its semantics come from, or those that take its place on
+  /// the screen, the likeliest first. None for a link inside a text, which has no render object of
+  /// its own.
+  _Drawn _drawnBy(Seen seen) {
+    final screen = Offset.zero & seen.view.flutterView.physicalSize;
+    final place = _rect(seen);
+    final whole = <(RenderObject, ui.Rect)>[];
+    final inPart = <(RenderObject, ui.Rect)>[];
+    void visit(RenderObject object, Matrix4 transform, ui.Rect clip) {
+      if (_byPlace) {
+        final bounds = MatrixUtils.transformRect(transform, object.semanticBounds);
+        if (_same(bounds, place)) {
+          whole.add((object, clip));
+        } else if (_same(bounds.intersect(clip), place.intersect(clip))) {
+          // Its semantics may be cut to what its list lets show.
+          inPart.add((object, clip));
+        }
+      } else if (identical(object.debugSemantics, seen.node)) {
+        whole.add((object, clip));
+        return;
+      }
+      object.visitChildrenForSemantics((child) {
+        // One laid out elsewhere (an overlay's) is not where this one would put it.
+        if (!identical(child.parent, object)) {
+          final above = Matrix4.identity();
+          seen.view.applyPaintTransform(seen.view.child!, above);
+          visit(child, above..multiply(child.getTransformTo(null)), screen);
+          return;
+        }
+        final within = object.describeApproximatePaintClip(child);
+        final inner = transform.clone();
+        object.applyPaintTransform(child, inner);
+        visit(child, inner, within == null ? clip : clip.intersect(MatrixUtils.transformRect(transform, within)));
+      });
+    }
+
+    final child = seen.view.child;
+    if (child != null) {
+      final transform = Matrix4.identity();
+      seen.view.applyPaintTransform(child, transform);
+      visit(child, transform, screen);
+    }
+    final all = [...whole, ...inPart];
+    return _Drawn([for (final (object, _) in all) object], all.isEmpty ? screen : all.first.$2);
+  }
+
+  /// Whether two rectangles, in the screen's pixels, are one but for rounding.
+  static bool _same(ui.Rect a, ui.Rect b) =>
+      a.width > 0 &&
+      a.height > 0 &&
+      (a.left - b.left).abs() <= 1 &&
+      (a.top - b.top).abs() <= 1 &&
+      (a.right - b.right).abs() <= 1 &&
+      (a.bottom - b.bottom).abs() <= 1;
+
+  /// The render objects a touch at a point reaches, the innermost first.
+  static List<RenderObject> _hit(RenderView view, _Spot at) {
+    final result = HitTestResult();
+    RendererBinding.instance.hitTestInView(result, at.offset, view.flutterView.viewId);
+    return [
+      for (final entry in result.path)
+        if (entry.target case final RenderObject object) object,
+    ];
+  }
+
+  static bool _isOrIsIn(RenderObject object, Set<RenderObject> outer) {
+    for (RenderObject? at = object; at != null; at = at.parent) {
+      if (outer.contains(at)) return true;
+    }
+    return false;
+  }
+
+  /// What takes a touch at a point in place of [seen], as the render objects the touch reaches; null
+  /// when [seen] takes it. Null too when that can't be told, or when nothing over it is to blame: a
+  /// control that ignores touches, or has nothing at that point, takes none anyway, and is touched
+  /// as a person would.
+  static List<RenderObject>? _coverAt(Seen seen, _Drawn drawn, _Spot at) {
+    if (drawn.objects.isEmpty) return null;
+    final ours = drawn.objects.toSet();
+    final path = _hit(seen.view, at);
+    if (path.isEmpty || path.any((o) => _isOrIsIn(o, ours))) return null;
+    final onTop = <RenderObject>{for (RenderObject? o = path.first; o != null; o = o.parent) o};
+    if (ours.any(onTop.contains)) return null;
+    for (final object in drawn.objects) {
+      // From the element up to where its branch parts from that of what was hit: would the touch
+      // reach it, with only that branch there?
+      RenderBox? branch;
+      var scrollsUnder = object is RenderAbstractViewport;
+      RenderObject? o = object;
+      for (; o != null && !onTop.contains(o); o = o.parent) {
+        if (o is RenderBox && o.hasSize) branch = o;
+        scrollsUnder |= o is RenderAbstractViewport;
+      }
+      scrollsUnder |= o is RenderAbstractViewport;
+      // Words that take no touch themselves are often drawn under what does, such as a card's: a
+      // person taps those words. Not so where the words scroll and what is over them stays.
+      if (seen.element.actions.isEmpty && !scrollsUnder) continue;
+      if (branch == null) continue;
+      final alone = BoxHitTestResult();
+      branch.hitTest(alone, position: branch.globalToLocal(at.offset));
+      if (alone.path.any((e) => e.target is RenderObject && _isOrIsIn(e.target as RenderObject, ours))) return path;
+    }
+    return null;
+  }
+
+  /// Moves the lists an element is in so that it is in their middle. False when it is in none, or
+  /// nothing moved.
+  Future<bool> _centreInList(_Drawn drawn) async {
+    final context = _contextOf(drawn.objects.first);
+    if (context == null) return false;
+    final before = [
+      for (var s = Scrollable.maybeOf(context); s != null; s = Scrollable.maybeOf(s.context)) (s, s.position.pixels),
+    ];
+    await Scrollable.ensureVisible(context, alignment: 0.5);
+    if (before.every((b) => b.$1.position.pixels == b.$2)) return false;
+    await settle(const Duration(seconds: 1));
+    return true;
+  }
+
+  /// The widget tree's place for a render object.
+  static BuildContext? _contextOf(RenderObject object) {
+    BuildContext? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e is RenderObjectElement && identical(e.renderObject, object)) {
+        found = e;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildren(visit);
+    return found;
+  }
+
+  /// A point of what shows of [seen] that takes the touch itself, the nearest to its centre first:
+  /// not on something else it holds, such as a row's own button.
+  _Spot? _freePoint(Seen seen, _Drawn drawn, ui.Rect shown, _Spot Function(Offset) spot) {
+    final all = read();
+    final byNode = {for (final s in all) s.node.id: s};
+    final inside = [
+      for (final s in all)
+        if (s.element.actions.isNotEmpty && _isInside(s, seen.node.id, byNode)) _rect(s),
+    ];
+    final points = [
+      for (final x in _across)
+        for (final y in _across) Offset(shown.left + shown.width * x, shown.top + shown.height * y),
+    ]..sort((a, b) => (a - shown.center).distance.compareTo((b - shown.center).distance));
+    final ours = drawn.objects.toSet();
+    for (final at in points) {
+      if (inside.any((r) => r.contains(at))) continue;
+      if (_hit(seen.view, spot(at)).any((o) => _isOrIsIn(o, ours))) return spot(at);
+    }
+    return null;
+  }
+
+  static const _across = [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95];
+
+  static ui.Rect _rect(Seen s) =>
+      ui.Rect.fromLTWH(s.element.rect.x, s.element.rect.y, s.element.rect.width, s.element.rect.height);
+
+  /// The smallest element with words or an id at a point that draws what was hit there, other than
+  /// [covered] and what it is in.
+  Seen? _nameable(List<RenderObject> path, Seen covered, Offset at) {
+    final hit = path.toSet();
+    final all = read();
+    final byNode = {for (final s in all) s.node.id: s};
+    final there = [
+      for (final s in all)
+        if (!s.element.hidden &&
+            _rect(s).contains(at) &&
+            (s.element.label ?? s.element.value ?? s.element.id) != null &&
+            s.node.id != covered.node.id &&
+            !_isInside(covered, s.node.id, byNode))
+          s,
+    ];
+    double size(Seen s) => s.element.rect.width * s.element.rect.height;
+    there.sort((a, b) => size(a).compareTo(size(b)));
+    for (final s in there) {
+      if (_drawnBy(s).objects.any(hit.contains)) return s;
+    }
+    return null;
+  }
+
+  /// An element in the words of a failure: `button "Photos" (id tabPhotos)`.
+  static String _named(Seen? s) {
+    if (s == null) return 'something with no name';
+    final e = s.element;
+    final words = (e.label ?? e.value)?.replaceAll('\n', ' ');
+    return [e.role ?? 'something', if (words != null) '"$words"', if (e.id != null) '(id ${e.id})'].join(' ');
   }
 
   // Text --------------------------------------------------------------------
@@ -654,4 +894,11 @@ final class _Spot {
   const _Spot(this.offset, this.viewId);
   final Offset offset;
   final int viewId;
+}
+
+/// What draws an element, the likeliest first, and how much of the screen its lists let it show in.
+final class _Drawn {
+  const _Drawn(this.objects, this.clip);
+  final List<RenderObject> objects;
+  final ui.Rect clip;
 }

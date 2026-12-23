@@ -185,6 +185,11 @@ impl Driver for Joined {
                 d.act(Action::Scroll { node: Some(n), direction }).await
             }
             a @ (Action::Type { .. } | Action::Erase { .. } | Action::Key { .. }) => self.focused().await.act(a).await,
+            // The app makes the swipe, also one from an element inside a platform view: by its points,
+            // since that node isn't one of the app's.
+            Action::Swipe { node: Some(n), from, to, duration_ms } if n.0 >= OUTSIDE => {
+                self.app.act(Action::Swipe { node: None, from, to, duration_ms }).await
+            }
             other => self.app.act(other).await,
         }
     }

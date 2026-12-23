@@ -2329,6 +2329,7 @@ impl FakeApp for Replaced {
             Action::Tap { node, .. }
             | Action::DoubleTap { node, .. }
             | Action::LongPress { node, .. }
+            | Action::Swipe { node, .. }
             | Action::Scroll { node, .. } => node.as_mut(),
             Action::SetText { node, .. } => Some(node),
             _ => None,
@@ -2360,6 +2361,7 @@ async fn an_element_replaced_before_the_step_acts_is_looked_for_again() {
         first("doubleTap: { id: signIn }"),
         first("longPress: { id: signIn }"),
         first("scroll: { id: pin }"),
+        first("swipe: { from: { id: signIn }, direction: left }"),
     ] {
         let r = rig_with(|_| Some(FakeDriver::new(Replaced::new(2))));
         let c = run(&r, &yaml, &options()).await;

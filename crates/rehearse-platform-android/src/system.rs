@@ -214,7 +214,7 @@ impl Driver for SystemDriver {
                 let (x, y) = (p.x.round(), p.y.round());
                 self.input(&format!("swipe {x} {y} {x} {y} {ms}")).await
             }
-            Action::Swipe { from, to, duration_ms } if self.helper.is_some() => {
+            Action::Swipe { from, to, duration_ms, .. } if self.helper.is_some() => {
                 self.touch("swipe", from, swipe_args(from, to, duration_ms)).await.map(|_| ())
             }
             Action::Scroll { node, direction } if self.helper.is_some() => {
@@ -244,7 +244,7 @@ impl Driver for SystemDriver {
                 let h = self.helper.as_ref().ok_or_else(|| helper_failed("no helper".into()))?;
                 h.call("type", serde_json::json!({ "text": text })).await.map(|_| ()).map_err(helper_failed)
             }
-            Action::Swipe { from, to, duration_ms } => {
+            Action::Swipe { from, to, duration_ms, .. } => {
                 let line = format!(
                     "swipe {} {} {} {} {duration_ms}",
                     from.x.round(),

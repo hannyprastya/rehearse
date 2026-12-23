@@ -117,7 +117,7 @@ impl Driver for SystemDriver {
                 let ms = duration_ms.unwrap_or(1000);
                 self.touch("longPress", self.place(node, point)?, json!({ "ms": ms })).await
             }
-            Action::Swipe { from, to, duration_ms } => {
+            Action::Swipe { from, to, duration_ms, .. } => {
                 self.call("swipe", swipe_args(from, to, duration_ms)).await.map(|_| ())
             }
             Action::Scroll { node, direction } => {

@@ -88,8 +88,17 @@ pub enum Action {
         node: Option<NodeId>,
         direction: Direction,
     },
+    /// A finger from one point to another. `node` is the element it starts on, when it starts on
+    /// one: a driver that knows what covers the element starts where it can be touched, and goes as
+    /// far.
     #[serde(rename_all = "camelCase")]
-    Swipe { from: Point, to: Point, duration_ms: u64 },
+    Swipe {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<NodeId>,
+        from: Point,
+        to: Point,
+        duration_ms: u64,
+    },
     /// A key or a shortcut: `enter`, `tab`, `escape`, `ctrl+s`.
     Key { key: String },
     /// Puts the on-screen keyboard away, and the focus with it.

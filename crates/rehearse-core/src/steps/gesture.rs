@@ -76,22 +76,20 @@ fn swipe_points(direction: Direction, from: Option<Point>, width: f64, height: f
 pub(super) async fn swipe(run: &mut FlowRun<'_>, step: &Step, a: &Swipe) -> StepResult {
     let app = run.app_name(step)?;
     let size = run.driver(&app)?.hello().screen;
-    let mut element = None;
+    let duration_ms = a.duration.map(|d| d.0.as_millis() as u64).unwrap_or(400);
     let (from, to) = match (a.direction, a.start, a.end) {
         (Some(dir), _, _) => {
-            let from = match &a.from {
-                Some(sel) => {
-                    let timeout = run.timeout(step);
-                    let el = run
-                        .wait_for(&app, sel, Want::One, timeout)
-                        .await?
-                        .ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
-                    element = Some(run.describe(&el));
-                    Some(el.rect.center())
-                }
-                None => None,
-            };
-            swipe_points(dir, from, size.width, size.height)
+            if let Some(sel) = &a.from {
+                let timeout = run.timeout(step);
+                let el = run
+                    .act_on(&app, sel, timeout, |el| {
+                        let (from, to) = swipe_points(dir, Some(el.rect.center()), size.width, size.height);
+                        Action::Swipe { node: Some(el.node), from, to, duration_ms }
+                    })
+                    .await?;
+                return Ok(Done { element: Some(run.describe(&el)), ..Done::default() });
+            }
+            swipe_points(dir, None, size.width, size.height)
         }
         (None, Some(s), Some(e)) => {
             let s = s.resolve(0.0, 0.0, size.width, size.height);
@@ -100,9 +98,8 @@ pub(super) async fn swipe(run: &mut FlowRun<'_>, step: &Step, a: &Swipe) -> Step
         }
         _ => return Err(fail(ErrorCode::BadFlow, "a swipe needs a direction, or start and end")),
     };
-    let duration_ms = a.duration.map(|d| d.0.as_millis() as u64).unwrap_or(400);
-    run.act(&app, Action::Swipe { from, to, duration_ms }).await?;
-    Ok(Done { element, ..Done::default() })
+    run.act(&app, Action::Swipe { node: None, from, to, duration_ms }).await?;
+    Ok(Done::default())
 }
 
 fn dir(d: Direction) -> Dir {

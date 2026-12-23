@@ -1021,7 +1021,7 @@ impl Driver for BrowserDriver {
             // A finger's swipe, as on a phone: what is under it scrolls (a page, a list inside
             // it), and the page's touch and pointer handlers see it. A mouse dragged would
             // select the words it passes over instead.
-            Action::Swipe { from, to, duration_ms } => {
+            Action::Swipe { from, to, duration_ms, .. } => {
                 let (from, to) = (self.page_point(from), self.page_point(to));
                 let touch = |kind: &'static str, at: Option<Point>| {
                     let points: Vec<Value> = at.map(|p| json!({ "x": p.x, "y": p.y })).into_iter().collect();
