@@ -603,6 +603,42 @@ pub fn pick_devices(devices: Vec<Arc<dyn Device>>, given: &[String], flows: &[Fl
 mod tests {
     use super::*;
 
+    /// What `rehearse check` takes a platform to do is what its devices say they do.
+    #[test]
+    fn the_steps_refused_for_a_platform_are_those_its_devices_refuse() {
+        use rehearse_ports::DeviceStep as D;
+        let web = rehearse_platform_desktop::web::Web::new("chrome".into());
+        let android = rehearse_platform_android::AndroidDevice::new(
+            rehearse_platform_android::Adb::new("adb".into()),
+            "emulator-5554".into(),
+        );
+        let simulator = rehearse_platform_ios::Simulator::new(rehearse_platform_ios::Booted {
+            udid: "A".into(),
+            name: "iPhone".into(),
+        });
+        let here = rehearse_platform_desktop::Desktop::this_machine();
+        let devices: [&dyn Device; 4] = [&here, &web, &android, &simulator];
+        for (step, written) in [
+            (D::Location, "location: \"52.37,4.89\""),
+            (D::Location, "travel: { route: [\"52.37,4.89\", \"52.38,4.90\"], duration: 3s }"),
+            (D::Orientation, "orientation: portrait"),
+            (D::DarkMode, "darkMode: true"),
+            (D::Window, "window: { width: 640, height: 720 }"),
+            (D::AddMedia, "addMedia: a.png"),
+        ] {
+            let read: rehearse_flow::Step = serde_yaml_ng::from_str(written).unwrap();
+            let only = read.kind.only_on().unwrap();
+            for d in devices {
+                assert_eq!(
+                    only.contains(&d.platform()),
+                    d.device_steps().contains(&step),
+                    "{written} on {}",
+                    d.platform()
+                );
+            }
+        }
+    }
+
     #[test]
     fn device_names_any_attached_whichever_the_variable_names() {
         use rehearse_ports::fake::{FakeDevice, FakeHub};

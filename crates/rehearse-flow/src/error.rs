@@ -21,6 +21,12 @@ impl FlowError {
         Self { line: None, column: None, message: message.into() }
     }
 
+    /// One in a step of a flow that reads well as YAML, with the line that step starts on.
+    pub(crate) fn in_step(text: &str, at: (&str, usize), message: String) -> Self {
+        let place = crate::place::of_step(text, at.0, at.1);
+        Self { line: place.map(|p| p.0), column: place.map(|p| p.1), message }
+    }
+
     pub(crate) fn from_yaml(e: &serde_yaml_ng::Error) -> Self {
         let (line, column) = match e.location() {
             Some(l) => (Some(l.line()), Some(l.column())),

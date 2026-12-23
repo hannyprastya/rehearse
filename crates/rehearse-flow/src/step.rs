@@ -91,6 +91,18 @@ steps! {
 }
 
 impl StepKind {
+    /// The platforms that can do this step, where not all of them can. The device steps among them are
+    /// what each platform's `device_steps` lists.
+    pub fn only_on(&self) -> Option<&'static [&'static str]> {
+        match self {
+            StepKind::Back(_) | StepKind::Orientation(_) | StepKind::AddMedia(_) => Some(&["android"]),
+            StepKind::Location(_) | StepKind::Travel(_) | StepKind::Permissions(_) => Some(&["android", "ios"]),
+            StepKind::DarkMode(_) => Some(&["windows", "macos", "android", "ios"]),
+            StepKind::Window(_) => Some(&["windows", "macos", "android", "web"]),
+            _ => None,
+        }
+    }
+
     /// The selectors this step holds itself (not those of the steps it holds,
     /// except a `system:` step's one), so they can be read or rewritten.
     pub fn selectors_mut(&mut self) -> Vec<&mut Selector> {

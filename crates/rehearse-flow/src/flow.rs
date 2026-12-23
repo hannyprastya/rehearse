@@ -465,8 +465,7 @@ impl Flow {
     /// Reads and checks a flow.
     pub fn from_yaml(text: &str) -> Result<Flow, FlowError> {
         let flow: Flow = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
-        flow.validate().map_err(FlowError::new)?;
-        Ok(flow)
+        flow.checked(text)
     }
 
     /// Reads and checks a flow whose apps may be named from the workspace:
@@ -474,9 +473,14 @@ impl Flow {
     pub fn from_yaml_in(text: &str, ws: &crate::Workspace) -> Result<Flow, FlowError> {
         // Read from the text itself, names and all, so errors keep their line numbers.
         let written: FlowOf<AppAsWritten> = serde_yaml_ng::from_str(text).map_err(|e| FlowError::from_yaml(&e))?;
-        let flow = written.with_apps_of(ws)?;
-        flow.validate().map_err(FlowError::new)?;
-        Ok(flow)
+        written.with_apps_of(ws)?.checked(text)
+    }
+
+    /// The flow, once it is checked as a whole: what is wrong with a step has that step's line in the text.
+    fn checked(self, text: &str) -> Result<Flow, FlowError> {
+        self.validate_all_but_steps().map_err(FlowError::new)?;
+        self.validate_steps().map_err(|f| FlowError::in_step(text, (f.list, f.n), f.message))?;
+        Ok(self)
     }
 
     /// The flow as YAML.
@@ -495,6 +499,11 @@ impl Flow {
 
     /// What serde can't check.
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_all_but_steps()?;
+        self.validate_steps().map_err(|f| f.message)
+    }
+
+    fn validate_all_but_steps(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
             return Err("a flow needs a `name`".into());
         }
@@ -571,12 +580,6 @@ impl Flow {
         for name in self.vars.keys() {
             crate::steps::check_variable_name(name)?;
         }
-        let multi = apps.len() > 1;
-        for (where_, steps) in [("steps", &self.steps), ("teardown", &self.teardown)] {
-            for (i, s) in steps.iter().enumerate() {
-                check_steps_under(s, i + 1, where_, &apps, multi, None)?;
-            }
-        }
         if let Some(g) = &self.guide {
             g.check()?;
         }
@@ -585,23 +588,108 @@ impl Flow {
         }
         Ok(())
     }
+
+    fn validate_steps(&self) -> Result<(), StepFault> {
+        let apps = self.all_apps();
+        for (list, steps) in [("steps", &self.steps), ("teardown", &self.teardown)] {
+            for (n, s) in steps.iter().enumerate() {
+                let above = Above { on: None, platforms: crate::Workspace::PLATFORMS.to_vec(), unknown: false };
+                self.check_steps_under(s, n + 1, list, &apps, &above).map_err(|message| StepFault {
+                    list,
+                    n,
+                    message,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks a step and those it holds, which take its `on:` unless they name an app themselves, and
+    /// run only where it does.
+    fn check_steps_under(
+        &self,
+        step: &Step,
+        n: usize,
+        where_: &str,
+        apps: &BTreeMap<String, &AppSpec>,
+        above: &Above<'_>,
+    ) -> Result<(), String> {
+        check_step(step, n, where_, apps, apps.len() > 1, above.on)?;
+        let here = above.within(step);
+        self.check_platforms(step, n, where_, apps, &here)?;
+        for inner in step.kind.inner_steps() {
+            self.check_steps_under(inner, n, where_, apps, &here)?;
+        }
+        Ok(())
+    }
+
+    /// Refuses a step that no build of its app can do: it would fail wherever the flow runs. Not one
+    /// that is `optional`, whose failure is no more than a warning.
+    fn check_platforms(
+        &self,
+        step: &Step,
+        n: usize,
+        where_: &str,
+        apps: &BTreeMap<String, &AppSpec>,
+        here: &Above<'_>,
+    ) -> Result<(), String> {
+        let Some(only) = step.kind.only_on() else { return Ok(()) };
+        if here.unknown || step.optional {
+            return Ok(());
+        }
+        // A step of the device's that names no app is for the one device the apps are on.
+        let mut runs_on: Vec<&str> = Vec::new();
+        for (_, app) in apps.iter().filter(|(name, _)| here.on.is_none_or(|on| on == *name)) {
+            let device = app.device.as_ref().and_then(|d| self.devices.get(d)).and_then(|d| d.platform.as_deref());
+            runs_on.extend(app.platforms().into_iter().filter(|p| device.is_none_or(|d| d == *p)));
+        }
+        runs_on.retain(|p| here.platforms.contains(p));
+        runs_on.dedup();
+        if runs_on.is_empty() || runs_on.iter().any(|p| only.contains(p)) {
+            return Ok(());
+        }
+        let verb = step.kind.verb();
+        Err(format!(
+            "{where_} {n} ({verb}): `{verb}` can't be done on {}, only on {}",
+            runs_on.join(" or "),
+            only.join(", ")
+        ))
+    }
 }
 
-/// Checks a step and those it holds, which take its `on:` unless they name an app themselves.
-fn check_steps_under(
-    step: &Step,
+/// What is wrong with a step in its flow, and which one it is, from 0, of `steps` or `teardown`.
+struct StepFault {
+    list: &'static str,
     n: usize,
-    where_: &str,
-    apps: &BTreeMap<String, &AppSpec>,
-    multi: bool,
-    inherited: Option<&str>,
-) -> Result<(), String> {
-    check_step(step, n, where_, apps, multi, inherited)?;
-    let passes_on = step.on.as_deref().or(inherited);
-    for inner in step.kind.inner_steps() {
-        check_steps_under(inner, n, where_, apps, multi, passes_on)?;
+    message: String,
+}
+
+/// What a step has from those it is in.
+#[derive(Clone)]
+struct Above<'a> {
+    /// The app they name.
+    on: Option<&'a str>,
+    /// The platforms their conditions leave.
+    platforms: Vec<&'static str>,
+    /// Whether one runs only where a `${…}` says, which may well be about the platform.
+    unknown: bool,
+}
+
+impl<'a> Above<'a> {
+    /// The same for the steps this one holds, and for itself.
+    fn within(&self, step: &'a Step) -> Above<'a> {
+        let mut here = self.clone();
+        here.on = step.on.as_deref().or(self.on);
+        let looped = match &step.kind {
+            StepKind::Repeat(r) => r.while_.as_ref(),
+            _ => None,
+        };
+        for c in step.when.iter().chain(looped) {
+            here.platforms.retain(|p| c.platform.as_deref().is_none_or(|only| only == *p));
+            here.unknown |= c.expression.is_some();
+        }
+        here
     }
-    Ok(())
 }
 
 fn check_step(

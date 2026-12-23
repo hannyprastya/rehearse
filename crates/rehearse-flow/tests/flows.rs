@@ -571,3 +571,46 @@ fn flows_with_the_same_apps_and_setup_share_an_app_however_their_steps_differ() 
     let own_vars = read("name: d\napp: { web: http://localhost }\nvars: { pin: \"1\" }\nsteps:\n  - tap: { id: a }\n");
     assert!(!a.same_setup(&own_vars));
 }
+
+#[test]
+fn a_step_no_build_of_its_app_can_do_is_refused_with_its_line() {
+    let head = "name: Two\ndevices: { desk: {}, phone: { platform: ios } }\napps:\n  till: { ios: { app: t.app, bundle: t }, windows: t.exe, device: desk }\n  team: { ios: { app: m.app, bundle: m }, android: { apk: m.apk, package: m }, device: phone }\nsteps:\n  - { on: till, tap: { id: pay } }\n";
+    let read = |steps: &str| Flow::from_yaml(&format!("{head}{steps}"));
+    let refused = |steps: &str| {
+        let e = read(steps).unwrap_err();
+        (e.line.unwrap_or_default(), e.message)
+    };
+    let (line, m) = refused("  - on: till\n    back:\n");
+    assert_eq!((line, m.as_str()), (8, "steps 2 (back): `back` can't be done on windows or ios, only on android"));
+    // Its device is an iPhone, whatever other builds it has.
+    let (line, m) = refused("  - wait: 1s\n\n  - { on: team, orientation: landscape }\n");
+    assert_eq!((line, m.as_str()), (10, "steps 3 (orientation): `orientation` can't be done on ios, only on android"));
+    // One inside others, which have its app and its platform: the line is that of the step in the list.
+    let (line, m) = refused(
+        "  - on: till\n    when: { platform: windows }\n    retry:\n      times: 2\n      steps:\n        - permissions: { camera: deny }\n",
+    );
+    assert_eq!(
+        (line, m.as_str()),
+        (8, "steps 2 (permissions): `permissions` can't be done on windows, only on android, ios")
+    );
+    // And one of the teardown's.
+    let (line, m) = refused("teardown:\n  - { on: till, wait: 1s }\n  - { on: till, back: }\n");
+    assert_eq!((line, m.starts_with("teardown 2 (back)")), (10, true), "{m}");
+    // The other faults of a step in its flow have their line as well.
+    let (line, m) = refused("  - { on: nobody, tap: { id: pay } }\n");
+    assert!(line == 8 && m.contains("`on: nobody` names no app"), "{line} {m}");
+
+    for passes in [
+        // One of its builds can.
+        "  - { on: till, darkMode: true }\n",
+        "  - { on: till, permissions: { camera: deny } }\n",
+        // Never run, or not known here to be.
+        "  - { on: till, when: { platform: android }, back: }\n",
+        "  - { on: till, when: \"${rehearse.platform == 'android'}\", back: }\n",
+        "  - { on: till, repeat: { while: { platform: android }, steps: [{ back: }] } }\n",
+        // No more than a warning.
+        "  - { on: till, optional: true, back: }\n",
+    ] {
+        read(passes).unwrap_or_else(|e| panic!("{e}\n{passes}"));
+    }
+}
