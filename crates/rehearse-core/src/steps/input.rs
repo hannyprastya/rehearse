@@ -17,12 +17,12 @@ pub(super) async fn set_text(run: &mut FlowRun<'_>, step: &Step, a: &SetText) ->
 
 pub(super) async fn type_text(run: &mut FlowRun<'_>, step: &Step, a: &Type) -> StepResult {
     let text = run.resolve(&a.text)?;
-    run.act(&run.app_name(step)?, Action::Type { text }).await?;
+    run.act_on_focus(&run.app_name(step)?, step, Action::Type { text }).await?;
     Ok(Done::default())
 }
 
 pub(super) async fn erase(run: &mut FlowRun<'_>, step: &Step, a: &Erase) -> StepResult {
-    run.act(&run.app_name(step)?, Action::Erase { count: a.count }).await?;
+    run.act_on_focus(&run.app_name(step)?, step, Action::Erase { count: a.count }).await?;
     Ok(Done::default())
 }
 

@@ -558,6 +558,25 @@ impl FlowRun<'_> {
         self.call(app, CALL_LIMIT * 2, d.act(action)).await
     }
 
+    /// Does something to the field that has the focus (`type`, `erase`, `paste`). A field may take it a
+    /// moment after it is shown, so while none has it one is waited for, until the step's time is up.
+    pub(crate) async fn act_on_focus(&mut self, app: &str, step: &Step, action: Action) -> Result<(), Failure> {
+        let timeout = self.timeout(step);
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.act(app, action.clone()).await {
+                Err(f) if f.code == ErrorCode::NoMatch && Instant::now() < deadline => {
+                    self.wait_change(app, deadline).await;
+                }
+                Err(mut f) if f.code == ErrorCode::NoMatch => {
+                    f.message = format!("{} after {}", f.message, rehearse_flow::Dur(timeout));
+                    return Err(f);
+                }
+                done => return done,
+            }
+        }
+    }
+
     /// Finds the one element a selector names, and does to it what `action` says. An element
     /// replaced between the two (a page still coming in builds its own anew) is `stale_ref`, and
     /// nothing was done to it: it is looked for again, until the step's time is up. A session's ref

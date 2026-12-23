@@ -382,6 +382,8 @@ pub struct Faults {
     pub hung: bool,
     /// Every call takes this long before it answers.
     pub slow: Option<Duration>,
+    /// No field has the focus for this many of the actions that need one.
+    pub unfocused: u32,
 }
 
 /// A driver over a [`FakeApp`], in this process.
@@ -472,6 +474,13 @@ impl Driver for FakeDriver {
         lock(&self.actions).push(action.clone());
         if let Action::SetClipboard { text } = &action {
             *lock(&self.clipboard) = Some(text.clone());
+        }
+        if matches!(action, Action::Type { .. } | Action::Erase { .. } | Action::Paste) {
+            let left = &mut lock(&self.faults).unfocused;
+            if *left > 0 {
+                *left -= 1;
+                return Err(DriverError::new(ErrorCode::NoMatch, "no text field has the focus"));
+            }
         }
         // A paste is the clipboard typed into the focused field.
         let action = match action {

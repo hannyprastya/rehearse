@@ -2658,3 +2658,29 @@ async fn what_had_to_be_waited_for_outside_the_app_is_touched_once_the_screen_is
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert!(moving(&c), "the step says that the screen was still moving");
 }
+
+#[tokio::test(start_paused = true)]
+async fn typing_waits_for_a_field_to_take_the_focus() {
+    let unfocused = |n: u32| {
+        rig_with(move |_| {
+            let d = FakeDriver::new(ContractApp::new());
+            d.set_faults(Faults { unfocused: n, ..Faults::default() });
+            Some(d)
+        })
+    };
+    let steps = "  - setText: { id: pin, to: \"12\" }\n  - clipboard: \"34\"\n";
+    for (step, left) in [("paste:", "1234"), ("type: \"5\"", "125"), ("erase: 1", "1")] {
+        let yaml = flow(&format!("{steps}  - {step}\n  - see: {{ id: pin, value: \"{left}\" }}\n"));
+        let c = run(&unfocused(3), &yaml, &options()).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{step}: {}", c.failure_message());
+    }
+    let started = tokio::time::Instant::now();
+    let c = run(&unfocused(u32::MAX), &flow(&format!("{steps}  - paste:\n    timeout: 3s\n")), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+    assert!(
+        c.failure_message().starts_with("no_match: no text field has the focus after 3s"),
+        "{}",
+        c.failure_message()
+    );
+    assert!(started.elapsed() >= Duration::from_secs(3), "{:?}", started.elapsed());
+}

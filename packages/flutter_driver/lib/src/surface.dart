@@ -292,7 +292,10 @@ final class Surface {
       case p.Key(:final key):
         await _key(Chord.parse(key));
       case p.HideKeyboard():
-        FocusManager.instance.primaryFocus?.unfocus();
+        final focused = _focused();
+        // Set aside, it would come back with the window: taken up first, it is let go of for good.
+        if (focused != FocusManager.instance.primaryFocus) focused?.requestFocus();
+        focused?.unfocus();
         await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
       case p.SetClipboard(:final text):
         await Clipboard.setData(ClipboardData(text: text));
@@ -301,8 +304,6 @@ final class Surface {
         if (text == null || text.isEmpty) {
           throw const DriverException(p.ErrorCodes.noMatch, 'the clipboard holds no text to paste');
         }
-        // In the step's log: what came off the clipboard, by its length (never its words, which may be secret).
-        debugPrint('rehearse: pasting ${text.characters.length} characters from the clipboard');
         _edit((v) {
           final sel = _selection(v);
           return TextEditingValue(
@@ -310,6 +311,8 @@ final class Surface {
             selection: TextSelection.collapsed(offset: sel.start + text.length),
           );
         }, 'paste into');
+        // In the step's log: what came off the clipboard, by its length (never its words, which may be secret).
+        debugPrint('rehearse: pasted ${text.characters.length} characters from the clipboard');
     }
     await _afterAction();
   }
@@ -759,9 +762,23 @@ final class Surface {
     return bestDistance < 64 ? best : null;
   }
 
+  /// What has the focus; while another app's window is in front, what had it. Flutter then sets the
+  /// focus aside, on the root of the app, and gives it back once the app's window is in front again:
+  /// on a desktop where several apps run side by side, any of them may be the one in front.
+  static FocusNode? _focused() {
+    final manager = FocusManager.instance;
+    var node = manager.primaryFocus;
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (node != manager.rootScope || state == null || state == AppLifecycleState.resumed) return node;
+    while (node is FocusScopeNode && node.focusedChild != null) {
+      node = node.focusedChild;
+    }
+    return node;
+  }
+
   /// The text field that has the focus, if any.
   EditableTextState? _focusedField() {
-    final context = FocusManager.instance.primaryFocus?.context;
+    final context = _focused()?.context;
     if (context == null) return null;
     if (context is StatefulElement && context.state is EditableTextState) return context.state as EditableTextState;
     return context.findAncestorStateOfType<EditableTextState>();

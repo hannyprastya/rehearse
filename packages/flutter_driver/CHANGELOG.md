@@ -7,6 +7,8 @@
   of its list, or touched where it shows; if it is covered whole, the step waits up to 5 seconds
   for the cover to go, then fails and names it.
 - A row that can itself be swiped aside (`Dismissible`) is scrolled into view, as other rows are.
+- `type`, `erase`, `paste` and `key: enter` go to the field that had the focus while another app's
+  window is in front, where Flutter sets the focus aside (desktops and the web).
 
 ## 1.0.0
 

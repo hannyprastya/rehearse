@@ -255,8 +255,12 @@ void main() {
 
   // The handle is let go inside the test: flutter_test checks for one left
   // over before tearDown runs.
-  void check(String name, Future<void> Function(WidgetTester tester) body) {
-    testWidgets(name, (tester) async {
+  void check(
+    String name,
+    Future<void> Function(WidgetTester tester) body, {
+    TestVariant<Object?> on = const DefaultTestVariant(),
+  }) {
+    testWidgets(name, variant: on, (tester) async {
       try {
         await body(tester);
       } finally {
@@ -538,6 +542,35 @@ void main() {
     await surface.act(const p.Key('enter'));
     expect(heard.events.last, 'submitted 1234');
   });
+
+  check('with another app\'s window in front, the field that had the focus still takes the text', (tester) async {
+    await start(tester);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => call.method == 'Clipboard.getData' ? {'text': '34'} : null,
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await surface.act(p.SetText(node: byId('pin').node, text: '12'));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, FocusManager.instance.rootScope, reason: 'Flutter set it aside');
+    await surface.act(const p.Paste());
+    expect(heard.pin.text, '1234');
+    await surface.act(const p.Erase(1));
+    await surface.act(const p.TypeText('5'));
+    expect(heard.pin.text, '1235');
+
+    // Put away, it stays so, in front again too.
+    await surface.act(const p.HideKeyboard());
+    final gone = throwsA(isA<DriverException>().having((e) => e.code, 'code', 'no_match'));
+    await expectLater(surface.act(const p.TypeText('6')), gone);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await expectLater(surface.act(const p.TypeText('6')), gone);
+    expect(heard.pin.text, '1235');
+    // Only on a desktop does Flutter set the focus aside.
+  }, on: TargetPlatformVariant.desktop());
 
   check('type with no field focused says so', (tester) async {
     await start(tester);

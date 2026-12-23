@@ -333,7 +333,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `swipe` | By `direction`, or from `start` to `end`, or from an element (`from:`) in a direction; `duration:` says how long it takes |
 | `scroll` | Once in a `direction`, or `until:` a selector shows |
 | `setText` | Replaces a field's text: `{ id: pin, to: "1234" }` |
-| `type`, `erase` | Types into the field that has the focus; removes characters from it |
+| `type`, `erase` | Types into the field that has the focus; removes characters from it. While no field has it, the step waits for one, as `paste` does |
 | `key` | A key or a shortcut inside the app: `enter`, `tab`, `escape`, `ctrl+s` |
 | `see`, `notSee` | Passes when a selector matches, or stops matching, within the timeout |
 | `read` | What an element shows, into a variable: `{ id: inviteCode, as: code }` |
@@ -361,7 +361,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `addMedia` | Pictures or videos put in the gallery for the app to pick: a file or a list (Android) |
 | `clipboard` | `clipboard: SAVE-10` puts text on it; `clipboard: { as: name }` reads it into a variable (through the app's driver, every platform) |
 | `hideKeyboard` | Puts the on-screen keyboard away, and the focus with it (through the app's driver) |
-| `paste` | Types what the clipboard holds into the field that has the focus, as a person pasting would (through the app's driver) |
+| `paste` | Types what the clipboard holds into the field that has the focus, as a person pasting would (through the app's driver). On a desktop, a field keeps the focus for these steps while another app's window is in front |
 | `repeat` | Steps `times:` over, or `while:` a condition holds |
 | `retry` | Steps (`steps:`), or a steps file's (`file:`), tried again when they fail, up to `times:` |
 | `flow` | A steps file's steps (`flow: flows/shared/sign-in.yaml`), or steps written in place (`steps:`), with `vars:` set first. The variables go inside it: `flow: { file: flows/shared/sign-in.yaml, vars: { pin: "0000" } }` |
