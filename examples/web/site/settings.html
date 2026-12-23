@@ -16,6 +16,17 @@
   <input id="note" data-testid="note" placeholder="Paste a note">
   <p data-testid="pasted">Nothing pasted</p>
 
+  <!-- A field deeper inside its label than the label's own children, as form libraries build them. -->
+  <label>Shown as <span><span><input data-testid="shownAs"></span></span></label>
+
+  <!-- Closed until its summary is tapped: what is inside keeps its size and its styles, but isn't drawn. -->
+  <details>
+    <summary>More options</summary>
+    For experts
+    <p>Forget this device</p>
+    <button data-testid="forget">Forget</button>
+  </details>
+
   <!-- A frame of the same site, and a card whose words are in shadow roots two deep. -->
   <iframe src="frame.html" title="Help" width="320" height="120"></iframe>
   <help-card></help-card>
