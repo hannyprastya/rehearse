@@ -6,8 +6,9 @@
 # release has the binaries alone).
 #
 # No macOS machine runs here: `scripts/release-macos.sh`, on a Mac, builds the
-# two macOS binaries, adds them to the draft and publishes it. Until then the
-# release before stays the latest, so an install on a Mac goes on working.
+# two macOS binaries, signs and notarizes them, adds them to the draft and
+# publishes it. Until then the release before stays the latest, so an install
+# on a Mac goes on working.
 #
 # A pull request that changes this file, or a run by hand (Actions → Release →
 # Run workflow), builds every binary and releases nothing: a dry run.
@@ -182,7 +183,7 @@ jobs:
 
           A Flutter app's test build takes the driver in its pubspec.yaml: $driver. Any other app needs nothing (\`driver: outside\`).
 
-          Check a download with \`SHA256SUMS\`, and how it was built with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` (Windows and Linux; the macOS ones are built on a Mac, not on GitHub, and have no attestation).
+          Check a download with \`SHA256SUMS\`, and how it was built with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` (Windows and Linux; the macOS ones are built on a Mac, not on GitHub, and have no attestation, but are signed and notarized).
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "Rehearse $VERSION" --notes-file notes.md
