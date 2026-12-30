@@ -1,0 +1,68 @@
+/* What every style stands on: where things are, not what they look like.
+   A style sets the variables below, and may restyle anything by its id.
+   Nothing here may move on its own (no transition, no animation): the engine
+   draws each moment, and gives CSS the time in --t (seconds), the step's in
+   --s, and how close the camera is in --z. */
+#stage {
+  --accent: #4f46e5; --on-accent: #fff; --ink: #14161c; --muted: #5b6070; --card: #fff; --edge: rgba(20,22,28,.09);
+  --font: "Segoe UI Variable Display", "SF Pro Display", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Read by the engine. */
+  --theme: light;        /* when none is chosen */
+  --move: .72;           /* seconds the camera takes */
+  --zoom: 2;             /* the closest it goes by itself */
+  --spring: 0;           /* how far it overshoots: 0 glides, 1.2 bounces */
+  --tilt: 0;             /* degrees the device leans, seen whole */
+  --float: 0;            /* degrees it drifts */
+  --screens: fade;       /* a new screen: fade, push or zoom */
+  --words-in: rise;      /* a caption: rise, or words (one by one) */
+  --room: .2;            /* the caption's share of the height, above or below */
+}
+html, body { margin: 0; height: 100%; background: #0b0c10; overflow: hidden; }
+body { display: flex; align-items: center; justify-content: center; }
+#stage { position: relative; flex: none; overflow: hidden; transform-origin: 0 0; color: var(--ink); font-family: var(--font); font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiased; }
+.render #stage { transform: none !important; }
+#backdrop, .card { position: absolute; inset: 0; }
+#backdrop i { position: absolute; display: block; border-radius: 50%; }
+#stage.own-background #backdrop { display: none; }
+/* Over a picture, words that have no card stand on a cloud of the style's own --bg. */
+#stage.own-picture { --veil: color-mix(in srgb, var(--bg) 88%, transparent); }
+:where(.own-picture) #title { background: linear-gradient(90deg, var(--veil) 36%, transparent 60%); }
+:where(.own-picture.tall) #title { background: linear-gradient(180deg, var(--veil) 26%, transparent 46%); }
+:where(.own-picture) #end { background: radial-gradient(closest-side, var(--veil) 30%, transparent); }
+:where(.own-picture.cap-side) #caption::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--u) * -4); background: var(--veil); border-radius: calc(var(--u) * 6); filter: blur(calc(var(--u) * 2.5)); }
+/* The device. No will-change: a layer kept from another size is a blurred one. */
+#camera, #tilt, #world { position: absolute; inset: 0; transform-origin: 0 0; }
+#device { position: absolute; box-sizing: border-box; }
+#chrome { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; box-sizing: border-box; overflow: hidden; }
+#screen { position: absolute; overflow: hidden; background: #fff; }
+#screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0; }
+#spot { position: absolute; opacity: 0; box-shadow: 0 0 0 6000px rgba(8,10,18,.62); }
+#marks { position: absolute; inset: 0; pointer-events: none; }
+#marks > div { position: absolute; opacity: 0; box-sizing: border-box; }
+/* --k undoes the camera's closeness, so a line stays as thin and a pointer as small. */
+#glow { border: calc(3px * var(--k, 1)) solid var(--accent); box-shadow: 0 0 calc(26px * var(--k, 1)) calc(3px * var(--k, 1)) color-mix(in srgb, var(--accent) 50%, transparent); }
+#ripple { border-radius: 50%; background: color-mix(in srgb, var(--accent) 30%, transparent); border: calc(3px * var(--k, 1)) solid var(--accent); }
+#pointer { left: 0; top: 0; transform-origin: 0 0; }
+#pointer.finger i { position: absolute; display: block; width: calc(var(--u) * 5); height: calc(var(--u) * 5); margin: calc(var(--u) * -2.5); box-sizing: border-box; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.18) 45%, rgba(255,255,255,.62)); border: 2px solid rgba(255,255,255,.9); box-shadow: 0 0 0 1.5px rgba(20,22,28,.35), 0 8px 22px rgba(0,0,0,.3); }
+#pointer.cursor svg { position: absolute; left: calc(var(--u) * -.7); top: calc(var(--u) * -.35); width: calc(var(--u) * 4.4); height: calc(var(--u) * 4.4); filter: drop-shadow(0 4px 7px rgba(0,0,0,.35)); }
+#callout { width: max-content; max-width: calc(var(--u) * 46); }
+/* Words */
+.card { opacity: 0; }
+.card h1, .card p { margin: 0; text-wrap: balance; }
+#caption { position: absolute; opacity: 0; box-sizing: border-box; }
+#caption .x, .card .x { display: inline-block; white-space: pre; }
+#caption .x.whole { white-space: normal; }
+.cap-none #caption { display: none; }
+.grow { display: block; overflow: hidden; }
+.rest { visibility: hidden; }
+#progress { position: absolute; display: flex; }
+#progress i { flex: 1 1 0; display: block; overflow: hidden; }
+#progress b { display: block; height: 100%; width: 0; }
+/* The player's controls: not in a rendered video */
+#controls { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 99px; background: rgba(20,22,28,.78); color: #fff; font: 14px/1 ui-sans-serif, system-ui, sans-serif; backdrop-filter: blur(10px); z-index: 10; }
+#controls button { all: unset; cursor: pointer; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; }
+#controls button:hover { background: rgba(255,255,255,.12); }
+#controls button:focus-visible { outline: 2px solid #fff; }
+#controls input { width: min(46vw, 520px); accent-color: #fff; }
+#controls span { min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; opacity: .85; }
+.render #controls { display: none; }

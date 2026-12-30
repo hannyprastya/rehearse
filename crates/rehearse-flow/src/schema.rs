@@ -265,6 +265,47 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
     })
 }
 
+/// Words, words per language, or a key from the app's translation files; and what else the key takes.
+fn say_or(about: &str, more: Option<Value>) -> Value {
+    let mut of = vec![
+        text(about),
+        json!({ "type": "object", "properties": { "t": text("A key from the app's translation files") }, "required": ["t"], "additionalProperties": false }),
+        json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }),
+    ];
+    of.extend(more);
+    json!({ "oneOf": of })
+}
+
+fn share(about: &str) -> Value {
+    json!({ "type": "number", "minimum": 0, "maximum": 1, "description": about })
+}
+
+fn say(about: &str) -> Value {
+    say_or(about, None)
+}
+
+fn blur(about: &str) -> Value {
+    json!({ "type": "array", "items": { "$ref": "#/$defs/selector" }, "minItems": 1, "description": about })
+}
+
+/// How a guide shows a step.
+fn show() -> Value {
+    json!({
+        "type": "object",
+        "description": "How a guide shows the step",
+        "properties": {
+            "zoom": { "oneOf": [{ "type": "number", "minimum": 1, "maximum": 3 }, { "const": false }], "description": "How close a video looks at the element: 1 to 3, or false for the whole screen" },
+            "hold": dur(),
+            "callout": say("Words beside the element, in a video"),
+            "dim": { "type": "boolean", "description": "Darken all but the element, in a video" },
+            "blur": blur("What the step's pictures don't show"),
+            "speak": say_or("What the video's voice says in place of `say`", Some(json!({ "const": false })))
+        },
+        "minProperties": 1,
+        "additionalProperties": false
+    })
+}
+
 /// A step: one verb, and the keys beside it.
 fn step_schema() -> Value {
     let modifiers = json!({
@@ -273,11 +314,8 @@ fn step_schema() -> Value {
         "settle": dur(),
         "when": { "$ref": "#/$defs/condition" },
         "label": text("Its name in the report"),
-        "say": { "oneOf": [
-            text("What a guide says for the step: Markdown, ${label} the words of the element it touches"),
-            { "type": "object", "properties": { "t": text("A key from the app's translation files") }, "required": ["t"], "additionalProperties": false },
-            { "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }
-        ] },
+        "say": say("What a guide says for the step: Markdown, ${label} the words of the element it touches"),
+        "show": { "$ref": "#/$defs/show" },
         "optional": { "type": "boolean" }
     });
     let alternatives: Vec<Value> = StepKind::VERBS
@@ -386,7 +424,8 @@ fn defs() -> Value {
         "setup": setup,
         "account": account,
         "dur": dur(),
-        "guide": guide()
+        "guide": guide(),
+        "show": show()
     })
 }
 
@@ -551,21 +590,77 @@ pub fn environment() -> Value {
 
 /// A flow's `guide:`, or the workspace's: a title and an opening, and how its video looks.
 fn guide() -> Value {
+    let colour = "^#[0-9a-fA-F]{6}$";
     json!({
         "type": "object",
         "properties": {
             "title": text("The guide's heading; the flow's name when none"),
             "intro": text("Markdown before the first step"),
+            "blur": blur("What none of its pictures shows, on any screen"),
+            "style": text("The video's design: guide (calm, the default), promo (lively), or a folder of the workspace with a style.css"),
             "frame": { "enum": ["auto", "phone", "browser", "window", "none"], "description": "Around the screen in a video" },
             "pointer": { "enum": ["auto", "finger", "cursor", "none"], "description": "What touches, in a video" },
-            "theme": { "enum": ["light", "dark"] },
-            "accent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "The highlight's and the captions' colour" },
+            "theme": { "enum": ["light", "dark"], "description": "The style's own when none" },
+            "accent": { "type": "string", "pattern": colour, "description": "The highlight's and the captions' colour" },
+            "background": text("Behind the screen: a colour such as #101426, or a picture from the workspace's folder"),
             "font": text("A font family for the words"),
-            "size": { "enum": ["1080p", "720p", "square", "vertical"] },
+            "captions": { "enum": ["auto", "bottom", "top", "side", "none"], "description": "Where the words are: beside a phone and below the rest, when auto" },
+            "size": { "enum": ["1080p", "720p", "1440p", "square", "vertical"] },
+            "fps": { "enum": [30, 60], "description": "Frames a second; 30 when none" },
             "pace": { "type": "number", "minimum": 1, "maximum": 30, "description": "Seconds a step holds; by its words when none" },
             "titleCard": { "type": "boolean", "description": "The title card before the steps" },
-            "logo": text("A picture for the title and end cards, from the workspace's folder")
+            "endCard": { "type": "boolean", "description": "The end card after them" },
+            "done": { "oneOf": [
+                text("The end card's words; Done in English when none"),
+                { "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }
+            ] },
+            "logo": text("A picture for the title card, from the workspace's folder"),
+            "music": music(),
+            "voice": voice()
         },
         "additionalProperties": false
     })
+}
+
+/// Music under a guide's video.
+fn music() -> Value {
+    json!({ "oneOf": [{ "const": false }, {
+        "type": "object",
+        "properties": {
+            "file": text("A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC"),
+            "volume": share("0.25 when none; lower by itself while a voice speaks")
+        },
+        "required": ["file"],
+        "additionalProperties": false
+    }], "description": "Music under the video" })
+}
+
+/// Who speaks a guide's words.
+fn voice() -> Value {
+    let settings = json!({
+        "type": "object",
+        "properties": {
+            "stability": share("0 (varied) to 1 (even)"),
+            "similarity": share("How close to the voice it was made from"),
+            "style": share("How much of the voice's own style"),
+            "speed": { "type": "number", "minimum": 0.7, "maximum": 1.2 }
+        },
+        "additionalProperties": false
+    });
+    json!({ "oneOf": [{ "const": false }, {
+        "type": "object",
+        "properties": {
+            "provider": { "const": crate::VoiceSpec::PROVIDER },
+            "voice": { "oneOf": [
+                text("The voice's id"),
+                { "type": "object", "additionalProperties": { "type": "string" }, "description": "A voice per language: { en: …, de: … }" }
+            ] },
+            "model": text("eleven_multilingual_v2 when none"),
+            "keyEnv": text("The environment variable the key is read from: ELEVENLABS_API_KEY when none"),
+            "url": text("The API's address, for one of the provider's regions"),
+            "settings": settings
+        },
+        "required": ["voice"],
+        "additionalProperties": false
+    }], "description": "Who speaks a video's words, which go to this provider" })
 }

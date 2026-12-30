@@ -17,6 +17,7 @@ steps:
     say: "Tap each product the customer buys, such as **${label}**."
   - tap: { t: till.discount.apply }
     say: "For a discount, tap **${label}**."
+    show: { callout: A manager has to approve it }
   - setText: { id: managerPin, to: "5678" }
     say: Your manager enters their PIN.
   - tap: { id: approveDiscount }
@@ -31,6 +32,7 @@ steps:
   - tap: { text: Tea bags 25 pcs }
   - tap: { id: pay }
     say: "Offline, sell as usual: the till says how many sales wait to be sent."
+    show: { hold: 2s }
   - see: { t: till.sale.paid }
   - see: { id: sync, text: 1 waiting to sync }
   - http: { get: "${server}/api/sales?latest=5", account: manager, expect: [{ path: $.items, count: 1 }] }

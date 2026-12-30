@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use rehearse_ports::{Driver, DriverError};
+use rehearse_ports::{Driver, DriverError, Shot};
 use rehearse_protocol::{
     Action, DriverEvent, ErrorCode, Hello, PROTOCOL, RpcMessage, SCREENSHOT_ID_BYTES, Settled, Size, Tree, method,
 };
@@ -140,6 +140,19 @@ impl RemoteDriver {
         let _ = self.out.send(Message::Close(None));
     }
 
+    /// The picture a `screenshot` request brings, in its binary frame. A driver from before `scale`
+    /// says none in its answer: its picture is in the screen's own pixels.
+    async fn picture(&self, params: Value) -> Result<Shot, DriverError> {
+        let (id, v) = self.request(method::SCREENSHOT, params).await?;
+        let png = lock(&self.binaries)
+            .remove(&id)
+            .ok_or_else(|| DriverError::new(ErrorCode::Internal, "the screenshot's picture did not arrive"))?;
+        if v.get("bytes").and_then(Value::as_u64) != Some(png.len() as u64) {
+            return Err(DriverError::new(ErrorCode::Internal, "the screenshot arrived cut short"));
+        }
+        Ok(Shot { png, scale: v.get("scale").and_then(Value::as_f64).unwrap_or(1.0) })
+    }
+
     async fn request(&self, method: &str, params: Value) -> Result<(u64, Value), DriverError> {
         if !self.connected.load(Ordering::SeqCst) {
             return Err(closed());
@@ -199,14 +212,11 @@ impl Driver for RemoteDriver {
     }
 
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
-        let (id, v) = self.request(method::SCREENSHOT, json!({})).await?;
-        let png = lock(&self.binaries)
-            .remove(&id)
-            .ok_or_else(|| DriverError::new(ErrorCode::Internal, "the screenshot's picture did not arrive"))?;
-        if v.get("bytes").and_then(Value::as_u64) != Some(png.len() as u64) {
-            return Err(DriverError::new(ErrorCode::Internal, "the screenshot arrived cut short"));
-        }
-        Ok(png)
+        Ok(self.picture(json!({})).await?.png)
+    }
+
+    async fn screenshot_at(&self, scale: f64) -> Result<Shot, DriverError> {
+        self.picture(json!({ "scale": scale })).await
     }
 
     async fn set_network(&self, online: bool) -> Result<(), DriverError> {

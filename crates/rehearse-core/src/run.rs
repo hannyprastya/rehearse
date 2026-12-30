@@ -83,8 +83,8 @@ pub(crate) struct FlowRun<'r> {
     pub placement: Option<Placement>,
     /// The flow's file, from the workspace's folder: pictures it keeps sit beside it.
     pub file: String,
-    /// A video guide's step whose after-picture is still to take: its app and path.
-    pub guide_after: Option<(String, Vec<usize>)>,
+    /// In a guide run: what its pictures must not show, and the one still to take.
+    pub guide: crate::guide::State,
     /// The screen recordings running, for the flow's video.
     pub recordings: Vec<Box<dyn rehearse_ports::Recording>>,
     /// Each device's PIN, by its name in `devices:`.
@@ -213,6 +213,9 @@ pub(crate) async fn run_flow(
                 Err(f) => status_of(f),
             };
             let mut failure = steps.err();
+            if status == FlowStatus::Passed {
+                run.guide_end();
+            }
             if !flow.teardown.is_empty() && !opts.cancelled() {
                 // Teardown runs pass or fail; it is numbered after the steps.
                 let teardown = run.run_steps_from(&flow.teardown, Vec::new(), flow.steps.len()).await;
@@ -267,7 +270,7 @@ impl<'r> FlowRun<'r> {
             placement: None,
             file: String::new(),
             recordings: Vec::new(),
-            guide_after: None,
+            guide: crate::guide::State::default(),
             pins: BTreeMap::new(),
             apps: BTreeMap::new(),
             vars,
@@ -1145,13 +1148,12 @@ impl FlowRun<'_> {
 
     /// A line in the flow's log, from Rehearse itself.
     fn flow_note(&mut self, message: String) {
-        self.bus.emit(Event::Log {
-            flow: self.index,
-            step: None,
-            app: None,
-            level: rehearse_protocol::LogLevel::Info,
-            message,
-        });
+        self.flow_log(rehearse_protocol::LogLevel::Info, message);
+    }
+
+    /// What the runner itself has to say of the flow. A warning is shown on the console too.
+    pub(crate) fn flow_log(&mut self, level: rehearse_protocol::LogLevel, message: String) {
+        self.bus.emit(Event::Log { flow: self.index, step: None, app: None, level, message });
     }
 }
 

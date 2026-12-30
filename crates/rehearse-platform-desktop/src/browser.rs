@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use rehearse_ports::{Driver, DriverError};
+use rehearse_ports::{Driver, DriverError, Shot};
 use rehearse_protocol::{
     Ability, Action, Direction, DriverEvent, Element, ErrorCode, Hello, LogLevel, NodeId, PROTOCOL, Point, Size, Tree,
 };
@@ -260,6 +260,16 @@ fn centre_js(node: u64) -> String {
     )
 }
 
+/// Brings the element a node names into view, as [`centre_js`] does: whether that moved it.
+fn reveal_js(node: u64) -> String {
+    format!(
+        "{WATCH_JS}; (() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return false; \
+         const a = window.__rehearseRect(el); el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }}); \
+         const b = window.__rehearseRect(el); return Math.abs(a.left - b.left) + Math.abs(a.top - b.top) >= 1; }})()",
+        i = node.wrapping_sub(1)
+    )
+}
+
 /// What covers an element's middle, so a click there would land on it instead (a toast, an
 /// overlay), in a few words; null when the element itself, or what is inside it, is there.
 const COVERED_FN: &str = r#"(el) => {
@@ -405,6 +415,8 @@ pub(crate) struct BrowserDriver {
     dialog: Arc<watch::Sender<Option<Dialog>>>,
     /// The page's last picture: what a picture taken while a dialog is open shows.
     last_shot: Mutex<Option<Vec<u8>>>,
+    /// The same, drawn finer than the screen, when that is the later of the two.
+    last_fine: Mutex<Option<Shot>>,
     /// The address the app was opened at: what a link is relative to before a page has loaded.
     home: Mutex<Option<String>>,
 }
@@ -607,6 +619,7 @@ impl BrowserDriver {
             places: tokio::sync::Mutex::default(),
             dialog,
             last_shot: Mutex::default(),
+            last_fine: Mutex::default(),
             home: Mutex::default(),
         })
     }
@@ -1308,6 +1321,14 @@ impl Driver for BrowserDriver {
         }
     }
 
+    async fn reveal(&self, node: NodeId) -> Result<bool, DriverError> {
+        if self.open_dialog().is_some() || dialog::is_dialog_node(node) {
+            return Ok(false);
+        }
+        let (place, _, own) = self.place_of(node)?;
+        Ok(self.eval_at(&place, &reveal_js(own)).await? == Value::Bool(true))
+    }
+
     async fn choose_files(&self, node: NodeId, files: &[PathBuf]) -> Result<(), DriverError> {
         if let Some(d) = self.open_dialog() {
             return Err(Self::dialog_in_the_way(&d));
@@ -1381,7 +1402,47 @@ impl Driver for BrowserDriver {
             .decode(data)
             .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's picture: {e}")))?;
         *lock(&self.last_shot) = Some(png.clone());
+        *lock(&self.last_fine) = None;
         Ok(png)
+    }
+
+    /// The page drawn again at a finer scale, not its picture enlarged.
+    async fn screenshot_at(&self, scale: f64) -> Result<Shot, DriverError> {
+        let plain = |png| Shot { png, scale: 1.0 };
+        if scale <= 1.0 {
+            return self.screenshot().await.map(plain);
+        }
+        if self.open_dialog().is_some() {
+            // As it was last pictured, and as finely: what a guide covered in it is found in it again.
+            let last = lock(&self.last_fine).clone();
+            return match last {
+                Some(shot) => Ok(shot),
+                None => self.screenshot().await.map(plain),
+            };
+        }
+        // The part of the page in view, in its own coordinates: a page may be scrolled.
+        let view = "(v => [v.pageLeft, v.pageTop, v.width, v.height, devicePixelRatio])(window.visualViewport)";
+        let view: Vec<f64> = serde_json::from_value(self.eval_at(&Where::Page, view).await?).unwrap_or_default();
+        let &[x, y, width, height, ratio] = view.as_slice() else { return self.screenshot().await.map(plain) };
+        let clip = json!({ "x": x, "y": y, "width": width, "height": height, "scale": scale });
+        let shot = self
+            .cdp
+            .call_within("Page.captureScreenshot", json!({ "format": "png", "clip": clip }), Duration::from_secs(3))
+            .await;
+        let png = shot.ok().and_then(|s| {
+            let data = s.get("data").and_then(Value::as_str)?;
+            base64::engine::general_purpose::STANDARD.decode(data).ok()
+        });
+        // How much finer it came out is read from it: a browser may round, or not do it at all.
+        let wide = png.as_ref().and_then(|p| Some(u32::from_be_bytes(p.get(16..20)?.try_into().ok()?)));
+        match (png, wide) {
+            (Some(png), Some(w)) if width * ratio > 0.0 => {
+                let shot = Shot { png, scale: f64::from(w) / (width * ratio) };
+                *lock(&self.last_fine) = Some(shot.clone());
+                Ok(shot)
+            }
+            _ => self.screenshot().await.map(plain),
+        }
     }
 
     /// The browser's own network emulation: every request of the page fails while offline.

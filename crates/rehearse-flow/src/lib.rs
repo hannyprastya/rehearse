@@ -10,6 +10,8 @@ mod place;
 mod plan;
 pub mod schema;
 mod selector;
+mod show;
+mod sound;
 mod step;
 pub mod steps;
 mod values;
@@ -19,10 +21,12 @@ pub use environment::{Chosen, Environment, TagFilter};
 pub use error::FlowError;
 pub use flow::{
     AndroidBuild, AppDriver, AppSpec, Command, DeviceSpec, Flow, GuideLook, GuideSpec, IosBuild, Permission, Ready,
-    SYSTEM, SetupCommand,
+    SYSTEM, SetupCommand, Words, pick_language,
 };
 pub use plan::Plan;
 pub use selector::{Selector, TextMatch};
+pub use show::{Show, Speak};
+pub use sound::{Music, OrOff, VoiceSettings, VoiceSpec};
 pub use step::{Condition, Say, Step, StepKind};
 pub use values::{Dur, Text, expression_end, replace_expressions};
 pub use workspace::{AiSpec, Key, Screenshots, Timeouts, Workspace};

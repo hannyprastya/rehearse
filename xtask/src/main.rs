@@ -27,6 +27,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("rehearse-results", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-fake-app", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-video", &["rehearse-process"]),
+    ("rehearse-voice", &[]),
     // An example app with no Rehearse inside: it may depend on none of it.
     ("plain-windows", &[]),
     ("rehearse-host", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-process", "rehearse-protocol"]),
@@ -47,6 +48,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "rehearse-host",
             "rehearse-mcp",
             "rehearse-video",
+            "rehearse-voice",
         ],
     ),
     ("xtask", &[]),

@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rehearse_ports::{Device, Driver, DriverError};
+use rehearse_ports::{Device, Driver, DriverError, Shot};
 use rehearse_protocol::{Ability, Action, DriverEvent, Hello, NodeId, Point, Rect, Tree};
 use tokio::sync::broadcast;
 
@@ -202,6 +202,11 @@ impl Driver for Joined {
         self.app.settle(budget).await
     }
 
+    async fn reveal(&self, node: NodeId) -> Result<bool, DriverError> {
+        let (d, n) = self.route(node).await?;
+        d.reveal(n).await
+    }
+
     /// The app's picture, and where its platform views are, the device's own
     /// picture of them: the app's driver draws only what the app draws, and a
     /// view's page or map is the platform's.
@@ -221,6 +226,12 @@ impl Driver for Joined {
             picture.paste_from(&theirs, *r, at);
         }
         Ok(picture.to_png().unwrap_or(shot))
+    }
+
+    /// Finer where the app's driver drew all of it: a platform view's part comes in the screen's own pixels.
+    async fn screenshot_at(&self, scale: f64) -> Result<Shot, DriverError> {
+        let none = self.views.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.is_empty();
+        if none { self.app.screenshot_at(scale).await } else { Ok(Shot { png: self.screenshot().await?, scale: 1.0 }) }
     }
 
     async fn set_network(&self, online: bool) -> Result<(), DriverError> {

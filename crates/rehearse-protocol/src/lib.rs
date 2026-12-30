@@ -59,7 +59,9 @@ pub mod notification {
 
 /// A screenshot travels as a binary WebSocket frame: the request's id as an
 /// 8-byte big-endian unsigned integer, then the PNG. The JSON-RPC response to
-/// `screenshot` follows it, with `{"bytes": <length of the PNG>}`.
+/// `screenshot` follows it, with `{"bytes": <length of the PNG>}`. A request may ask `{"scale": 2}`,
+/// a picture drawn twice as fine as the screen; a driver that does says so in its answer's `scale`,
+/// and with none there the picture is in the screen's own pixels.
 pub const SCREENSHOT_ID_BYTES: usize = 8;
 
 /// The largest message either end accepts, in bytes.
