@@ -647,10 +647,18 @@ void main() {
 
   check('a screenshot: a PNG the size of the screen in its pixels', (tester) async {
     await start(tester);
-    final png = (await tester.runAsync(surface.screenshot))!;
+    final png = (await tester.runAsync(() => surface.screenshot()))!;
     expect(png.sublist(0, 4), [0x89, 0x50, 0x4e, 0x47]);
     final header = ByteData.sublistView(png);
     expect(header.getUint32(16), tester.view.physicalSize.width.round());
     expect(header.getUint32(20), tester.view.physicalSize.height.round());
+  });
+
+  check('a finer screenshot: the same screen drawn with more pixels', (tester) async {
+    await start(tester);
+    final png = (await tester.runAsync(() => surface.screenshot(2)))!;
+    final header = ByteData.sublistView(png);
+    expect(header.getUint32(16), tester.view.physicalSize.width.round() * 2);
+    expect(header.getUint32(20), tester.view.physicalSize.height.round() * 2);
   });
 }

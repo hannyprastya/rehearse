@@ -85,6 +85,30 @@ fn frames_in_make_an_mp4() {
     assert!(rehearse_video::Mp4::new(Vec::new(), 63, 48, 10).is_err(), "an odd width");
 }
 
+/// A video of one plain colour, shown again by a browser: the colour that went in comes out.
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_player_shows_the_colours_that_went_in() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let red = [0xe6u8, 0x1e, 0x3c];
+    let file = std::fs::File::create(dir.path().join("red.mp4")).unwrap();
+    let mut mp4 = rehearse_video::Mp4::new(file, 1280, 720, 30).unwrap();
+    for i in 0..30 {
+        mp4.push(&red.repeat(1280 * 720), f64::from(i) / 30.0).unwrap();
+    }
+    mp4.finish().unwrap();
+    let page = dir.path().join("page.html");
+    let html = r#"<!doctype html><body style="margin:0"><video id="v" src="red.mp4" muted style="width:640px;height:360px"></video>
+<script>const v = document.getElementById("v"); window.__seek = () => {};
+window.__ready = new Promise((ok) => { v.onseeked = () => requestAnimationFrame(() => requestAnimationFrame(ok)); v.onloadeddata = () => { v.currentTime = 0.5; }; });</script>"#;
+    std::fs::write(&page, html).unwrap();
+    let r = Render { width: 640, height: 360, fps: 30, seconds: 1.0 };
+    let frame = rehearse_video::frames_at(&browser, &page, r, &[0.0]).await.unwrap().remove(0);
+    let shown = &frame[(180 * 640 + 320) * 3..][..3];
+    assert!(shown.iter().zip(red).all(|(a, b)| a.abs_diff(b) <= 4), "{shown:?}, not {red:?}");
+}
+
 #[tokio::test]
 #[ignore = "needs Chrome or Edge on this machine"]
 async fn a_page_with_its_picture_prints_to_a_pdf() {

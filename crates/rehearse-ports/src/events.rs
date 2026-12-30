@@ -187,6 +187,9 @@ pub enum Event {
         flow: usize,
         step: StepPath,
         picture: String,
+        /// How much of the screen the step changed, in percent of its pixels: a new screen, or a part of it.
+        #[serde(default)]
+        changed: f64,
     },
     SetupStarted {
         flow: usize,

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use rehearse_ports::{Driver, DriverError};
+use rehearse_ports::{Driver, DriverError, Shot};
 use rehearse_protocol::{
     Ability, Action, Direction, DriverEvent, Element, ErrorCode, Hello, LogLevel, NodeId, PROTOCOL, Point, Size, Tree,
 };
@@ -1382,6 +1382,33 @@ impl Driver for BrowserDriver {
             .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's picture: {e}")))?;
         *lock(&self.last_shot) = Some(png.clone());
         Ok(png)
+    }
+
+    /// The page drawn again at a finer scale, not its picture enlarged.
+    async fn screenshot_at(&self, scale: f64) -> Result<Shot, DriverError> {
+        let plain = |png| Shot { png, scale: 1.0 };
+        if scale <= 1.0 || self.open_dialog().is_some() {
+            return self.screenshot().await.map(plain);
+        }
+        // The part of the page in view, in its own coordinates: a page may be scrolled.
+        let view = "(v => [v.pageLeft, v.pageTop, v.width, v.height, devicePixelRatio])(window.visualViewport)";
+        let view: Vec<f64> = serde_json::from_value(self.eval_at(&Where::Page, view).await?).unwrap_or_default();
+        let &[x, y, width, height, ratio] = view.as_slice() else { return self.screenshot().await.map(plain) };
+        let clip = json!({ "x": x, "y": y, "width": width, "height": height, "scale": scale });
+        let shot = self
+            .cdp
+            .call_within("Page.captureScreenshot", json!({ "format": "png", "clip": clip }), Duration::from_secs(3))
+            .await;
+        let png = shot.ok().and_then(|s| {
+            let data = s.get("data").and_then(Value::as_str)?;
+            base64::engine::general_purpose::STANDARD.decode(data).ok()
+        });
+        // How much finer it came out is read from it: a browser may round, or not do it at all.
+        let wide = png.as_ref().and_then(|p| Some(u32::from_be_bytes(p.get(16..20)?.try_into().ok()?)));
+        match (png, wide) {
+            (Some(png), Some(w)) if width * ratio > 0.0 => Ok(Shot { png, scale: f64::from(w) / (width * ratio) }),
+            _ => self.screenshot().await.map(plain),
+        }
     }
 
     /// The browser's own network emulation: every request of the page fails while offline.

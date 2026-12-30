@@ -361,7 +361,7 @@ impl Sink for GuideSink {
                     });
                 }
             }
-            Event::GuideAfter { flow, step, picture } => {
+            Event::GuideAfter { flow, step, picture, .. } => {
                 if let Some(p) =
                     self.drafts.get_mut(flow).and_then(|d| d.steps.iter_mut().rev().find(|p| &p.step == step))
                 {
@@ -532,7 +532,7 @@ mod tests {
                 typed: Some("***".into()),
             },
             shot("r/guide/01-after.png"),
-            Event::GuideAfter { flow: 1, step: vec![1], picture: "r/guide/01-after.png".into() },
+            Event::GuideAfter { flow: 1, step: vec![1], picture: "r/guide/01-after.png".into(), changed: 100.0 },
             Event::FlowFinished { flow: 1, status: FlowStatus::Passed, duration_ms: 1, failure: None },
         ] {
             sink.event(&e).unwrap();

@@ -14,8 +14,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use muxide::api::{MuxerBuilder, VideoCodec};
 use openh264::OpenH264API;
-use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType};
-use openh264::formats::{RgbSliceU8, YUVBuffer};
+use openh264::encoder::{BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, UsageType, VuiConfig};
+use openh264::formats::YUVBuffer;
 use rehearse_process::Devtools;
 use serde_json::{Value, json};
 
@@ -112,8 +112,14 @@ impl<W: std::io::Write> Mp4<W> {
             return Err("a video's width and height are even, and its frame rate more than 0".into());
         }
         let config = EncoderConfig::new()
-            .bitrate(BitRate::from_bps(bitrate(width, height)))
-            .max_frame_rate(FrameRate::from_hz(fps as f32));
+            .bitrate(BitRate::from_bps(bitrate(width, height, fps)))
+            .max_frame_rate(FrameRate::from_hz(fps as f32))
+            // Every frame given is kept, however hard it is to fit.
+            .skip_frames(false)
+            .usage_type(UsageType::ScreenContentRealTime)
+            .complexity(Complexity::High)
+            // Says how `i420` made the colours, so no player has to guess.
+            .vui(VuiConfig::bt709());
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
         let muxer = MuxerBuilder::new(out)
             .video(VideoCodec::H264, width, height, f64::from(fps))
@@ -128,7 +134,7 @@ impl<W: std::io::Write> Mp4<W> {
         if rgb.len() != w * h * 3 {
             return Err(format!("a frame of {} bytes, not {w}x{h} RGB", rgb.len()));
         }
-        let yuv = YUVBuffer::from_rgb_source(RgbSliceU8::new(rgb, (w, h)));
+        let yuv = YUVBuffer::from_vec(i420(rgb, w, h), w, h);
         let bits = self.encoder.encode(&yuv).map_err(|e| e.to_string())?;
         let key = bits.frame_type() == FrameType::IDR;
         let annexb = bits.to_vec();
@@ -150,6 +156,7 @@ impl<W: std::io::Write> Mp4<W> {
         Ok(self.muxer.finish_with_stats().map_err(|e| format!("{e:?}"))?.bytes_written)
     }
 }
+
 /// How many pages take frames at once: a browser draws a frame on request in
 /// about a sixth of a second, so frames are taken side by side and encoded in order.
 const PAGES: usize = 6;
@@ -356,9 +363,9 @@ async fn open(devtools: &Arc<Devtools>, page: &Path, r: Render) -> Result<Page, 
 /// The frame at `t`: seeked, then taken.
 async fn grab(p: &mut Page, r: Render, t: f64) -> Result<Vec<u8>, String> {
     p.eval(&format!("window.__seek({t}), true")).await?;
-    // JPEG at a high quality: a fraction of a PNG's bytes to make, send and read,
+    // JPEG at its best quality: a fraction of a PNG's bytes to make, send and read,
     // and the video's encoding is lossy after it anyway.
-    let params = json!({ "format": "jpeg", "quality": 92, "optimizeForSpeed": true });
+    let params = json!({ "format": "jpeg", "quality": 100, "optimizeForSpeed": true });
     // A picture that doesn't come in a few seconds is asked for again, once.
     let shot = match tokio::time::timeout(SHOT_LIMIT, p.call("Page.captureScreenshot", params.clone())).await {
         Ok(r) => r?,
@@ -374,9 +381,40 @@ async fn grab(p: &mut Page, r: Render, t: f64) -> Result<Vec<u8>, String> {
     rgb_of_jpeg(&jpeg, r.width, r.height)
 }
 
-/// Bits a second for a clean picture at this size: about 0.12 a pixel at 30 fps.
-fn bitrate(width: u32, height: u32) -> u32 {
-    ((u64::from(width) * u64::from(height) * 4).clamp(1_000_000, 16_000_000)) as u32
+/// Bits a second for a clean picture at this size: about 0.16 a pixel at 30 fps, and half as much
+/// again for the frames beyond them, which differ less from one to the next.
+fn bitrate(width: u32, height: u32, fps: u32) -> u32 {
+    let at_30 = u64::from(width) * u64::from(height) * 5;
+    let more = at_30 * u64::from(fps.saturating_sub(30)) / 60;
+    (at_30 + more).clamp(1_000_000, 40_000_000) as u32
+}
+
+/// RGB as the light and colour planes a video is made of (I420): BT.709 in limited range, as HD
+/// video is, each four pixels sharing the mean of their colours. Both sides are even.
+fn i420(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
+    // The standard's factors times 65536; each colour row adds up to 0, so a grey has no tint.
+    const Y: [i32; 3] = [11966, 40254, 4064];
+    const U: [i32; 3] = [-6596, -22189, 28785];
+    const V: [i32; 3] = [28784, -26145, -2639];
+    let of = |m: [i32; 3], r: i32, g: i32, b: i32| m[0] * r + m[1] * g + m[2] * b;
+    let mut out = vec![0; w * h * 3 / 2];
+    let (light, colour) = out.split_at_mut(w * h);
+    let (us, vs) = colour.split_at_mut(w * h / 4);
+    for (row, line) in rgb.chunks_exact(w * 3).zip(light.chunks_exact_mut(w)) {
+        for (p, y) in row.chunks_exact(3).zip(line) {
+            *y = (((of(Y, p[0].into(), p[1].into(), p[2].into()) + 32768) >> 16) + 16) as u8;
+        }
+    }
+    for (n, two) in rgb.chunks_exact(w * 6).enumerate() {
+        let (top, under) = two.split_at(w * 3);
+        for (x, (a, b)) in top.chunks_exact(6).zip(under.chunks_exact(6)).enumerate() {
+            let sum = |c: usize| i32::from(a[c]) + i32::from(a[c + 3]) + i32::from(b[c]) + i32::from(b[c + 3]);
+            let (r, g, b) = (sum(0), sum(1), sum(2));
+            us[n * w / 2 + x] = (((of(U, r, g, b) + (1 << 17)) >> 18) + 128) as u8;
+            vs[n * w / 2 + x] = (((of(V, r, g, b) + (1 << 17)) >> 18) + 128) as u8;
+        }
+    }
+    out
 }
 
 /// A JPEG's pixels as RGB, row by row, at the size asked for.
@@ -406,9 +444,32 @@ mod tests {
     }
 
     #[test]
+    fn colours_are_those_of_hd_video() {
+        // BT.709, limited range: what a player takes an HD video to be.
+        let one = |rgb: [u8; 3]| {
+            let y = i420(&rgb.repeat(4), 2, 2);
+            (y[0], y[4], y[5])
+        };
+        assert_eq!(one([255, 255, 255]), (235, 128, 128));
+        assert_eq!(one([0, 0, 0]), (16, 128, 128));
+        assert_eq!(one([255, 0, 0]), (63, 102, 240));
+        assert_eq!(one([0, 255, 0]), (173, 42, 26));
+        assert_eq!(one([0, 0, 255]), (32, 240, 118));
+    }
+
+    #[test]
+    fn four_pixels_share_the_mean_of_their_colours() {
+        let two = [[255, 0, 0], [0, 0, 255], [255, 0, 0], [0, 0, 255]].concat();
+        let y = i420(&two, 2, 2);
+        assert_eq!(&y[..4], &[63, 32, 63, 32], "each its own light");
+        assert_eq!((y[4], y[5]), (171, 179));
+    }
+
+    #[test]
     fn the_rate_grows_with_the_size_and_stays_in_bounds() {
-        assert_eq!(bitrate(1920, 1080), 8_294_400);
-        assert_eq!(bitrate(320, 240), 1_000_000);
-        assert_eq!(bitrate(7680, 4320), 16_000_000);
+        assert_eq!(bitrate(1920, 1080, 30), 10_368_000);
+        assert_eq!(bitrate(1920, 1080, 60), 15_552_000);
+        assert_eq!(bitrate(320, 240, 10), 1_000_000);
+        assert_eq!(bitrate(7680, 4320, 30), 40_000_000);
     }
 }

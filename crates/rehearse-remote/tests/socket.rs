@@ -28,6 +28,18 @@ async fn the_remote_driver_passes_the_contract() {
 }
 
 #[tokio::test]
+async fn a_finer_picture_says_how_much_finer_and_an_older_drivers_is_the_screens() {
+    let hub = RemoteHub::bind().await.unwrap();
+    let _new = connect(&hub, "new", Options { finer: true, ..Default::default() }).await;
+    let _old = connect(&hub, "old", Options::default()).await;
+    let shot = hub.wait_for("new", WAIT).await.unwrap().screenshot_at(2.0).await.unwrap();
+    assert_eq!(shot.scale, 2.0);
+    assert!(shot.png.starts_with(b"\x89PNG"));
+    let shot = hub.wait_for("old", WAIT).await.unwrap().screenshot_at(2.0).await.unwrap();
+    assert_eq!(shot.scale, 1.0, "it drew the screen as it is, whatever was asked");
+}
+
+#[tokio::test]
 async fn it_listens_on_this_machine_only() {
     let hub = RemoteHub::bind().await.unwrap();
     assert!(hub.endpoint().url.starts_with("ws://127.0.0.1:"), "{}", hub.endpoint().url);

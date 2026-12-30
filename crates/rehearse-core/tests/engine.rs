@@ -2112,6 +2112,39 @@ async fn a_video_guide_keeps_the_screen_as_it_is_and_the_screen_after() {
     assert_eq!(at(17, 177), [17, 177, 0, 255], "the screen's own pixel, not a ring");
 }
 
+#[tokio::test]
+async fn a_video_guides_finer_pictures_cover_the_secret_the_step_has_just_typed() {
+    let r = rig_with(|_| {
+        let d = FakeDriver::new(ContractApp::new());
+        let twice = (0..1200u32).flat_map(|y| (0..800u32).flat_map(move |x| [(x / 4) as u8, (y / 8) as u8, 90, 255]));
+        let png = rehearse_core::picture::Picture { width: 800, height: 1200, rgba: twice.collect() }.to_png().unwrap();
+        d.set_finer(png, 2.0);
+        Some(d)
+    });
+    let mut opts = options();
+    opts.guide = Some(rehearse_core::GuideOptions { all_steps: true, crop: false, video: true });
+    opts.workspace.secrets = vec!["pin".into()];
+    let yaml = "name: Sign in\napp: { windows: app.exe }\nvars: { pin: \"1234\" }\nsteps:\n  - setText: { id: pin, to: \"${pin}\" }\n  - tap: { id: signIn }\n";
+    let c = run(&r, yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let picture = |name: &str| {
+        let (_, _, png) = c.artifacts().into_iter().find(|(p, _, _)| p.ends_with(name)).unwrap();
+        rehearse_core::picture::Picture::from_png(&png).unwrap()
+    };
+    let at = |p: &rehearse_core::picture::Picture, x: u32, y: u32| p.rgba[((y * p.width + x) * 4) as usize..][..4].to_vec();
+    let before = picture("guide/01.png");
+    assert_eq!((before.width, before.height), (800, 1200), "drawn finer than the screen");
+    assert_eq!(at(&before, 50, 210), [12, 26, 90, 255], "nothing typed yet, nothing covered");
+    // The field is at (20, 100) on the screen, so at (40, 200) in the picture.
+    assert_eq!(at(&picture("guide/01-after.png"), 50, 210), [40, 40, 40, 255], "the PIN just typed, covered");
+    assert_eq!(at(&picture("guide/02.png"), 25, 105), [6, 13, 90, 255], "where it would be on the screen, left as it was");
+    let rects: Vec<_> = c.events().into_iter().filter_map(|e| match e {
+        Event::GuideStep { rect, .. } => rect.map(|r| (r.x, r.y)),
+        _ => None,
+    }).collect();
+    assert_eq!(rects[1], (40.0, 360.0), "the button, in the picture's pixels");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_crashed_apps_failure_has_the_devices_own_picture() {
     let (r, system) = rig_with_system();

@@ -402,6 +402,7 @@ pub struct FakeDriver {
     clipboard: Mutex<Option<String>>,
     /// The picture `screenshot` gives, when a test sets one; else a 1x1 PNG.
     screen: Mutex<Option<Vec<u8>>>,
+    finer: Mutex<Option<crate::Shot>>,
 }
 
 impl FakeDriver {
@@ -421,12 +422,18 @@ impl FakeDriver {
             chosen: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
             screen: Mutex::new(None),
+            finer: Mutex::new(None),
         })
     }
 
     /// The picture `screenshot` gives from now on.
     pub fn set_screen(&self, png: Vec<u8>) {
         *lock(&self.screen) = Some(png);
+    }
+
+    /// The picture `screenshot_at` gives from now on when one finer than the screen is asked for.
+    pub fn set_finer(&self, png: Vec<u8>, scale: f64) {
+        *lock(&self.finer) = Some(crate::Shot { png, scale });
     }
 
     /// The actions done so far.
@@ -534,6 +541,14 @@ impl Driver for FakeDriver {
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {
         self.check().await?;
         Ok(lock(&self.screen).clone().unwrap_or_else(|| PNG_1X1.to_vec()))
+    }
+
+    async fn screenshot_at(&self, scale: f64) -> Result<crate::Shot, DriverError> {
+        let finer = lock(&self.finer).clone().filter(|_| scale > 1.0);
+        match finer {
+            Some(shot) => self.check().await.map(|()| shot),
+            None => Ok(crate::Shot { png: self.screenshot().await?, scale: 1.0 }),
+        }
     }
 
     async fn set_network(&self, online: bool) -> Result<(), DriverError> {

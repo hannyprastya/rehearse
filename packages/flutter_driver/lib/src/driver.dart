@@ -252,9 +252,11 @@ final class _Driver with WidgetsBindingObserver {
         final budget = _param<num>(params, 'budgetMs');
         return p.Settled(await _surface.settle(Duration(milliseconds: budget.toInt()))).toJson();
       case p.Methods.screenshot:
-        final png = await _surface.screenshot();
+        final asked = params['scale'];
+        final scale = asked is num ? asked.toDouble().clamp(1.0, 4.0) : 1.0;
+        final png = await _surface.screenshot(scale);
         _connection?.picture(id, png);
-        return {'bytes': png.length};
+        return {'bytes': png.length, 'scale': scale};
       case p.Methods.network:
         _network.set(_param<bool>(params, 'online'));
         return const <String, Object?>{};

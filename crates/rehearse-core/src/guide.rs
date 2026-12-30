@@ -8,7 +8,7 @@ use rehearse_flow::steps::{Direction, System};
 use rehearse_flow::{Say, Selector, Step, StepKind};
 use rehearse_ports::Event;
 use rehearse_ports::events::{Artifact, ArtifactKind, Failure};
-use rehearse_protocol::{Element, ErrorCode};
+use rehearse_protocol::{Element, ErrorCode, Rect};
 
 use crate::picture::Picture;
 use crate::pipeline::{CALL_LIMIT, Want, needs_app};
@@ -19,6 +19,31 @@ const RING: [u8; 4] = [230, 30, 60, 255];
 const RING_WIDTH: u32 = 6;
 /// With `--crop`, how much of the screen around the element a picture keeps.
 const MARGIN: f64 = 220.0;
+
+/// With a video, how many pixels a picture's longer side should have: enough to be shown close up.
+const FINE: f64 = 2560.0;
+
+/// A video guide's step whose after-picture is still to take: where it acts, and the screen before it.
+#[derive(Debug)]
+pub struct Before {
+    app: String,
+    path: Vec<usize>,
+    picture: Picture,
+}
+
+/// A picture for the guide, its secrets covered.
+struct Shown {
+    picture: Picture,
+    /// Its pixels for each of the screen's, which elements' rectangles are in.
+    scale: f64,
+    /// The system kept the screen out of it.
+    blank: bool,
+}
+
+/// A rectangle of the screen, in the pixels of a picture `scale` times as fine.
+fn scaled(r: Rect, scale: f64) -> Rect {
+    Rect { x: r.x * scale, y: r.y * scale, width: r.width * scale, height: r.height * scale }
+}
 
 impl FlowRun<'_> {
     /// The language the guide is written in: the run's, else the first app's.
@@ -72,21 +97,24 @@ impl FlowRun<'_> {
 
         let mut picture = None;
         let mut note = None;
+        let mut scale = 1.0;
         if let Some(app) = &app {
             // For a video the screen as it is: the animation draws its own highlight.
             let marks = if opts.video { None } else { found.as_ref() };
-            match self.guide_picture(app, marks, opts.crop && !opts.video).await {
-                Ok((png, blank)) => {
-                    let n = path.iter().map(|p| format!("{p:02}")).collect::<Vec<_>>().join("-");
-                    let file = format!("{}/guide/{n}.png", self.slug);
-                    self.bus.emit(Event::Artifact {
-                        flow: self.index,
-                        step: Some(path.to_vec()),
-                        artifact: Artifact { path: file.clone(), kind: ArtifactKind::Guide, bytes: Arc::new(png) },
-                    });
-                    picture = Some(file);
-                    if blank {
+            let taken = match self.guide_picture(app).await {
+                Ok(shown) => Self::guide_marked(shown, marks, opts.crop && !opts.video),
+                Err(e) => Err(e),
+            };
+            match taken {
+                Ok((png, shown)) => {
+                    picture = Some(self.guide_artifact(path, "", png));
+                    scale = shown.scale;
+                    if shown.blank {
                         note = Some("The system keeps this screen out of pictures, so it shows black here.".into());
+                    }
+                    if opts.video {
+                        self.guide_after =
+                            Some(Before { app: app.clone(), path: path.to_vec(), picture: shown.picture });
                     }
                 }
                 Err(e) => note = Some(format!("No picture: {}", e.message)),
@@ -94,11 +122,6 @@ impl FlowRun<'_> {
         }
         let several = self.flow.all_apps().len() > 1;
         let on = app.clone().filter(|a| several && !is_system(a));
-        if opts.video {
-            if let Some(app) = app.clone() {
-                self.guide_after = Some((app, path.to_vec()));
-            }
-        }
         self.bus.emit(Event::GuideStep {
             flow: self.index,
             step: path.to_vec(),
@@ -106,7 +129,7 @@ impl FlowRun<'_> {
             words,
             picture,
             note,
-            rect: found.as_ref().map(|e| e.rect),
+            rect: found.as_ref().map(|e| scaled(e.rect, scale)),
             verb: step.kind.verb().to_string(),
             typed,
         });
@@ -116,20 +139,29 @@ impl FlowRun<'_> {
     /// For a video, the screen once the step has acted: the new screen the
     /// animation fades to. Only after a step the guide pictured before.
     pub(crate) async fn guide_after(&mut self, path: &[usize]) {
-        let Some((app, at)) = self.guide_after.take() else { return };
-        if at != path {
+        let Some(before) = self.guide_after.take() else { return };
+        if before.path != path {
             return;
         }
-        let _ = self.settle(&app, std::time::Duration::from_secs(3)).await;
-        let Ok((png, _)) = self.guide_picture(&app, None, false).await else { return };
+        let _ = self.settle(&before.app, std::time::Duration::from_secs(3)).await;
+        let Ok(shown) = self.guide_picture(&before.app).await else { return };
+        // A screen of another size (a phone turned, a window made larger) is another screen.
+        let changed = crate::picture::compare(&before.picture, &shown.picture).map_or(100.0, |d| d.percent);
+        let Ok(png) = shown.picture.to_png() else { return };
+        let picture = self.guide_artifact(path, "-after", png);
+        self.bus.emit(Event::GuideAfter { flow: self.index, step: path.to_vec(), picture, changed });
+    }
+
+    /// Hands a step's picture to the results: its name there.
+    fn guide_artifact(&mut self, path: &[usize], which: &str, png: Vec<u8>) -> String {
         let n = path.iter().map(|p| format!("{p:02}")).collect::<Vec<_>>().join("-");
-        let file = format!("{}/guide/{n}-after.png", self.slug);
+        let file = format!("{}/guide/{n}{which}.png", self.slug);
         self.bus.emit(Event::Artifact {
             flow: self.index,
             step: Some(path.to_vec()),
             artifact: Artifact { path: file.clone(), kind: ArtifactKind::Guide, bytes: Arc::new(png) },
         });
-        self.bus.emit(Event::GuideAfter { flow: self.index, step: path.to_vec(), picture: file });
+        file
     }
 
     /// The step's words: its `say:` (in the guide's language, `${label}` the
@@ -184,33 +216,50 @@ impl FlowRun<'_> {
         words
     }
 
-    /// The screen as the reader sees it before the step: the element ringed,
-    /// secrets covered, cut to the element with `crop`. Also: whether it came out blank.
-    async fn guide_picture(&mut self, app: &str, el: Option<&Element>, crop: bool) -> Result<(Vec<u8>, bool), Failure> {
-        let d = self.driver(app)?;
-        let png = self.call(app, CALL_LIMIT * 2, d.screenshot()).await?;
-        let bad = |e: String| fail(ErrorCode::Internal, format!("the guide's picture: {e}"));
-        let mut pic = Picture::from_png(&png).map_err(bad)?;
-        let blank = pic.is_blank();
+    /// The screen as the reader sees it, its secrets covered; for a video, finer than the screen
+    /// where the driver can draw it so.
+    async fn guide_picture(&mut self, app: &str) -> Result<Shown, Failure> {
+        let video = self.opts.guide.is_some_and(|g| g.video);
         let secrets: Vec<String> = self.bus.secrets().to_vec();
-        if !secrets.is_empty() {
-            if let Some(tree) = self.apps.get(app).and_then(|a| a.last_tree.clone()) {
-                for e in &tree.elements {
-                    let text = [e.label.as_deref(), e.value.as_deref()];
-                    if text.iter().flatten().any(|t| secrets.iter().any(|s| t.contains(s.as_str()))) {
-                        pic.fill(e.rect, [40, 40, 40, 255]);
-                    }
-                }
-            }
+        // Where the secrets are now: the tree a step last read may be from before it acted. With no
+        // tree there is no telling what to cover, so there is no picture either.
+        let covers: Vec<Rect> = if secrets.is_empty() {
+            Vec::new()
+        } else {
+            let tree = self.tree(app).await?;
+            let shows = |e: &&Element| {
+                let text = [e.label.as_deref(), e.value.as_deref()];
+                text.iter().flatten().any(|t| secrets.iter().any(|s| t.contains(s.as_str())))
+            };
+            tree.elements.iter().filter(shows).map(|e| e.rect).collect()
+        };
+        let d = self.driver(app)?;
+        let screen = d.hello().screen;
+        let finer = (FINE / screen.width.max(screen.height).max(1.0)).round().clamp(1.0, 3.0);
+        let shot = self.call(app, CALL_LIMIT * 2, d.screenshot_at(if video { finer } else { 1.0 })).await?;
+        let mut picture = Picture::from_png(&shot.png).map_err(not_pictured)?;
+        let blank = picture.is_blank();
+        for r in covers {
+            picture.fill(scaled(r, shot.scale), [40, 40, 40, 255]);
         }
-        if let Some(el) = el {
-            pic.ring(el.rect, RING_WIDTH, RING);
-            if crop {
-                pic = pic.around(el.rect, MARGIN).map_err(bad)?;
-            }
-        }
-        Ok((pic.to_png().map_err(bad)?, blank))
+        Ok(Shown { picture, scale: shot.scale, blank })
     }
+
+    /// The picture as its PNG: the element ringed, and with `crop` cut to it.
+    fn guide_marked(mut shown: Shown, el: Option<&Element>, crop: bool) -> Result<(Vec<u8>, Shown), Failure> {
+        if let Some(el) = el {
+            let at = scaled(el.rect, shown.scale);
+            shown.picture.ring(at, RING_WIDTH, RING);
+            if crop {
+                shown.picture = shown.picture.around(at, MARGIN).map_err(not_pictured)?;
+            }
+        }
+        Ok((shown.picture.to_png().map_err(not_pictured)?, shown))
+    }
+}
+
+fn not_pictured(e: String) -> Failure {
+    fail(ErrorCode::Internal, format!("the guide's picture: {e}"))
 }
 
 /// The selector a step looks for its element with, if any. A scroll's is the area it scrolls,

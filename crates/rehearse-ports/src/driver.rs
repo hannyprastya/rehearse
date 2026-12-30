@@ -22,6 +22,15 @@ impl DriverError {
     }
 }
 
+/// A picture of the screen, and how many of its pixels go to one of the screen's, each way: the
+/// elements' rectangles are in the screen's, so they are this many times larger in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shot {
+    /// A PNG.
+    pub png: Vec<u8>,
+    pub scale: f64,
+}
+
 /// What touches an app: one per connected app.
 ///
 /// A driver is thin: it reports the tree and does what it is told. Matching
@@ -36,6 +45,11 @@ pub trait Driver: Send + Sync + fmt::Debug {
     async fn settle(&self, budget: Duration) -> Result<bool, DriverError>;
     /// A PNG.
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError>;
+    /// The screen drawn `scale` times finer than its own pixels, for a picture shown enlarged. A
+    /// driver that only has the screen's pixels gives those, and says so in the picture's `scale`.
+    async fn screenshot_at(&self, _scale: f64) -> Result<Shot, DriverError> {
+        Ok(Shot { png: self.screenshot().await?, scale: 1.0 })
+    }
     async fn set_network(&self, online: bool) -> Result<(), DriverError>;
     async fn ping(&self) -> Result<(), DriverError>;
     /// The clipboard's text, if any. A driver without the ability can't say.
