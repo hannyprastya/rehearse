@@ -536,7 +536,9 @@ impl FlowRun<'_> {
                             // One that matches is there, only not shown: off screen, as a long page's
                             // lower part, or hidden.
                             let unseen = select::find(&tree, &sel, cx, true).is_ok_and(|f| !f.is_empty());
-                            match (unseen, select::found_inside(&tree, &sel, &|s| self.bus.mask_text(s))) {
+                            let hint = select::behind_a_dialog(&tree)
+                                .or_else(|| select::found_inside(&tree, &sel, &|s| self.bus.mask_text(s)));
+                            match (unseen, hint) {
                                 (true, _) => format!(
                                     "nothing shown matches `{}` after {waited}: one is there but off screen or \
                                      hidden. `scroll: {{ until: … }}` brings one that is off screen into view",

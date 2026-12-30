@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Booking</title></head>
+<body>
+  <h1>Book a room</h1>
+  <label for="guest">Guest</label>
+  <input id="guest" data-testid="guest">
+  <label for="from">From</label>
+  <input id="from" data-testid="from" type="date" value="2026-07-13">
+  <p data-testid="heard">Nothing changed</p>
+  <script>
+    // A field the page controls, as form libraries build them: what is chosen is put back at once,
+    // and drawn a moment later, when the page's own state has changed.
+    const from = document.getElementById('from');
+    let kept = from.value, changed = false;
+    from.addEventListener('input', () => {
+      const chosen = from.value;
+      from.value = kept;
+      setTimeout(() => {
+        kept = from.value = chosen;
+        changed = true;
+        document.querySelector('[data-testid=heard]').textContent = 'From ' + chosen;
+      }, 200);
+    });
+    // What was changed isn't saved: the browser asks before the page is left.
+    addEventListener('beforeunload', (e) => { if (changed) e.preventDefault(); });
+  </script>
+</body>
+</html>

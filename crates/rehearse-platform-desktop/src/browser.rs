@@ -278,6 +278,10 @@ const COVERED_FN: &str = r#"(el) => {
 /// How long a tap waits for what covers its element to go (a toast fading, an overlay closing).
 const UNCOVERED: Duration = Duration::from_secs(5);
 
+/// How long a field set as its picker sets it may show its old value before the page counts as
+/// having put it back: a page that controls its field draws the new one once its state has changed.
+const REDRAWN: Duration = Duration::from_secs(2);
+
 /// Scrolls a page by most of what shows of it: the element given, else the nearest of its
 /// containers that scrolls that way; with none, the page itself when it scrolls, else what scrolls
 /// under the middle of the window, else the largest thing on the page that scrolls (a console
@@ -743,7 +747,15 @@ impl BrowserDriver {
             .as_str()
             .map(str::to_string)
             .ok_or_else(|| format!("`{link}` leads off the app's site: give the whole address"))?;
-        let r = self.cdp.call("Page.navigate", json!({ "url": url })).await?;
+        // The page may ask before it is left ("leave this page?"), and the browser answers only once
+        // that is: the link was followed as far as it goes, and the flow's next step gives the answer.
+        // The answer is looked at first: a dialog of the page arrived at is not in the way.
+        let mut opened = self.dialog.subscribe();
+        let r = tokio::select! {
+            biased;
+            r = self.cdp.call("Page.navigate", json!({ "url": url })) => r?,
+            Ok(_) = opened.wait_for(Option::is_some) => return Ok(()),
+        };
         match r.get("errorText").and_then(Value::as_str) {
             Some(e) if !e.is_empty() => Err(format!("{url}: {e}")),
             _ => Ok(()),
@@ -944,6 +956,35 @@ impl BrowserDriver {
         }
     }
 
+    /// Waits for a field that took `text` to show something other than what it `was`: a page that
+    /// controls its field puts the old value back at once, and draws the new one a moment later.
+    /// What else it shows is the page's to say (it caps it, formats it), as with what is typed.
+    async fn redrawn(&self, place: &Where, el: &str, kind: &str, was: &str, text: &str) -> Result<(), DriverError> {
+        let until = Instant::now() + REDRAWN;
+        let shown = format!("(() => {{ const el = {el}; return el && el.isConnected ? el.value : null; }})()");
+        if text == was {
+            return Ok(());
+        }
+        loop {
+            // Gone, or behind a dialog: the page heard the change, and went on from it.
+            match self.eval_at(place, &shown).await {
+                Ok(v) if v.as_str() == Some(was) => {}
+                Err(e) if e.code == ErrorCode::NotConnected => return Err(e),
+                _ => return Ok(()),
+            }
+            if Instant::now() >= until {
+                return Err(DriverError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "the {kind} field took `{text}`, and the page put \"{was}\" back: it still shows that after {}s",
+                        REDRAWN.as_secs()
+                    ),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn key(&self, chord: &str) -> Result<(), DriverError> {
         let parts: Vec<&str> = chord.split('+').map(str::trim).collect();
         let (last, held) = parts.split_last().ok_or_else(|| DriverError::new(ErrorCode::BadFlow, "an empty key"))?;
@@ -1117,14 +1158,15 @@ impl Driver for BrowserDriver {
                             "(() => {{ const el = {el}; if (!el) return null; el.focus(); \
                              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; \
                              const was = el.value; setter.call(el, {text}); \
-                             if (el.value !== {text}) {{ setter.call(el, was); return was; }} \
+                             if (el.value !== {text}) {{ setter.call(el, was); return {{ was, refused: true }}; }} \
                              el.dispatchEvent(new Event('input', {{ bubbles: true }})); \
-                             el.dispatchEvent(new Event('change', {{ bubbles: true }})); return el.value; }})()",
+                             el.dispatchEvent(new Event('change', {{ bubbles: true }})); return {{ was }}; }})()",
                             text = json!(text)
                         );
-                        let now = self.eval_at(&place, &set).await?;
-                        if now.as_str() == Some(text.as_str()) {
-                            return Ok(());
+                        let set = self.eval_at(&place, &set).await?;
+                        let was = set.get("was").and_then(Value::as_str).unwrap_or_default();
+                        if set.get("refused").is_none() {
+                            return self.redrawn(&place, &el, &kind, was, &text).await;
                         }
                         let form = match kind.as_str() {
                             "date" => "2027-01-31",
@@ -1137,8 +1179,7 @@ impl Driver for BrowserDriver {
                             ErrorCode::Unsupported,
                             format!(
                                 "a {kind} field takes its value as `{form}`, and `{text}` is not one: it keeps \
-                                 \"{}\"",
-                                now.as_str().unwrap_or("")
+                                 \"{was}\""
                             ),
                         ));
                     }
