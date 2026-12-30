@@ -882,7 +882,7 @@ fn holds_text(body: &str, secret: &str) -> bool {
             || after.strip_prefix('.').is_some_and(|a| a.starts_with(digit));
         let time =
             after.trim_start().strip_prefix("ms").is_some_and(|a| !a.starts_with(|c: char| c.is_ascii_alphanumeric()));
-        !(longer || time || before.ends_with("\":"))
+        !(longer || time || before.trim_end().ends_with("\":"))
     })
 }
 
@@ -895,6 +895,7 @@ fn a_secret_is_found_as_text_and_not_as_a_duration() {
     assert!(!holds_text("{\"durationMs\":2580,\"x\":1}", "2580"));
     assert!(!holds_text("took 2580ms", "2580"));
     assert!(!holds_text("took 2580 ms", "2580"));
+    assert!(!holds_text("{\n  \"durationMs\": 2580\n}", "2580"), "run.json has a space after the colon");
     assert!(!holds_text("125801", "2580"));
 }
 
