@@ -74,6 +74,8 @@ What `rehearse test flows/sale.yaml` does, in order.
 | One `http` request | 30 s | `timeout:` in the step |
 | A script, or a `${…}` expression | 10 s | `timeouts.script` |
 
+**A phone whose connection drops.** An emulator's `adb` connection, and now and then a phone's, can go away and come back in a second or two; `adb` says meanwhile that the device is offline, or not there. A command that never reached the device is asked again for up to 10 seconds, so the flows after a drop run as usual, and a run with `--platform android` looks for a device for up to 5 seconds as it starts. The flow that was running fails all the same: its app was reached through that connection, and dials in only as it starts. A device that stays away is waited for once, not by each command that tidies up after the flow.
+
 ### iOS Simulators
 
 On a Mac, a simulator that is booted (`xcrun simctl boot "iPhone 17"`, or the Simulator app) is a device. The app's block gives its build and its bundle identifier, and the build is a debug one, the only kind Flutter makes for a simulator:

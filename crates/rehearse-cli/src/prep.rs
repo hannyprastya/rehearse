@@ -411,10 +411,15 @@ pub fn platform(given: Option<&str>, ws: &Workspace) -> Result<Option<String>, S
 
 /// This machine, and the Android devices attached and the iOS simulators
 /// booted when a flow has a build for them (asking starts adb's server, so only then).
-pub async fn devices_for(flows: &[FlowSource]) -> Vec<Arc<dyn Device>> {
+/// A run asked for on Android looks a few seconds for a device; any other may go elsewhere.
+pub async fn devices_for(flows: &[FlowSource], platform: Option<&str>) -> Vec<Arc<dyn Device>> {
     let mut devices: Vec<Arc<dyn Device>> = vec![Arc::new(rehearse_platform_desktop::Desktop::this_machine())];
     if flows.iter().any(|f| f.flow.all_apps().values().any(|a| a.android.is_some())) {
-        for d in rehearse_platform_android::AndroidDevice::connected().await {
+        let found = match platform {
+            Some("android") => rehearse_platform_android::AndroidDevice::awaited().await,
+            _ => rehearse_platform_android::AndroidDevice::connected().await,
+        };
+        for d in found {
             devices.push(Arc::new(d));
         }
     }

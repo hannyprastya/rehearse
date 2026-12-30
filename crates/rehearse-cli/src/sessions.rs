@@ -294,7 +294,7 @@ async fn open_session(
     let source = prep::one_flow(flow, &ws, &base).map_err(setup)?;
     let vars = prep::parse_vars(vars).map_err(setup)?;
     let platform = prep::platform(platform, &ws).map_err(setup)?;
-    let devices = prep::devices_for(std::slice::from_ref(&source)).await;
+    let devices = prep::devices_for(std::slice::from_ref(&source), platform.as_deref()).await;
     let unclear =
         prep::unclear(&devices, std::slice::from_ref(&source), platform.as_deref(), &std::collections::BTreeMap::new());
     if !unclear.is_empty() {
