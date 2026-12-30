@@ -351,7 +351,7 @@ impl Bench for Desk {
         if found.flows.is_empty() {
             return Err(std::iter::once("no flows to run".to_string()).chain(left_out).collect::<Vec<_>>().join("\n"));
         }
-        let mut devices = prep::devices_for(&found.flows).await;
+        let mut devices = prep::devices_for(&found.flows, platform.as_deref()).await;
         let mut named = BTreeMap::new();
         let asked_devices = prep::device_args(&ws, &lines(&choices.devices));
         if !asked_devices.is_empty() {
@@ -590,7 +590,7 @@ impl Bench for Desk {
         let platform = prep::platform(self.platform.as_deref(), &ws).map_err(setup)?;
         let source = prep::read_flow(path, startable(text).as_deref().unwrap_or(text), &ws, &self.base)
             .map_err(|e| fail(ErrorCode::BadFlow, e.join("\n")))?;
-        let devices = prep::devices_for(std::slice::from_ref(&source)).await;
+        let devices = prep::devices_for(std::slice::from_ref(&source), platform.as_deref()).await;
         let unclear = prep::unclear(&devices, std::slice::from_ref(&source), platform.as_deref(), &BTreeMap::new());
         if !unclear.is_empty() {
             return Err(setup(unclear.join("\n")));

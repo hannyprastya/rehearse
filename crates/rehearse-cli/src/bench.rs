@@ -94,7 +94,7 @@ impl Workbench for Bench {
             None => self.ws.clone(),
         };
         let platform = prep::platform(platform.as_deref(), &ws)?;
-        let mut devices = prep::devices_for(flows).await;
+        let mut devices = prep::devices_for(flows, platform.as_deref()).await;
         let mut named = BTreeMap::new();
         let planned = ws.plan_devices();
         if !planned.is_empty() {

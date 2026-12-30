@@ -10,7 +10,7 @@
 //! While an app runs, the device's animations are off, so screens settle
 //! as soon as they are drawn; they are put back when it stops.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
@@ -100,11 +100,15 @@ const CHOSEN: &str = "ANDROID_SERIAL";
 #[derive(Debug, Clone)]
 pub struct Adb {
     program: PathBuf,
+    /// How long a device whose connection dropped is waited for.
+    device_back: Duration,
+    /// The devices waited for in vain, until one answers: the next command on it is asked once.
+    gone: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Adb {
     pub fn new(program: PathBuf) -> Self {
-        Self { program }
+        Self { program, device_back: DEVICE_BACK, gone: Arc::default() }
     }
 
     /// Where the program is.
@@ -154,15 +158,28 @@ impl Adb {
         // An adb server that doesn't answer (a machine under load, one starting again) is waited
         // for and asked again, a little longer each time; the command never reached the device.
         let mut waits = DAEMON_WAITS.iter();
+        // So is a device whose connection dropped, as an emulator's does for a second or two.
+        let mut dropped = None;
         loop {
             let out = tokio::time::timeout(ADB_LIMIT, rehearse_process::command(&self.program, &all, &cwd).output())
                 .await
                 .map_err(|_| DeviceError(format!("`adb {}` took over {}s", args.join(" "), ADB_LIMIT.as_secs())))?
                 .map_err(|e| DeviceError(format!("can't run {}: {e}", self.program.display())))?;
             if out.status.success() {
+                if let Some(s) = serial {
+                    lock(&self.gone).remove(s);
+                }
                 return Ok((out.stdout, out.stderr));
             }
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            if let Some(s) = serial.filter(|s| device_away(&text, s)) {
+                let since = *dropped.get_or_insert_with(tokio::time::Instant::now);
+                if since.elapsed() < self.device_back && !lock(&self.gone).contains(s) {
+                    tokio::time::sleep(DEVICE_AGAIN).await;
+                    continue;
+                }
+                lock(&self.gone).insert(s.to_string());
+            }
             match waits.next() {
                 Some(wait) if daemon_away(&text) => tokio::time::sleep(*wait).await,
                 _ => return Err(DeviceError(format!("`adb {}` failed: {}", args.join(" "), text.trim()))),
@@ -173,6 +190,18 @@ impl Adb {
     /// The serials of the devices ready to use.
     pub async fn devices(&self) -> Result<Vec<String>, DeviceError> {
         Ok(parse_devices(&self.run(None, &["devices"]).await?))
+    }
+
+    /// The same, looking again for this long while there is none.
+    async fn devices_within(&self, limit: Duration) -> Vec<String> {
+        let until = tokio::time::Instant::now() + limit;
+        loop {
+            let found = self.devices().await.unwrap_or_default();
+            if !found.is_empty() || tokio::time::Instant::now() >= until {
+                return found;
+            }
+            tokio::time::sleep(DEVICE_AGAIN).await;
+        }
     }
 }
 
@@ -185,6 +214,20 @@ fn daemon_away(said: &str) -> bool {
     ["cannot connect to daemon", "daemon not running", "daemon still not running", "failed to start daemon"]
         .iter()
         .any(|s| said.contains(s))
+}
+
+/// How long a device whose connection dropped is waited for, and how often it is asked. An emulator's
+/// came back within two seconds; a runner under load takes longer.
+const DEVICE_BACK: Duration = Duration::from_secs(10);
+const DEVICE_AGAIN: Duration = Duration::from_millis(250);
+/// How long a run on Android looks for a device when none is there as it starts.
+const DEVICE_FOUND: Duration = Duration::from_secs(5);
+
+/// Whether adb had no connection to the device, so the command never reached it. As the connection
+/// comes back adb says that the device is offline, that there is none, and that it is offline again.
+fn device_away(said: &str, serial: &str) -> bool {
+    let missing = format!("device '{serial}' not found");
+    said.lines().filter_map(|l| l.trim().split_once(": ")).any(|(_, why)| why == "device offline" || why == missing)
 }
 
 /// The serials `adb devices` lists as ready (not offline, not unauthorized).
@@ -431,8 +474,17 @@ impl AndroidDevice {
 
     /// Every device `adb` has ready, whichever `$ANDROID_SERIAL` names. None when there is no `adb`.
     pub async fn connected() -> Vec<AndroidDevice> {
+        Self::connected_within(Duration::ZERO).await
+    }
+
+    /// The same for a run that needs one, which would fail without: its connection may be coming back.
+    pub async fn awaited() -> Vec<AndroidDevice> {
+        Self::connected_within(DEVICE_FOUND).await
+    }
+
+    async fn connected_within(limit: Duration) -> Vec<AndroidDevice> {
         let Some(adb) = Adb::find() else { return Vec::new() };
-        let serials = adb.devices().await.unwrap_or_default();
+        let serials = adb.devices_within(limit).await;
         serials.into_iter().map(|s| AndroidDevice::new(adb.clone(), s)).collect()
     }
 
@@ -1350,16 +1402,23 @@ mod tests {
         }
     }
 
-    /// An `adb` that fails as its server would when away, the first `n` times it runs.
+    /// An `adb` that fails with `said` the first `n` times it runs, then lists a device.
     #[cfg(windows)]
-    fn flaky_adb(dir: &Path, n: usize) -> PathBuf {
+    fn flaky_adb(dir: &Path, n: usize, said: &str) -> PathBuf {
+        adb_that(dir, n, &format!("echo {said} 1>&2\r\n  exit /b 1"))
+    }
+
+    /// An `adb` that does `first` the first `n` times it runs, then lists a device.
+    #[cfg(windows)]
+    fn adb_that(dir: &Path, n: usize, first: &str) -> PathBuf {
         let count = dir.join("count");
         std::fs::write(&count, "").unwrap();
         let script = dir.join("adb.cmd");
         std::fs::write(
             &script,
+            // Windows' own `find`, by its path: a shell such as Git Bash puts another first.
             format!(
-                "@echo off\r\necho x>> \"{c}\"\r\nfor /f %%a in ('type \"{c}\" ^| find /c \"x\"') do set n=%%a\r\nif %n% LEQ {n} (\r\n  echo * daemon still not running 1>&2\r\n  echo adb.exe: cannot connect to daemon at tcp:5037 1>&2\r\n  exit /b 1\r\n)\r\necho List of devices attached\r\necho emulator-5554	device\r\n",
+                "@echo off\r\necho x>> \"{c}\"\r\nfor /f %%a in ('type \"{c}\" ^| %SystemRoot%\\System32\\find.exe /c \"x\"') do set n=%%a\r\nif %n% LEQ {n} (\r\n  {first}\r\n)\r\necho List of devices attached\r\necho emulator-5554	device\r\n",
                 c = count.display()
             ),
         )
@@ -1367,15 +1426,74 @@ mod tests {
         script
     }
 
+    /// How many times it ran.
+    #[cfg(windows)]
+    fn tries(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("count")).unwrap().lines().count()
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn a_command_is_asked_again_while_the_adb_server_is_away() {
+        let away = "adb.exe: cannot connect to daemon at tcp:5037";
         let dir = tempfile::tempdir().unwrap();
-        let adb = Adb::new(flaky_adb(dir.path(), 2));
+        let adb = Adb::new(flaky_adb(dir.path(), 2, away));
         assert_eq!(adb.devices().await.unwrap(), ["emulator-5554"], "the third try answers");
-        let adb = Adb::new(flaky_adb(dir.path(), 5));
+        let adb = Adb::new(flaky_adb(dir.path(), 5, away));
         let e = adb.devices().await.unwrap_err().0;
-        assert!(e.contains("daemon still not running"), "given up after three tries: {e}");
+        assert!(e.contains("cannot connect to daemon"), "given up after three tries: {e}");
+    }
+
+    #[test]
+    fn a_device_whose_connection_dropped_is_told_from_a_command_that_failed() {
+        // As adb 37 says them while an emulator's connection comes back, a second or two (#156).
+        for away in ["adb: device offline", "adb.exe: device offline\r\n", "adb: device 'emulator-5554' not found"] {
+            assert!(device_away(away, "emulator-5554"), "{away}");
+        }
+        for failed in [
+            "adb: device 'emulator-5556' not found",
+            "error: closed",
+            "Error: the printer is a device offline since Monday",
+            "adb: device unauthorized.",
+        ] {
+            assert!(!device_away(failed, "emulator-5554"), "{failed}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_command_is_asked_again_while_the_devices_connection_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let adb = Adb::new(flaky_adb(dir.path(), 3, "adb.exe: device offline"));
+        assert!(adb.run(Some("emulator-5554"), &["shell", "id"]).await.is_ok(), "the fourth try answers");
+        assert_eq!(tries(dir.path()), 4);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_run_that_starts_as_the_connection_comes_back_finds_its_device() {
+        let none = "echo List of devices attached\r\n  exit /b 0";
+        let dir = tempfile::tempdir().unwrap();
+        let adb = Adb::new(adb_that(dir.path(), 2, none));
+        assert_eq!(adb.devices_within(Duration::from_secs(5)).await, ["emulator-5554"], "the third look finds it");
+        let adb = Adb::new(adb_that(dir.path(), 2, none));
+        assert!(adb.devices_within(Duration::ZERO).await.is_empty(), "one look where none is awaited");
+        assert_eq!(tries(dir.path()), 1);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_device_that_stays_away_is_waited_for_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut adb = Adb::new(flaky_adb(dir.path(), 1000, "adb.exe: device 'R58M' not found"));
+        adb.device_back = Duration::from_secs(1);
+        let e = adb.run(Some("R58M"), &["shell", "id"]).await.unwrap_err().0;
+        assert!(e.contains("device 'R58M' not found"), "{e}");
+        let waited = tries(dir.path());
+        assert!(waited > 1, "it was asked again");
+        // A phone unplugged mid-run: what tidies up after the flow, in many commands, doesn't wait for each.
+        assert!(adb.clone().run(Some("R58M"), &["shell", "id"]).await.is_err());
+        assert_eq!(tries(dir.path()), waited + 1);
     }
 
     #[test]

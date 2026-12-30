@@ -410,7 +410,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         return sharded(a, s, flows, options, &dir).await;
     }
 
-    let mut devices = prep::devices_for(&flows).await;
+    let mut devices = prep::devices_for(&flows, options.platform.as_deref()).await;
     let mut named = std::collections::BTreeMap::new();
     if !device_args.is_empty() {
         match prep::pick_devices(devices, &device_args, &flows) {
