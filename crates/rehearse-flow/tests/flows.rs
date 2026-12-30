@@ -789,7 +789,8 @@ fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
     let music = look.music.as_ref().unwrap().on().unwrap();
     assert_eq!(std::path::Path::new(&music.file), base.join("audio/bed.mp3"));
     let voice = look.voice.as_ref().unwrap().on().unwrap();
-    assert_eq!((voice.voice.in_language("de-AT"), voice.key_var()), ("def456", "ELEVENLABS_API_KEY"));
+    assert_eq!(voice.voice.as_ref().unwrap().in_language("de-AT"), "def456");
+    assert_eq!((voice.provider(), voice.key_var()), ("elevenlabs", Some("ELEVENLABS_API_KEY")));
     // Turned off in a flow, where the workspace has them.
     let quiet = guide("{ music: false, voice: false }").unwrap().look().over(&ours);
     assert!(quiet.music.unwrap().on().is_none() && quiet.voice.unwrap().on().is_none());
@@ -798,7 +799,17 @@ fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
         ("{ music: { flie: a.mp3 } }", "unknown field `flie`"),
         ("{ music: a.mp3 }", "a map, or false for none, not text"),
         ("{ music: true }", "a map, or false for none"),
-        ("{ voice: { provider: other, voice: a } }", "elevenlabs"),
+        ("{ voice: { provider: other, voice: a } }", "the providers are elevenlabs, openai, system"),
+        ("{ voice: { provider: elevenlabs } }", "is the voice's id"),
+        ("{ voice: { provider: system, model: x } }", "is this machine's own: it has no `model`"),
+        ("{ voice: { provider: system, voice: --version } }", "is the voice's name"),
+        (
+            "{ voice: { provider: system, settings: { style: 0.5 } } }",
+            "`style` is ElevenLabs' alone: `system` has `speed`",
+        ),
+        ("{ voice: { provider: system, settings: { speed: 3 } } }", "`speed` is 0.5 to 2"),
+        ("{ voice: { provider: openai, voice: a, model: m } }", "needs `url:`: it is a server of your own"),
+        ("{ voice: { provider: openai, url: http://localhost:1/v1, voice: a } }", "needs `model:`"),
         ("{ voice: { voice: a/../b } }", "is the voice's id"),
         ("{ voice: { voice: {} } }", "is the voice's id"),
         ("{ voice: { voice: a, settings: { speed: 2 } } }", "`speed` is 0.7 to 1.2"),
@@ -809,6 +820,17 @@ fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
         assert!(e.contains(says), "{yaml}: {e}");
     }
     guide("{ voice: { voice: a, url: http://localhost:8080 } }").unwrap();
+    // A key is asked for where a service is, and for a server on this machine when one is named.
+    for (voice, key) in [
+        ("provider: system", None),
+        ("provider: system, voice: { en: Hazel, de: Hedda }, settings: { speed: 1.4 }", None),
+        ("provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: af_heart", None),
+        ("provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: a, keyEnv: K", Some("K")),
+        ("provider: openai, url: https://speech.example.com/v1, model: m, voice: a", Some("OPENAI_API_KEY")),
+    ] {
+        let look = guide(&format!("{{ voice: {{ {voice} }} }}")).unwrap().look();
+        assert_eq!(look.voice.unwrap().on().unwrap().key_var(), key, "{voice}");
+    }
 }
 
 #[test]

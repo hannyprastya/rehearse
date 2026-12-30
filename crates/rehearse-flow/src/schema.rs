@@ -683,24 +683,28 @@ fn voice() -> Value {
             "stability": share("0 (varied) to 1 (even)"),
             "similarity": share("How close to the voice it was made from"),
             "style": share("How much of the voice's own style"),
-            "speed": { "type": "number", "minimum": 0.7, "maximum": 1.2 }
+            "speed": { "type": "number", "minimum": 0.5, "maximum": 2, "description": "1 is the voice's own; 0.7 to 1.2 at ElevenLabs" }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "All but speed are ElevenLabs' alone"
     });
     json!({ "oneOf": [{ "const": false }, {
         "type": "object",
         "properties": {
-            "provider": { "const": crate::VoiceSpec::PROVIDER },
+            "provider": { "enum": crate::VoiceSpec::PROVIDERS, "description": "elevenlabs when none; system: a voice this machine has, nothing sent; openai: a server that speaks OpenAI's speech API, at url" },
             "voice": { "oneOf": [
-                text("The voice's id"),
+                text("The voice's name, or its id at ElevenLabs; the machine's own for the language when none"),
                 { "type": "object", "additionalProperties": { "type": "string" }, "description": "A voice per language: { en: …, de: … }" }
             ] },
-            "model": text("eleven_multilingual_v2 when none"),
-            "keyEnv": text("The environment variable the key is read from: ELEVENLABS_API_KEY when none"),
-            "url": text("The API's address, for one of the provider's regions"),
+            "model": text("eleven_multilingual_v2 when none, at ElevenLabs"),
+            "keyEnv": text("The environment variable the key is read from: ELEVENLABS_API_KEY or OPENAI_API_KEY when none"),
+            "url": text("The API's address: one of ElevenLabs' regions, or a server's, /v1 included"),
             "settings": settings
         },
-        "required": ["voice"],
+        "anyOf": [
+            { "required": ["voice"] },
+            { "properties": { "provider": { "const": "system" } }, "required": ["provider"] }
+        ],
         "additionalProperties": false
     }], "description": "Who speaks a video's words, which go to this provider" })
 }

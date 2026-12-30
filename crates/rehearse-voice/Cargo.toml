@@ -1,6 +1,6 @@
 [package]
 name = "rehearse-voice"
-description = "A guide's words, spoken: ElevenLabs' text to speech, each line kept beside the guides so it is asked for once."
+description = "A guide's words, spoken: by ElevenLabs, a server that speaks OpenAI's speech API or this machine, each line kept beside the guides so it is made once."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

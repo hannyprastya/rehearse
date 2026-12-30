@@ -1,16 +1,21 @@
-//! A guide's words, spoken: ElevenLabs' text to speech, line by line.
+//! A guide's words, spoken, line by line: by ElevenLabs, by a server that speaks OpenAI's speech API,
+//! or by a voice this machine has, which sends nothing anywhere.
 //!
-//! What is sent is a line's words, the voice's id and how it speaks; and the
+//! What is sent is a line's words, the voice's name and how it speaks; and the
 //! key, in the request's header alone. Each line that comes back is kept in a
 //! folder, by everything that was asked: the same line of the same voice is
-//! paid for once, and with the folder at hand no key is needed.
+//! made once, and with the folder at hand neither the key nor the voice is needed.
+
+mod elevenlabs;
+mod openai;
+mod system;
+mod wav;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
@@ -20,41 +25,67 @@ use tokio::task::JoinSet;
 const AT_ONCE: usize = 2;
 /// How often a line is asked for while the service is too busy for it.
 const TRIES: u32 = 5;
-/// 128 kbit/s, as `output_format` asks: a line's length, when its answer has none.
-const BYTES_A_SECOND: f64 = 16_000.0;
-
 /// Whose voice, and how it speaks.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Voice {
-    /// The API's address, with no slash at its end.
-    pub url: String,
-    /// With none, only lines kept from before can be had.
-    pub key: Option<String>,
-    /// Where the key is read from, for what is said when there is none.
-    pub key_from: String,
-    /// The voice's id.
+    pub from: Provider,
+    /// Its name, or its id; empty for the machine's own for the language.
     pub voice: String,
-    pub model: String,
-    /// The words' language (`de`), for the models that take one.
+    /// The words' language, as the guide's is given (`de`, `en-GB`).
     pub language: Option<String>,
     /// With none, the voice's own.
     pub settings: Option<Settings>,
-    /// How long to wait before asking again; twice that the next time.
+    /// How long to wait before asking a service again; twice that the next time.
     pub wait: Duration,
 }
 
-impl std::fmt::Debug for Voice {
+/// Who speaks.
+#[derive(Debug, Clone)]
+pub enum Provider {
+    ElevenLabs(Service),
+    /// A server that speaks OpenAI's speech API; its address has the `/v1` in it.
+    OpenAi(Service),
+    /// This machine, with a voice it has.
+    System,
+}
+
+/// A service, and what it takes to ask it.
+#[derive(Clone)]
+pub struct Service {
+    /// The API's address.
+    pub url: String,
+    /// With none, only lines kept from before can be had; unless it needs none.
+    pub key: Option<String>,
+    /// Where the key is read from, for what is said when there is none; empty when none is needed.
+    pub key_from: String,
+    pub model: String,
+}
+
+impl std::fmt::Debug for Service {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Voice")
+        f.debug_struct("Service")
             .field("url", &self.url)
             .field("key", &self.key.as_ref().map(|_| "***"))
-            .field("voice", &self.voice)
             .field("model", &self.model)
             .finish_non_exhaustive()
     }
 }
 
-/// How the voice speaks. What is left out is ElevenLabs' default.
+impl Provider {
+    /// Where the words go; nowhere, when this machine says them.
+    pub fn goes_to(&self) -> Option<String> {
+        match self {
+            Provider::ElevenLabs(_) => Some("ElevenLabs".into()),
+            Provider::OpenAi(s) => {
+                let host = s.url.split_once("://").map_or(s.url.as_str(), |(_, rest)| rest);
+                Some(host.split('/').next().unwrap_or(host).to_string())
+            }
+            Provider::System => None,
+        }
+    }
+}
+
+/// How the voice speaks. What is left out is as the voice has it; all but `speed` is ElevenLabs' alone.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,7 +101,7 @@ pub struct Settings {
 /// A line, spoken.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
-    /// An MP3.
+    /// An MP3 or a WAV.
     pub file: PathBuf,
     /// How long its words take.
     pub seconds: f64,
@@ -86,8 +117,11 @@ pub struct Spoken {
 }
 
 /// All that a line's sound comes from, kept beside it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 struct Asked {
+    /// Whose voice it is; ElevenLabs' when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
     voice: String,
     model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,20 +150,19 @@ impl Asked {
         name_of(&serde_json::to_vec(self).unwrap_or_default())
     }
 
-    fn body(&self) -> Value {
-        let mut body = serde_json::json!({ "text": self.text, "model_id": self.model });
-        if let Some(l) = &self.language {
-            body["language_code"] = l.as_str().into();
-        }
-        if let Some(s) = &self.settings {
-            body["voice_settings"] = serde_json::to_value(s).unwrap_or_default();
-        }
-        body
+    /// 1 is the voice's own.
+    fn speed(&self) -> f64 {
+        self.settings.and_then(|s| s.speed).unwrap_or(1.0)
+    }
+
+    /// The sound's file in the folder: ElevenLabs gives an MP3, the others a WAV.
+    fn file(&self, folder: &Path) -> PathBuf {
+        folder.join(self.name()).with_extension(if self.from.is_some() { "wav" } else { "mp3" })
     }
 
     /// The line as kept in the folder, when it is this very one.
     fn kept(&self, folder: &Path) -> Option<Line> {
-        let file = folder.join(self.name()).with_extension("mp3");
+        let file = self.file(folder);
         let beside = std::fs::read(file.with_extension("json")).ok()?;
         let kept: Kept = serde_json::from_slice(&beside).ok()?;
         (kept.asked == *self && file.is_file()).then_some(Line { file, seconds: kept.seconds })
@@ -138,7 +171,7 @@ impl Asked {
     fn keep(self, folder: &Path, answer: &Answer) -> Result<Line, String> {
         let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
         std::fs::create_dir_all(folder).map_err(|e| at(folder, e))?;
-        let file = folder.join(self.name()).with_extension("mp3");
+        let file = self.file(folder);
         let beside = file.with_extension("json");
         // What says it is there goes first and comes last: a run stopped between leaves no half line.
         if beside.exists() {
@@ -160,14 +193,23 @@ struct Answer {
 
 impl Voice {
     fn asked(&self, text: &str) -> Asked {
-        // Models before these take no language, and refuse one.
-        let takes = ["v2_5", "v3"].iter().any(|m| self.model.contains(m));
-        Asked {
+        let asked = Asked {
             voice: self.voice.clone(),
-            model: self.model.clone(),
-            language: self.language.clone().filter(|_| takes),
+            language: self.language.clone(),
             settings: self.settings,
             text: text.to_string(),
+            ..Asked::default()
+        };
+        match &self.from {
+            Provider::ElevenLabs(s) => {
+                // Models before these take no language, and refuse one.
+                let takes = ["v2_5", "v3"].iter().any(|m| s.model.contains(m));
+                let short = |l: String| l.split(['-', '_']).next().unwrap_or_default().to_lowercase();
+                Asked { model: s.model.clone(), language: asked.language.filter(|_| takes).map(short), ..asked }
+            }
+            // Two servers may each have a voice of one name.
+            Provider::OpenAi(s) => Asked { from: Some(s.url.clone()), model: s.model.clone(), language: None, ..asked },
+            Provider::System => Asked { from: Some("system".into()), ..asked },
         }
     }
 
@@ -180,14 +222,16 @@ impl Voice {
             wanted.into_iter().map(|t| self.asked(t)).filter(|a| a.kept(folder).is_none()).collect();
         let mut sent = 0;
         if !missing.is_empty() {
-            let Some(key) = self.key.clone() else {
-                return Err(format!(
-                    "{} of its lines are not in {} yet, and there is no {}: set it in the environment, or in .env",
-                    missing.len(),
-                    folder.display(),
-                    self.key_from
-                ));
-            };
+            if let Provider::ElevenLabs(s) | Provider::OpenAi(s) = &self.from {
+                if s.key.is_none() && !s.key_from.is_empty() {
+                    return Err(format!(
+                        "{} of its lines are not in {} yet, and there is no {}: set it in the environment, or in .env",
+                        missing.len(),
+                        folder.display(),
+                        s.key_from
+                    ));
+                }
+            }
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(120))
                 .build()
@@ -195,15 +239,17 @@ impl Voice {
             let turn = Arc::new(Semaphore::new(AT_ONCE));
             let mut asking = JoinSet::new();
             for asked in missing {
-                let (client, turn, voice, key) = (client.clone(), turn.clone(), self.clone(), key.clone());
+                let (client, turn, voice, folder) = (client.clone(), turn.clone(), self.clone(), folder.to_path_buf());
                 asking.spawn(async move {
                     let _turn = turn.acquire_owned().await;
-                    voice.ask(&client, &key, &asked).await.map(|answer| (asked, answer))
+                    voice.ask(&client, &asked, &folder).await.map(|answer| (asked, answer))
                 });
             }
             while let Some(done) = asking.join_next().await {
                 let (asked, answer) = done.map_err(|e| e.to_string())??;
-                sent += asked.text.chars().count();
+                if !matches!(self.from, Provider::System) {
+                    sent += asked.text.chars().count();
+                }
                 asked.keep(folder, &answer)?;
             }
         }
@@ -216,68 +262,62 @@ impl Voice {
         Ok(Spoken { lines: lines.iter().map(line).collect::<Result<_, _>>()?, sent })
     }
 
-    /// Asks for one line, again while the service has no room for it.
-    async fn ask(&self, client: &reqwest::Client, key: &str, asked: &Asked) -> Result<Answer, String> {
-        let url = format!(
-            "{}/v1/text-to-speech/{}/with-timestamps?output_format=mp3_44100_128",
-            self.url.trim_end_matches('/'),
-            asked.voice
-        );
+    /// Asks for one line, again while a service has no room for it.
+    async fn ask(&self, client: &reqwest::Client, asked: &Asked, folder: &Path) -> Result<Answer, String> {
+        let (service, who) = match &self.from {
+            Provider::System => return said_here(asked, folder).await,
+            Provider::ElevenLabs(s) => (s, "ElevenLabs".to_string()),
+            Provider::OpenAi(s) => (s, format!("the speech server at {}", s.url)),
+        };
+        let elevenlabs = matches!(self.from, Provider::ElevenLabs(_));
         let mut wait = self.wait;
         for left in (0..TRIES).rev() {
-            let reply = client
-                .post(&url)
-                .header("xi-api-key", key)
-                .header("content-type", "application/json")
-                .body(asked.body().to_string())
-                .send()
-                .await
-                .map_err(|e| format!("ElevenLabs could not be asked: {}", causes(&e)))?;
+            let request = if elevenlabs {
+                elevenlabs::request(client, service, asked)
+            } else {
+                openai::request(client, service, asked)
+            };
+            let reply = request.send().await.map_err(|e| format!("{who} could not be asked: {}", causes(&e)))?;
             let status = reply.status().as_u16();
-            let body = reply.bytes().await.map_err(|e| format!("ElevenLabs' answer broke off: {}", causes(&e)))?;
-            let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let body = reply.bytes().await.map_err(|e| format!("{who}: its answer broke off: {}", causes(&e)))?;
             if status == 200 {
-                return answer(&body);
+                return if elevenlabs { elevenlabs::answer(&body) } else { openai::answer(body.to_vec()) };
             }
             if left > 0 && (status == 429 || status >= 500) {
                 tokio::time::sleep(wait).await;
                 wait *= 2;
                 continue;
             }
-            return Err(self.refused(status, &body));
+            let why = if elevenlabs { elevenlabs::why(&body) } else { openai::why(&body) };
+            let why = why.map_or_else(|| "with no reason given".into(), |w| format!("\"{w}\""));
+            let more = match status {
+                401 if !service.key_from.is_empty() => format!(" (the key is {}'s)", service.key_from),
+                404 => format!(" (the voice is {}, the model {})", self.voice, service.model),
+                429 => format!(", {TRIES} times"),
+                _ => String::new(),
+            };
+            return Err(format!("{who} refused, {status}{more}: {why}"));
         }
-        Err("ElevenLabs gave no answer".into())
-    }
-
-    fn refused(&self, status: u16, body: &Value) -> String {
-        let why = why(&body["detail"]).map_or_else(|| "with no reason given".into(), |w| format!("\"{w}\""));
-        let more = match status {
-            401 => format!(" (the key is {}'s)", self.key_from),
-            404 => format!(" (the voice is {}, the model {})", self.voice, self.model),
-            429 => format!(", {TRIES} times"),
-            _ => String::new(),
-        };
-        format!("ElevenLabs refused, {status}{more}: {why}")
+        Err(format!("{who} gave no answer"))
     }
 }
 
-/// The sound in an answer, and how long its words take.
-fn answer(body: &Value) -> Result<Answer, String> {
-    let sound = body["audio_base64"].as_str().unwrap_or_default();
-    let sound = base64::engine::general_purpose::STANDARD.decode(sound).unwrap_or_default();
-    if sound.is_empty() {
-        return Err("ElevenLabs answered with no sound".into());
-    }
-    let last = |of: &str| body[of]["character_end_times_seconds"].as_array().and_then(|t| t.last()?.as_f64());
-    let seconds = last("alignment")
-        .or_else(|| last("normalized_alignment"))
-        .filter(|s| *s > 0.0)
-        .unwrap_or(sound.len() as f64 / BYTES_A_SECOND);
+/// A line said by this machine, by way of a file beside those kept.
+async fn said_here(asked: &Asked, folder: &Path) -> Result<Answer, String> {
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let folder = std::path::absolute(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let out = folder.join(format!("{}.part", asked.name()));
+    let spoken = system::speak(asked, &out).await;
+    let sound = std::fs::read(&out);
+    let _ = std::fs::remove_file(&out);
+    spoken?;
+    let sound = sound.map_err(|e| format!("the machine's voice gave no sound: {e}"))?;
+    let seconds = wav::seconds(&sound).filter(|s| *s > 0.0).ok_or("the machine's voice gave no sound")?;
     Ok(Answer { sound, seconds })
 }
 
-/// What ElevenLabs says is wrong: words, `{ message }`, or a list of `{ loc, msg }`.
-fn why(detail: &Value) -> Option<String> {
+/// What a service says is wrong: words, `{ message }`, or a list of `{ loc, msg }`.
+fn words(detail: &Value) -> Option<String> {
     if let Some(all) = detail.as_array() {
         let each = all.iter().filter_map(|d| {
             let at = d["loc"].as_array().and_then(|l| l.last()).and_then(Value::as_str);

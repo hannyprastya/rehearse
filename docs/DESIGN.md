@@ -761,7 +761,7 @@ steps:
 | `titleCard`, `logo` | `true` or `false`; a picture from the workspace's folder | a title card, no logo |
 | `endCard`, `done` | `true` or `false`; its words, or words per language | an end card; "Done" in English, a tick alone in any other language |
 | `music` | `{ file: audio/bed.mp3, volume: 0.25 }`, or `false` | none |
-| `voice` | `{ provider: elevenlabs, voice: <its id> }`, or `false` | none |
+| `voice` | who speaks (below): `{ provider: system }`, `{ provider: elevenlabs, voice: <its id> }`; or `false` | none |
 | `speak` | what is heard over the title card: words, `false`, or a recording of your own (below) | the title and the intro, with a `voice` |
 
 **Captions.** `captions: top` moves the words. A map says how they are set, and what it leaves out stays as it was, so a flow that moves its captions keeps the workspace's design:
@@ -802,7 +802,13 @@ A callout goes to the side of its element (above, below, left or right) where it
 
 `blur:` is for Markdown and HTML guides too: the elements are painted over in the picture itself, with a pattern that holds nothing of what was there. A blurred element's words are in none of the guide's own either: `${label}` and the words made for a step say what it is ("Tap **the button**."), and what is typed in it is dots. One that matches nothing fails the step, so a renamed element doesn't show what was hidden; where the step is `optional`, its words go in without the picture. `guide: { blur: […] }` hides them on every screen, and the run warns when one was never found.
 
-**A voice.** `voice:` has the guide's words spoken by [ElevenLabs](https://elevenlabs.io): its title and intro, then a line a step, each step lasting as long as its line.
+**A voice.** `voice:` has the guide's words spoken: its title and intro, then a line a step, each step lasting as long as its line.
+
+| `provider` | Speaks | Sends the words to |
+| --- | --- | --- |
+| `elevenlabs` (the default) | with a voice of [ElevenLabs](https://elevenlabs.io), by its id | ElevenLabs |
+| `system` | with a voice this machine has: Windows' own, macOS' `say`, or `espeak-ng` on Linux | nobody |
+| `openai` | with a server of your own that speaks OpenAI's speech API (`POST /v1/audio/speech`), such as Kokoro-FastAPI, LocalAI or Speaches | that server, at `url` |
 
 ```yaml
 guide:
@@ -813,10 +819,18 @@ guide:
     settings: { stability: 0.5, similarity: 0.75, style: 0, speed: 1 }   # each optional
 ```
 
-- **The key** is read from `ELEVENLABS_API_KEY` (or the variable `keyEnv:` names), in the environment or in `.env` beside `rehearse.yaml`. It is in no result, event or storyboard. A key that is missing is said before the flows run.
-- **What is sent** is the words to speak, without their Markdown and without a masked secret, and nothing else of the guide: no picture, no flow. Only with `voice:`, and `--no-voice` leaves it out. The run says how many characters it sent, which is what ElevenLabs counts credit by.
-- **Each line is paid for once.** It is kept in `guides/.voice/`, by its words, voice, model and settings. With that folder checked in, CI needs no key until a line changes.
-- **A voice that fails** (a wrong key, no credit) is said with ElevenLabs' own words, the run fails, and there is no MP4, rather than one that is silent.
+```yaml
+guide: { voice: { provider: system } }                      # the machine's voice for the guide's language
+guide: { voice: { provider: system, voice: { en: Hazel, de: Hedda }, settings: { speed: 1.1 } } }
+guide: { voice: { provider: openai, url: "http://localhost:8880/v1", model: kokoro, voice: af_heart } }
+```
+
+- **The machine's own voice** is a plain one, and free. With no `voice:` it is the first the machine has for the guide's language; a name or a language it has none for fails the video, and the run says which it has. Its lines are kept too, so a guide made on Windows is drawn again on Linux with the same voice.
+- **OpenAI itself** shuts its speech models down on 6 January 2027, and what it names in their place is not on this API: so `openai` has no address of its own, and `url:`, `model:` and `voice:` are the server's.
+- **The key** is read from `ELEVENLABS_API_KEY`, or `OPENAI_API_KEY` for a server that is not on this machine (or the variable `keyEnv:` names), in the environment or in `.env` beside `rehearse.yaml`. It is in no result, event or storyboard. A key that is missing is said before the flows run.
+- **What is sent** is the words to speak, without their Markdown and without a masked secret, and nothing else of the guide: no picture, no flow. Only with `voice:`, and `--no-voice` leaves it out. The run says how many characters it sent, and to whom, which is what ElevenLabs counts credit by.
+- **Each line is made once**, and paid for once. It is kept in `guides/.voice/`, by its words, provider, voice, model and settings. With that folder checked in, CI needs no key until a line changes.
+- **A voice that fails** (a wrong key, no credit) is said with the service's own words, the run fails, and there is no MP4, rather than one that is silent.
 
 **Your own recordings.** `speak:` with a `file:` plays a recording, on a step or over the title card. The step lasts as long as it does, and nothing is sent anywhere:
 
@@ -973,12 +987,13 @@ examples/                     # a shop (till and server) and a team (two apps an
 docs/
 xtask/                        # cargo xtask check, deps, driver
 .github/workflows/ci.yml      # what a change must pass, on Linux, Windows and an Android emulator
+.github/workflows/voice.yml   # each OS's own voice, for a change to rehearse-voice
 deny.toml                     # which licences and sources dependencies may have
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) lists the crates, what each may depend on, and how to add a step, a platform, a driver, a client or a report.
 
 - **Tests.** The core is tested against a fake driver and a fake device, with no app. The protocol's messages are shared vectors that the Rust crates and the Dart driver both run. The driver's parts (its reading of the tree, its input, the protocol, the offline gates) have unit tests under `flutter test`; the driver as a whole is tested by running Rehearse's flows against a real build of its example app (`packages/flutter_driver/example`), on this desktop and, with one attached, an Android device, since `flutter test`'s fake clock and mocked HTTP can't hold the driver's socket. `cargo xtask driver` does both. `cargo xtask examples` builds the two example products (`examples/`) and runs their flows, the till on this desktop and the team apps on an attached Android device. Sessions and the MCP server are tested the same two ways: against the fakes, through a real pipe and a scripted MCP client; and against the example app, from a shell and over MCP.
-- **CI.** Every pull request runs `cargo xtask check` on Linux and Windows; `cargo deny` for known faults and licences that don't sit with AGPL-3.0 and MPL-2.0; the driver and the example's flows on both (Linux under `xvfb`); and the Android flows on an emulator. CI has no Mac: `cargo xtask check` and `cargo xtask driver` are run on one by hand, for macOS and iOS. Actions are pinned to a commit. Flows from a fork's pull request run with no secrets, as any code from a fork must.
+- **CI.** Every pull request runs `cargo xtask check` on Linux and Windows; `cargo deny` for known faults and licences that don't sit with AGPL-3.0 and MPL-2.0; the driver and the example's flows on both (Linux under `xvfb`); and the Android flows on an emulator. A change to `rehearse-voice` has Linux, Windows and macOS each say a line, in a workflow of its own; that is all CI does on a Mac: `cargo xtask check` and `cargo xtask driver` are run on one by hand, for macOS and iOS. Actions are pinned to a commit. Flows from a fork's pull request run with no secrets, as any code from a fork must.
 - **Releases.** A tag `vX.Y.Z` builds the Windows and Linux binaries on GitHub into a draft release, and publishes the driver on pub.dev. `scripts/release-macos.sh`, on a Mac, builds the macOS binaries, signs them with a Developer ID certificate, has Apple notarize them, adds them and publishes the release; if Apple refuses one, nothing is added. The certificate and the login for notarizing stay in that Mac's keychain, and CI has neither.
 - **Versions.** The driver and the binary release together, and `hello` refuses a protocol version the runner doesn't speak, naming both.
