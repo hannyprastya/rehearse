@@ -890,3 +890,48 @@ fn web_a_platform_views_page_is_read_tapped_and_drawn() {
     assert!(at(p.width / 2, p.height * 3 / 4) > 200, "the view's page is in the picture");
     assert!(at(p.width / 2, 2) < 100, "and the app's own bar around it");
 }
+
+/// A video guide's pictures of a page are drawn finer than its screen, and what a step touches is
+/// where the storyboard says, in their own pixels: on a page that is scrolled too.
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_video_guides_pictures_are_finer_and_its_marks_fit_them() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the page's guide was not made");
+        return;
+    }
+    let page = r#"<!doctype html><title>far down</title><body style="margin:0;height:4000px">
+        <button data-testid="go" aria-label="Go" style="position:absolute;left:120px;top:2600px;width:200px;height:60px;border:0;background:#f00"></button>"#;
+    let dir = plain_page(page, &[("go", "  - tap: { id: go }\n    say: Press it.\n")]);
+    let yaml = "name: page\nflows: [flows/*.yaml]\nguide: { size: 720p, titleCard: false, endCard: false, pace: 1 }\n";
+    std::fs::write(dir.path().join("rehearse.yaml"), yaml).unwrap();
+    let o = rehearse(dir.path(), &["guide", "--platform", "web", "--format", "video", "--locale", "en"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let guide = dir.path().join("guides/go/en");
+    let board: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(guide.join("storyboard.json")).unwrap()).unwrap();
+    let step = &board["steps"][0];
+    let n = |v: &serde_json::Value| v.as_f64().unwrap();
+    let (rect, wide) = (&step["rect"], n(&step["size"][0]));
+    let finer = n(&rect["width"]) / 200.0;
+    assert!(finer > 1.4, "drawn finer than the screen: {step}");
+    let mut png = png::Decoder::new(std::io::Cursor::new(std::fs::read(guide.join("01.png")).unwrap()));
+    png.set_transformations(png::Transformations::normalize_to_color8());
+    let mut png = png.read_info().unwrap();
+    let mut pixels = vec![0; png.output_buffer_size().unwrap()];
+    let shape = png.next_frame(&mut pixels).unwrap();
+    assert_eq!(f64::from(shape.width), wide);
+    let at = |x: f64, y: f64| {
+        let i = y as usize * shape.line_size + x as usize * shape.color_type.samples();
+        [pixels[i], pixels[i + 1], pixels[i + 2]]
+    };
+    let (x, y, w, h) = (n(&rect["x"]), n(&rect["y"]), n(&rect["width"]), n(&rect["height"]));
+    for (dx, dy, red) in
+        [(0.5, 0.5, true), (0.02, 0.05, true), (0.98, 0.95, true), (-0.02, 0.5, false), (0.5, 1.08, false)]
+    {
+        let seen = at(x + w * dx, y + h * dy);
+        assert_eq!(seen == [255, 0, 0], red, "{dx} {dy}: {seen:?}, {rect}");
+    }
+}

@@ -212,6 +212,7 @@ pub trait Driver: Send + Sync + Debug {
     async fn settle(&self, budget: Duration) -> Result<bool, DriverError>;
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError>;   // a PNG
     async fn screenshot_at(&self, scale: f64) -> Result<Shot, DriverError>;   // sharper where it can be; says how much
+    async fn reveal(&self, node: NodeId) -> Result<bool, DriverError>;   // scrolled to as a tap does; did it move
     async fn set_network(&self, online: bool) -> Result<(), DriverError>;
     async fn ping(&self) -> Result<(), DriverError>;
     async fn choose_files(&self, node: NodeId, files: &[PathBuf]) -> Result<(), DriverError>;   // the browser's only

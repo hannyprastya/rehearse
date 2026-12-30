@@ -1525,6 +1525,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "clap",
+ "png",
  "regex",
  "rehearse-core",
  "rehearse-flow",

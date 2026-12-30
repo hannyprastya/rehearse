@@ -50,6 +50,11 @@ pub trait Driver: Send + Sync + fmt::Debug {
     async fn screenshot_at(&self, _scale: f64) -> Result<Shot, DriverError> {
         Ok(Shot { png: self.screenshot().await?, scale: 1.0 })
     }
+    /// Scrolls to an element as a tap on it does, where a tap does so by itself (what is further down a
+    /// page): whether that moved it. For a picture of what a step is about to touch.
+    async fn reveal(&self, _node: NodeId) -> Result<bool, DriverError> {
+        Ok(false)
+    }
     async fn set_network(&self, online: bool) -> Result<(), DriverError>;
     async fn ping(&self) -> Result<(), DriverError>;
     /// The clipboard's text, if any. A driver without the ability can't say.

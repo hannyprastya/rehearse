@@ -202,6 +202,11 @@ impl Driver for Joined {
         self.app.settle(budget).await
     }
 
+    async fn reveal(&self, node: NodeId) -> Result<bool, DriverError> {
+        let (d, n) = self.route(node).await?;
+        d.reveal(n).await
+    }
+
     /// The app's picture, and where its platform views are, the device's own
     /// picture of them: the app's driver draws only what the app draws, and a
     /// view's page or map is the platform's.

@@ -169,6 +169,21 @@ impl FlowRun<'_> {
             let sel = self.resolve_selector(&sel)?;
             let timeout = self.timeout(step);
             found = self.wait_for(app, &sel, Want::One, timeout).await?;
+            // A page scrolls by itself to what is tapped or typed in: now, so the picture has it.
+            let acts = matches!(
+                step.kind,
+                StepKind::Tap(_)
+                    | StepKind::DoubleTap(_)
+                    | StepKind::LongPress(_)
+                    | StepKind::SetText(_)
+                    | StepKind::ChooseFile(_)
+            );
+            if let Some(e) = found.as_ref().filter(|_| acts) {
+                // What is wrong with it, the step itself will say.
+                if self.driver(app)?.reveal(e.node).await.unwrap_or(false) {
+                    found = self.wait_for(app, &sel, Want::One, timeout).await?;
+                }
+            }
         }
         let shown = found.as_ref().map(element_words).unwrap_or_default();
         let words = self.guide_words(step, app.as_deref(), &shown)?;

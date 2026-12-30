@@ -260,6 +260,16 @@ fn centre_js(node: u64) -> String {
     )
 }
 
+/// Brings the element a node names into view, as [`centre_js`] does: whether that moved it.
+fn reveal_js(node: u64) -> String {
+    format!(
+        "{WATCH_JS}; (() => {{ const el = (window.__rehearseNodes || [])[{i}]; if (!el || !el.isConnected) return false; \
+         const a = window.__rehearseRect(el); el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }}); \
+         const b = window.__rehearseRect(el); return Math.abs(a.left - b.left) + Math.abs(a.top - b.top) >= 1; }})()",
+        i = node.wrapping_sub(1)
+    )
+}
+
 /// What covers an element's middle, so a click there would land on it instead (a toast, an
 /// overlay), in a few words; null when the element itself, or what is inside it, is there.
 const COVERED_FN: &str = r#"(el) => {
@@ -1306,6 +1316,14 @@ impl Driver for BrowserDriver {
                 self.cdp.input("Input.dispatchKeyEvent", up).await.map_err(failed)
             }
         }
+    }
+
+    async fn reveal(&self, node: NodeId) -> Result<bool, DriverError> {
+        if self.open_dialog().is_some() || dialog::is_dialog_node(node) {
+            return Ok(false);
+        }
+        let (place, _, own) = self.place_of(node)?;
+        Ok(self.eval_at(&place, &reveal_js(own)).await? == Value::Bool(true))
     }
 
     async fn choose_files(&self, node: NodeId, files: &[PathBuf]) -> Result<(), DriverError> {

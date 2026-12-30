@@ -104,7 +104,9 @@
       loads.push(img.decode().catch(() => {}));
     }
   }
-  if (document.fonts && document.fonts.ready) loads.push(document.fonts.ready);
+  // A style's own fonts are asked for here: by themselves they would load once words are drawn in them, too late for the first frame.
+  for (const face of document.fonts) loads.push(face.load().catch(() => {}));
+  loads.push(document.fonts.ready);
 
   // Words, each its own box when they come one by one.
   const each = (el) => {

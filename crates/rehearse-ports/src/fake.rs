@@ -403,6 +403,8 @@ pub struct FakeDriver {
     /// The picture `screenshot` gives, when a test sets one; else a 1x1 PNG.
     screen: Mutex<Option<Vec<u8>>>,
     finer: Mutex<Option<crate::Shot>>,
+    /// How much further down everything is until an element is brought into view.
+    below: Mutex<f64>,
 }
 
 impl FakeDriver {
@@ -423,6 +425,7 @@ impl FakeDriver {
             clipboard: Mutex::new(None),
             screen: Mutex::new(None),
             finer: Mutex::new(None),
+            below: Mutex::new(0.0),
         })
     }
 
@@ -439,6 +442,11 @@ impl FakeDriver {
     /// The actions done so far.
     pub fn actions(&self) -> Vec<Action> {
         lock(&self.actions).clone()
+    }
+
+    /// A page scrolled away: everything is `by` further down until an element is brought into view.
+    pub fn set_below(&self, by: f64) {
+        *lock(&self.below) = by;
     }
 
     /// The files chosen so far, a list for each time.
@@ -482,7 +490,14 @@ impl Driver for FakeDriver {
     async fn tree(&self) -> Result<Tree, DriverError> {
         self.check().await?;
         let settled = !lock(&self.faults).never_settles;
-        Ok(Tree { elements: lock(&self.app).tree(), settled, origin: None })
+        let mut elements = lock(&self.app).tree();
+        elements.iter_mut().for_each(|e| e.rect.y += *lock(&self.below));
+        Ok(Tree { elements, settled, origin: None })
+    }
+
+    async fn reveal(&self, _node: rehearse_protocol::NodeId) -> Result<bool, DriverError> {
+        self.check().await?;
+        Ok(std::mem::take(&mut *lock(&self.below)) != 0.0)
     }
 
     async fn act(&self, action: Action) -> Result<(), DriverError> {
