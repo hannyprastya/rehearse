@@ -295,6 +295,17 @@ pub fn found_inside(tree: &Tree, sel: &Selector, mask: &dyn Fn(&str) -> String) 
     None
 }
 
+/// For a selector that matched nothing because a dialog of the web page is open: it stands in for the
+/// page's elements, which are not there to be found until it is answered.
+pub fn behind_a_dialog(tree: &Tree) -> Option<String> {
+    let its = |e: &Element| e.id.as_deref().is_some_and(|id| id == "dialog" || id.starts_with("dialog."));
+    let has = |id: &str| tree.elements.iter().any(|e| e.id.as_deref() == Some(id));
+    (has("dialog.ok") && tree.elements.iter().all(its)).then(|| {
+        let cancel = if has("dialog.cancel") { ", or `tap: { id: dialog.cancel }`" } else { "" };
+        format!("a dialog of the page is open in front of it. Answer it first: `tap: {{ id: dialog.ok }}`{cancel}")
+    })
+}
+
 /// For a selector that matched nothing: the elements it might have meant,
 /// most likely first, at most three, each in `describe`'s words.
 pub fn nearest(
@@ -515,6 +526,21 @@ mod tests {
         assert!(hint.contains("\"Sign in\"") && hint.contains("`/.*ign.*/`"), "{hint}");
         assert!(found_inside(&t, &sel("{ text: /nowhere/ }"), &str::to_owned).is_none());
         assert!(found_inside(&t, &sel("{ text: ign }"), &str::to_owned).is_none(), "plain words are not a regex");
+    }
+
+    #[test]
+    fn a_dialog_in_front_of_the_page_is_named() {
+        let mut t = sign_in();
+        assert_eq!(behind_a_dialog(&t), None);
+        // A page's own element may be called so: only a tree of nothing else is the browser's dialog.
+        t.elements[0].id = Some("dialog.ok".into());
+        assert_eq!(behind_a_dialog(&t), None);
+        t.elements.truncate(2);
+        t.elements[1].id = Some("dialog".into());
+        let alert = behind_a_dialog(&t).unwrap();
+        assert!(alert.contains("dialog.ok") && !alert.contains("dialog.cancel"), "{alert}");
+        t.elements[1].id = Some("dialog.cancel".into());
+        assert!(behind_a_dialog(&t).unwrap().contains("dialog.cancel"));
     }
 
     #[test]

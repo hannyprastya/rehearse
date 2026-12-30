@@ -1,0 +1,21 @@
+# A form the page controls: a date field that shows what was chosen a moment
+# after it heard it, and the browser's "leave this page?" while the change
+# isn't saved.
+name: a booking, changed and then left behind
+app:
+  web: site
+  driver: outside
+steps:
+  - openLink: booking.html
+  - setText: { id: guest, to: Ann }
+  - setText: { id: from, to: "2026-12-31" }
+  - see: { id: from, value: "2026-12-31" }
+  - see: { id: heard, text: From 2026-12-31 }
+  # The browser asks before the page is left: Cancel stays, OK goes on to the link.
+  - openLink: home.html
+  - see: { id: dialog, text: beforeunload }
+  - tap: { id: dialog.cancel }
+  - see: { id: from, value: "2026-12-31" }
+  - openLink: home.html
+  - tap: { id: dialog.ok }
+  - see: { text: Welcome back }
