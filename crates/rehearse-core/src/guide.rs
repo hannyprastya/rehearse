@@ -23,8 +23,11 @@ const RING_WIDTH: u32 = 6;
 /// With `--crop`, how much of the screen around the element a picture keeps.
 const MARGIN: f64 = 220.0;
 
-/// With a video, how many pixels a picture's longer side should have: enough to be shown close up.
-const FINE: f64 = 2560.0;
+/// With a video, how many pixels a picture's longer side should have at least: enough to be shown
+/// close up. For one that is larger itself, as many as it has.
+const FINE: u32 = 2560;
+/// The finest a picture is taken, for each of the screen's pixels.
+const FINEST: f64 = 3.0;
 
 /// How long what a picture must cover may move before there is no picture of it.
 const STILL_IN: Duration = Duration::from_secs(3);
@@ -39,6 +42,8 @@ pub struct State {
     /// Each app's last picture as it was, with what was covered in it: while a dialog is open, a
     /// tree may not have what is behind it, which is still seen through its shade.
     last: HashMap<String, Last>,
+    /// The longer side of the video's own size.
+    size: u32,
 }
 
 #[derive(Debug)]
@@ -149,7 +154,8 @@ impl FlowRun<'_> {
                 blur.push(Blur { of, covered: false });
             }
         }
-        self.guide = State { blur, ..State::default() };
+        let (width, height) = look.pixels();
+        self.guide = State { blur, size: width.max(height), ..State::default() };
         self.bus.emit(Event::GuideStarted { flow: self.index, title, intro, locale, look: Box::new(look) });
     }
 
@@ -439,7 +445,8 @@ impl FlowRun<'_> {
         };
         let d = self.driver(app)?;
         let screen = d.hello().screen;
-        let finer = (FINE / screen.width.max(screen.height).max(1.0)).round().clamp(1.0, 3.0);
+        let fine = f64::from(FINE.max(self.guide.size));
+        let finer = (fine / screen.width.max(screen.height).max(1.0)).round().clamp(1.0, FINEST);
         let until = tokio::time::Instant::now() + STILL_IN;
         let (shot, mut hidden) = loop {
             let shot = self.call(app, CALL_LIMIT * 2, d.screenshot_at(if video { finer } else { 1.0 })).await?;

@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use crate::{Captions, StepKind, Workspace};
+use crate::{Captions, GuideLook, StepKind, Workspace};
 
 const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
@@ -605,7 +605,7 @@ fn guide() -> Value {
             "background": text("Behind the screen: a colour such as #101426, or a picture from the workspace's folder"),
             "font": text("A font family for the words"),
             "captions": captions(),
-            "size": { "enum": ["1080p", "720p", "1440p", "square", "vertical"] },
+            "size": { "enum": GuideLook::SIZES.map(|(name, _)| name), "description": "The video's; 1080p when none" },
             "fps": { "enum": [30, 60], "description": "Frames a second; 30 when none" },
             "pace": { "type": "number", "minimum": 1, "maximum": 30, "description": "Seconds a step holds; by its words when none" },
             "titleCard": { "type": "boolean", "description": "The title card before the steps" },
