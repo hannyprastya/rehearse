@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Play, Plus, X } from "lucide-react";
 import type { ElementView, FittingStep, Step } from "../api/types";
-import { verbOf, withArgument, writeStep } from "../flow/yaml";
+import { withArgument, writeStep } from "../flow/yaml";
+import { WORDS, askedFirst, asks, isGiven, verbIn as verb } from "../lib/fitting";
 import { describe, selectorText } from "./describe";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -18,7 +19,7 @@ interface Props {
   onSecret: (step: Step, name: string, value: string) => void;
   /** The variables there are. */
   variables: string[];
-  /** Asks for the text at once, for a field: in record mode a click on one is for typing. */
+  /** Asks for the text or the file at once, for a field: in record mode a click on one is for that. */
   typing?: boolean;
 }
 
@@ -28,34 +29,16 @@ function forSecret(e: ElementView): boolean {
   return e.states.obscured === true || named;
 }
 
-const WORDS: Record<string, string> = {
-  setText: "Type into it",
-  tap: "Tap",
-  doubleTap: "Double tap",
-  longPress: "Press long",
-  see: "Check it is there",
-  notSee: "Check it is gone",
-  read: "Read it into a variable",
-  scroll: "Scroll it down",
-};
-
-/** The verb a person means: the one inside, for a step on the device's own screens. */
-function verb(s: Step): string {
-  const v = verbOf(s);
-  return v === "system" ? verbOf(s.system as Step) : v;
-}
-
 /** The steps that fit the element chosen on the screen. */
 export function ElementSteps({ element, busy, onClose, onRun, onAdd, onSecret, variables, typing }: Props) {
   const [asking, setAsking] = useState<FittingStep | null>(
-    () => (typing && element.steps.find((f) => verb(f.step) === "setText")) || null,
+    () => (typing ? askedFirst(element.steps) : null),
   );
   /** A secret's own form, until the person says it is none. */
   const [plain, setPlain] = useState(false);
   const [given, setGiven] = useState("");
 
-  const name = asking?.needs === "as";
-  const ready = !name || /^[A-Za-z_][A-Za-z0-9_]*$/.test(given);
+  const ready = isGiven(asking?.needs, given);
   const step = asking?.needs ? withArgument(asking.step, asking.needs, given) : null;
 
   function pick(f: FittingStep) {
@@ -110,7 +93,7 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd, onSecret, v
               className="h-7 text-xs"
               value={given}
               onChange={(e) => setGiven(e.target.value)}
-              placeholder={name ? "The variable's name, such as total" : element.hint || "The text to type"}
+              placeholder={asks(asking.needs, element.hint)}
               onKeyDown={(e) => e.key === "Escape" && setAsking(null)}
             />
             <Button type="submit" size="sm" disabled={busy || !ready}>
@@ -121,7 +104,7 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd, onSecret, v
             </Button>
           </div>
           <div className="truncate text-xs text-muted-foreground">
-            {name ? (
+            {asking.needs !== "to" ? (
               <code className="font-mono">{writeStep(step)}</code>
             ) : (
               <>
@@ -138,7 +121,7 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd, onSecret, v
             return (
               <Button
                 key={v}
-                variant={v === "tap" || v === "setText" ? "default" : "outline"}
+                variant={["tap", "setText", "chooseFile"].includes(v) ? "default" : "outline"}
                 size="xs"
                 disabled={busy && !later}
                 onClick={() => pick(f)}
