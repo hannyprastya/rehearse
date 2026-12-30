@@ -52,8 +52,8 @@ pub struct Web {
     browser: PathBuf,
     /// The outside drivers of the browsers started, each by its process: what resizes a page and takes it to a link.
     open: Mutex<Vec<(Option<u32>, std::sync::Weak<crate::browser::BrowserDriver>)>>,
-    /// The browsers of pages with a driver inside, newest last: what reads their platform views.
-    inside: Mutex<Vec<std::sync::Weak<Inside>>>,
+    /// The browsers of pages with a driver inside, each by its process, newest last: what reads their platform views.
+    inside: Mutex<Vec<(Option<u32>, std::sync::Weak<Inside>)>>,
 }
 
 /// A browser whose page has its own driver. Its DevTools connection is kept,
@@ -65,6 +65,24 @@ struct Inside {
     driver: tokio::sync::Mutex<Option<Arc<crate::browser::BrowserDriver>>>,
 }
 
+impl Inside {
+    /// The browser's outside driver, attached the first time it is asked for: what the page's platform
+    /// views show, in the screen's pixels, as the page's own driver gives its tree.
+    async fn driver(&self) -> Result<Arc<dyn rehearse_ports::Driver>, DeviceError> {
+        let mut driver = self.driver.lock().await;
+        if let Some(d) = driver.as_ref() {
+            return Ok(d.clone());
+        }
+        let devtools = crate::lock(&self.devtools)
+            .take()
+            .ok_or_else(|| DeviceError("the browser's connection was lost".into()))?;
+        let cdp = crate::cdp::Cdp::attach(devtools, std::time::Duration::from_secs(30)).await.map_err(DeviceError)?;
+        let d = Arc::new(crate::browser::BrowserDriver::new(cdp).await.map_err(DeviceError)?.in_screen_pixels());
+        *driver = Some(d.clone());
+        Ok(d)
+    }
+}
+
 impl Web {
     pub fn new(browser: PathBuf) -> Self {
         Self { browser, open: Mutex::default(), inside: Mutex::default() }
@@ -74,6 +92,11 @@ impl Web {
     /// described alike, so what the flow says of one can't tell whose page it is.
     fn page_of(&self, running: &dyn Running) -> Option<Arc<crate::browser::BrowserDriver>> {
         crate::lock(&self.open).iter().find(|(pid, _)| *pid == running.pid()).and_then(|(_, d)| d.upgrade())
+    }
+
+    /// The browsers of pages with a driver inside that still run, newest last.
+    fn insides(&self) -> Vec<(Option<u32>, Arc<Inside>)> {
+        crate::lock(&self.inside).iter().filter_map(|(pid, i)| Some((*pid, i.upgrade()?))).collect()
     }
 
     /// The profile an app's browser keeps: a new one each launch, so a flow
@@ -345,27 +368,19 @@ impl Device for Web {
         Ok(())
     }
 
-    /// The browser's outside driver for the newest page with its own driver,
-    /// attached the first time it is asked for: what the page's platform views
-    /// show, in the screen's pixels, as the page's own driver gives its tree.
+    /// The outside driver of the newest page with its own driver.
     async fn system_driver(&self) -> Result<Arc<dyn rehearse_ports::Driver>, DeviceError> {
-        let inside = {
-            let mut all = crate::lock(&self.inside);
-            all.retain(|i| i.strong_count() > 0);
-            all.last().and_then(std::sync::Weak::upgrade)
-        }
-        .ok_or_else(|| DeviceError("no page with its own driver is open in a browser".into()))?;
-        let mut driver = inside.driver.lock().await;
-        if let Some(d) = driver.as_ref() {
-            return Ok(d.clone());
-        }
-        let devtools = crate::lock(&inside.devtools)
-            .take()
-            .ok_or_else(|| DeviceError("the browser's connection was lost".into()))?;
-        let cdp = crate::cdp::Cdp::attach(devtools, std::time::Duration::from_secs(30)).await.map_err(DeviceError)?;
-        let d = Arc::new(crate::browser::BrowserDriver::new(cdp).await.map_err(DeviceError)?.in_screen_pixels());
-        *driver = Some(d.clone());
-        Ok(d)
+        let newest = self.insides().pop();
+        let (_, inside) =
+            newest.ok_or_else(|| DeviceError("no page with its own driver is open in a browser".into()))?;
+        inside.driver().await
+    }
+
+    /// The outside driver of the app's own browser, and never another's: two apps may look alike.
+    async fn outside_of(&self, pid: Option<u32>) -> Result<Arc<dyn rehearse_ports::Driver>, DeviceError> {
+        let own = self.insides().into_iter().find(|(p, _)| *p == pid);
+        let (_, inside) = own.ok_or_else(|| DeviceError("the app has no page with its own driver open".into()))?;
+        inside.driver().await
     }
 
     fn device_steps(&self) -> &[DeviceStep] {
@@ -447,8 +462,8 @@ impl Device for Web {
         } else {
             let inside = Arc::new(Inside { devtools: Mutex::new(Some(devtools)), driver: Default::default() });
             let mut all = crate::lock(&self.inside);
-            all.retain(|i| i.strong_count() > 0);
-            all.push(Arc::downgrade(&inside));
+            all.retain(|(_, i)| i.strong_count() > 0);
+            all.push((child.id(), Arc::downgrade(&inside)));
             (None, Some(inside))
         };
         let output: Arc<Mutex<VecDeque<String>>> = Default::default();

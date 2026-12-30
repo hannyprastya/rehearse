@@ -818,8 +818,9 @@ impl FlowRun<'_> {
             // The app can't be asked: the device shows what became of it (a
             // window that stopped answering, the system's dialog about it).
             let Ok(device) = self.device_of(&app) else { return };
-            let Ok(Ok(system)) = tokio::time::timeout(CALL_LIMIT, device.system_driver()).await else { return };
-            if let Ok(Ok(png)) = tokio::time::timeout(CALL_LIMIT * 2, system.screenshot()).await {
+            let pid = self.apps.get(&app).and_then(|a| a.running.pid());
+            let Ok(Ok(outside)) = tokio::time::timeout(CALL_LIMIT, device.outside_of(pid)).await else { return };
+            if let Ok(Ok(png)) = tokio::time::timeout(CALL_LIMIT * 2, outside.screenshot()).await {
                 self.artifact(path, format!("{dir}/device.png"), ArtifactKind::Screenshot, png);
             }
         }
