@@ -342,7 +342,7 @@ impl Device for Desktop {
 
     /// Hands the link to the system, as a click on it would: the app that
     /// registered its scheme gets it (a running one, or a new one, as that app decides).
-    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+    async fn open_link(&self, _app: &AppSpec, _running: Option<&dyn Running>, link: &str) -> Result<(), DeviceError> {
         let (program, args): (&str, Vec<&str>) = match self.platform {
             "windows" => ("rundll32", vec!["url.dll,FileProtocolHandler", link]),
             "macos" => ("open", vec![link]),

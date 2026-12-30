@@ -941,7 +941,7 @@ impl Device for FakeDevice {
         Ok(())
     }
 
-    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+    async fn open_link(&self, _app: &AppSpec, _running: Option<&dyn Running>, link: &str) -> Result<(), DeviceError> {
         lock(&self.log).push(format!("link {link}"));
         Ok(())
     }

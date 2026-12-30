@@ -220,7 +220,8 @@ pub trait Device: Send + Sync + fmt::Debug {
     }
 
     /// Opens a link on the device, for the app (or the system) to handle: a deep link into the app.
-    async fn open_link(&self, _app: &AppSpec, _link: &str) -> Result<(), DeviceError> {
+    /// `running` is that app, None when a step ended it.
+    async fn open_link(&self, _app: &AppSpec, _running: Option<&dyn Running>, _link: &str) -> Result<(), DeviceError> {
         Err(DeviceError(format!("a {} device can't open links yet", self.platform())))
     }
 

@@ -1101,7 +1101,7 @@ impl Device for AndroidDevice {
         Ok(())
     }
 
-    async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+    async fn open_link(&self, app: &AppSpec, _running: Option<&dyn Running>, link: &str) -> Result<(), DeviceError> {
         let package = &Self::package(app)?.package;
         let user = self.user_of(app).await?;
         let out = self
