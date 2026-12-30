@@ -187,7 +187,7 @@ function value(v: Json, top: boolean): string {
 }
 
 /** The keys that may sit beside a step's verb. */
-const BESIDE = ["on", "timeout", "settle", "when", "label", "optional", "say"];
+export const BESIDE = ["on", "timeout", "settle", "when", "label", "optional", "say"];
 
 /** A step as a person would write it: `tap: { id: pay }`, with what is beside its verb on lines of its own. */
 export function writeStep(step: Step): string {

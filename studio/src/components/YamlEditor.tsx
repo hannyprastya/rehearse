@@ -14,8 +14,10 @@ import {
   gutter,
   highlightActiveLine,
   keymap,
+  layer,
   lineNumbers,
   type DecorationSet,
+  type LayerMarker,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
@@ -30,30 +32,106 @@ export interface StepGutterItem {
   runToTitle: string;
 }
 
+/** A step, and since when it has the status it has: what is new moves, and is not moved again when it is drawn again. */
+interface StepItem extends StepGutterItem {
+  since: number;
+}
+
 const setStepItems = StateEffect.define<StepGutterItem[]>();
 
-const stepItemsField = StateField.define<StepGutterItem[]>({
+const stepItemsField = StateField.define<StepItem[]>({
   create: () => [],
   update(items, tr) {
     for (const e of tr.effects) {
-      if (e.is(setStepItems)) return e.value;
+      if (!e.is(setStepItems)) continue;
+      return e.value.map((s) => {
+        const was = items.find((i) => i.index === s.index);
+        // With no steps before, the editor has just opened, and nothing in it is new.
+        const since = !was ? -FRESH : was.status === s.status ? was.since : performance.now();
+        return { ...s, since };
+      });
     }
     return items;
   },
 });
 
+/** How long a step's new status is news, in milliseconds. */
+const FRESH = 600;
+
+/** Has it move, from where it would be by now. */
+function markFresh(el: HTMLElement, since: number) {
+  const ago = performance.now() - since;
+  if (ago >= FRESH) return;
+  el.dataset.fresh = "";
+  el.style.setProperty("--ago", `${-Math.round(ago)}ms`);
+}
+
+/** The colour behind the running step's line: it glides from one step's to the next's. */
+class RunLine implements LayerMarker {
+  constructor(
+    readonly top: number,
+    readonly height: number,
+    readonly width: number,
+    readonly on: boolean,
+  ) {}
+
+  eq(other: RunLine) {
+    return this.top === other.top && this.height === other.height && this.width === other.width && this.on === other.on;
+  }
+
+  draw() {
+    const el = document.createElement("div");
+    el.className = "cm-step-run-line";
+    this.update(el);
+    return el;
+  }
+
+  update(el: HTMLElement) {
+    el.style.top = `${this.top}px`;
+    el.style.height = `${this.height}px`;
+    el.style.width = `${this.width}px`;
+    el.dataset.on = String(this.on);
+    return true;
+  }
+}
+
+function runLine() {
+  /** Where the last one was, which it fades from, or glides from when another follows. */
+  let last: number | null = null;
+  return layer({
+    above: false,
+    update: (u) => u.docChanged || u.geometryChanged || u.transactions.some((tr) => tr.effects.some((e) => e.is(setStepItems))),
+    markers(view) {
+      const running = view.state.field(stepItemsField).find((s) => s.status === "running");
+      if (running) last = running.line;
+      if (last === null || last < 1 || last > view.state.doc.lines) return [];
+      const block = view.lineBlockAt(view.state.doc.line(last).from);
+      return [new RunLine(block.top + view.documentPadding.top, block.height, view.scrollDOM.clientWidth, running !== undefined)];
+    },
+  });
+}
+
 const PLAY_SVG =
-  '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+  '<svg class="cm-step-go" viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 
 const SPINNER_SVG =
-  '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+  '<svg class="cm-step-sign" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+
+const sign = (d: string) =>
+  `<svg class="cm-step-sign" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="${d}"/></svg>`;
+
+const SIGNS: Partial<Record<NonNullable<StepGutterItem["status"]>, string>> = {
+  passed: sign("M5 12.5l4.5 4.5L19 7.5"),
+  failed: sign("M6.5 6.5l11 11M17.5 6.5l-11 11"),
+  warned: sign("M12 4.5v9M12 19v.1"),
+};
 
 const SKIP_SVG =
   '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>';
 
 class StepPlayMarker extends GutterMarker {
   constructor(
-    readonly step: StepGutterItem,
+    readonly step: StepItem,
     readonly onRunOne: (index: number) => void,
     readonly onRunTo: (index: number) => void,
   ) {
@@ -82,7 +160,9 @@ class StepPlayMarker extends GutterMarker {
         ? `Shift+click: ${this.step.runToTitle}`
         : "Start the app to run this step";
     btn.setAttribute("aria-label", `Run step ${this.step.index + 1}`);
-    btn.innerHTML = this.step.status === "running" ? SPINNER_SVG : PLAY_SVG;
+    const { status } = this.step;
+    btn.innerHTML = status === "running" ? SPINNER_SVG : `${(status && SIGNS[status]) ?? ""}${PLAY_SVG}`;
+    markFresh(btn, this.step.since);
     btn.addEventListener("mousedown", (e) => e.preventDefault());
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -146,7 +226,10 @@ class StepMetaWidget extends WidgetType {
 }
 
 class StepFailureWidget extends WidgetType {
-  constructor(readonly failure: { message: string; nearest?: string[] }) {
+  constructor(
+    readonly failure: { message: string; nearest?: string[] },
+    readonly since: number,
+  ) {
     super();
   }
 
@@ -160,6 +243,7 @@ class StepFailureWidget extends WidgetType {
   toDOM() {
     const box = document.createElement("div");
     box.className = "cm-step-failure";
+    markFresh(box, this.since);
     box.textContent = this.failure.message;
     for (const n of this.failure.nearest ?? []) {
       const line = document.createElement("div");
@@ -188,9 +272,6 @@ function makeStepDecorations(onRunTo: (index: number) => void) {
       for (const s of sorted) {
         if (s.line < 1 || s.line > tr.state.doc.lines) continue;
         const line = tr.state.doc.line(s.line);
-        if (s.status === "running") {
-          builder.add(line.from, line.from, Decoration.line({ class: "cm-step-running-line" }));
-        }
         if (s.status === "running" || s.ms !== undefined || s.canRunTo) {
           builder.add(line.to, line.to, Decoration.widget({ widget: new StepMetaWidget(s, onRunTo), side: 1 }));
         }
@@ -198,7 +279,7 @@ function makeStepDecorations(onRunTo: (index: number) => void) {
           builder.add(
             line.to,
             line.to,
-            Decoration.widget({ widget: new StepFailureWidget(s.failure), side: 2, block: true }),
+            Decoration.widget({ widget: new StepFailureWidget(s.failure, s.since), side: 2, block: true }),
           );
         }
       }
@@ -305,6 +386,7 @@ export function YamlEditor(props: Props) {
             },
           }),
           makeStepDecorations(runTo),
+          runLine(),
         ]
       : [];
 

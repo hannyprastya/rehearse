@@ -88,7 +88,7 @@ export function AiPanel({ studio }: { studio: Studio }) {
           <div
             key={m.id}
             className={cn(
-              "rounded-lg border border-border p-2.5",
+              "enter rounded-lg border border-border p-2.5",
               m.from === "person" && "ml-6 border-transparent bg-primary text-primary-foreground",
               m.from === "model" && "bg-card",
               m.from === "agent" && "bg-muted/40",
