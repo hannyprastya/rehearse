@@ -174,4 +174,15 @@ fn what_the_parser_refuses_the_schema_refuses() {
     bad("  - tap: { id: x }\n    say: Pay.\n    show: { speak: true }\n");
     bad("  - tap: { id: x }\n    say: Pay.\n    show: { speak: { file: a.wav, volume: 1 } }\n");
     assert!(!errors(&schema::workspace(), &yaml("flowz: []")).is_empty());
+    for (voice, fine) in [
+        ("{ voice: abc }", true),
+        ("{ provider: system }", true),
+        ("{ provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: af_heart }", true),
+        ("{ provider: elevenlabs }", false),
+        ("{ provider: other, voice: abc }", false),
+    ] {
+        let text = format!("guide: {{ voice: {voice} }}");
+        assert_eq!(errors(&schema::workspace(), &yaml(&text)).is_empty(), fine, "{voice}");
+        assert_eq!(rehearse_flow::Workspace::from_yaml(&text).is_ok(), fine, "{voice}");
+    }
 }

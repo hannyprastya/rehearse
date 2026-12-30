@@ -10,7 +10,7 @@ use rehearse_core::FlowSource;
 use rehearse_flow::steps::{StepsFile, files_called};
 use rehearse_flow::{Flow, GuideLook, Music, OrOff, Speak, VoiceSpec, Workspace, recordings};
 use rehearse_results::{GuideFormat, Storyboard};
-use rehearse_voice::Line;
+use rehearse_voice::{Line, Provider, Service};
 
 use crate::recorded::{Played, outdated};
 
@@ -141,8 +141,7 @@ impl Looks {
                 return Err(format!("guide: its {key}, {file}, is not there"));
             }
         }
-        if let Some(voice) = look.voice.as_ref().and_then(OrOff::on) {
-            let name = voice.key_var();
+        if let Some(name) = look.voice.as_ref().and_then(OrOff::on).and_then(VoiceSpec::key_var) {
             match crate::dotenv::key(base, name)? {
                 Some(key) => {
                     self.keys.insert(name.to_string(), key);
@@ -304,12 +303,14 @@ async fn drawn(
     if let Some(spec) = board.look.voice.as_ref().and_then(OrOff::on) {
         // What is recorded, the voice leaves alone.
         let lines: Vec<_> = board.lines().into_iter().zip(&speech).map(|(l, r)| l.filter(|_| r.is_none())).collect();
-        let spoken = voice(spec, &board.locale, looks).speak(&lines, &looks.spoken).await?;
-        let (said, sent) = (spoken.lines.iter().flatten().count(), spoken.sent);
+        let voice = voice(spec, &board.locale, looks);
+        let spoken = voice.speak(&lines, &looks.spoken).await?;
+        let said = spoken.lines.iter().flatten().count();
         say(
-            match sent {
-                0 => format!("Voice: {said} lines, all from {}: nothing sent", looks.spoken.display()),
-                n => format!("Voice: {said} lines, {n} characters sent to ElevenLabs"),
+            match (voice.from.goes_to(), spoken.sent) {
+                (None, _) => format!("Voice: {said} lines, in this machine's own voice: nothing sent"),
+                (_, 0) => format!("Voice: {said} lines, all from {}: nothing sent", looks.spoken.display()),
+                (Some(to), n) => format!("Voice: {said} lines, {n} characters sent to {to}"),
             },
             false,
         );
@@ -412,13 +413,20 @@ async fn recorded(
 
 /// The voice a look asks for, in the guide's language.
 fn voice(spec: &VoiceSpec, locale: &str, looks: &Looks) -> rehearse_voice::Voice {
-    rehearse_voice::Voice {
+    let service = Service {
         url: spec.url.clone().unwrap_or_else(|| VoiceSpec::URL.into()),
-        key: looks.keys.get(spec.key_var()).cloned(),
-        key_from: spec.key_var().into(),
-        voice: spec.voice.in_language(locale).into(),
+        key: spec.key_var().and_then(|name| looks.keys.get(name)).cloned(),
+        key_from: spec.key_var().unwrap_or_default().into(),
         model: spec.model.clone().unwrap_or_else(|| VoiceSpec::MODEL.into()),
-        language: locale.split(['-', '_']).next().map(str::to_lowercase),
+    };
+    rehearse_voice::Voice {
+        from: match spec.provider() {
+            "system" => Provider::System,
+            "openai" => Provider::OpenAi(service),
+            _ => Provider::ElevenLabs(service),
+        },
+        voice: spec.voice.as_ref().map(|v| v.in_language(locale)).unwrap_or_default().into(),
+        language: Some(locale.into()),
         settings: spec.settings.as_ref().map(|s| rehearse_voice::Settings {
             stability: s.stability,
             similarity_boost: s.similarity,

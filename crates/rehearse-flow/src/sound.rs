@@ -64,29 +64,35 @@ impl Music {
     }
 }
 
-/// Who speaks a guide's words. They go to this provider, and nobody else, when a video is made.
+/// Who speaks a guide's words. They go to this provider, and nobody else, when a video is made; with
+/// `system`, nowhere.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VoiceSpec {
-    /// `elevenlabs`, the one there is.
+    /// `elevenlabs` (the default); `system`: a voice this machine has; or `openai`: a server that speaks
+    /// OpenAI's speech API, at `url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    /// The voice's id, or one per language: `{ en: …, de: … }`.
-    pub voice: Words,
-    /// `eleven_multilingual_v2` when none.
+    /// The voice's name, or its id at ElevenLabs, or one per language: `{ en: …, de: … }`. The machine
+    /// has one of its own for a language when none is named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Words>,
+    /// `eleven_multilingual_v2` when none, at ElevenLabs; a server's must be named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The environment variable the key is read from: `ELEVENLABS_API_KEY` when none.
+    /// The environment variable the key is read from: `ELEVENLABS_API_KEY` or `OPENAI_API_KEY` when
+    /// none. A server on this machine needs no key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_env: Option<String>,
-    /// The API's address, for one of the provider's regions: `https://api.elevenlabs.io` when none.
+    /// The API's address. For ElevenLabs, one of its regions: `https://api.elevenlabs.io` when none; for
+    /// `openai`, what the server's paths start from, `/v1` included: `http://localhost:8880/v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<VoiceSettings>,
 }
 
-/// How the voice speaks: with none, as is its own; what is left out of these is ElevenLabs' default.
+/// How the voice speaks: with none, as is its own. All but `speed` are ElevenLabs' alone.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VoiceSettings {
@@ -99,44 +105,90 @@ pub struct VoiceSettings {
     /// How much of the voice's own style, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<f64>,
-    /// 0.7 to 1.2.
+    /// 1 is the voice's own: 0.7 to 1.2 at ElevenLabs, 0.5 to 2 for the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
 }
 
 impl VoiceSpec {
-    pub const PROVIDER: &'static str = "elevenlabs";
+    pub const PROVIDERS: &'static [&'static str] = &["elevenlabs", "openai", "system"];
     pub const MODEL: &'static str = "eleven_multilingual_v2";
     pub const KEY_ENV: &'static str = "ELEVENLABS_API_KEY";
     pub const URL: &'static str = "https://api.elevenlabs.io";
 
-    /// The environment variable the key is read from.
-    pub fn key_var(&self) -> &str {
-        self.key_env.as_deref().unwrap_or(Self::KEY_ENV)
+    /// One of [`Self::PROVIDERS`].
+    pub fn provider(&self) -> &str {
+        self.provider.as_deref().unwrap_or("elevenlabs")
+    }
+
+    /// The environment variable the key is read from; none where no key is asked for.
+    pub fn key_var(&self) -> Option<&str> {
+        let usual = match self.provider() {
+            "system" => return None,
+            // With http:// it is on this machine: `check` lets no other through.
+            "openai" if self.url.as_ref().is_some_and(|u| u.starts_with("http://")) => None,
+            "openai" => Some("OPENAI_API_KEY"),
+            _ => Some(Self::KEY_ENV),
+        };
+        self.key_env.as_deref().or(usual)
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
-        if let Some(p) = self.provider.as_ref().filter(|p| *p != Self::PROVIDER) {
-            return Err(format!("guide: `voice: {{ provider: {p} }}`: the one there is, is {}", Self::PROVIDER));
+        let provider = self.provider();
+        if !Self::PROVIDERS.contains(&provider) {
+            let all = Self::PROVIDERS.join(", ");
+            return Err(format!("guide: `voice: {{ provider: {provider} }}`: the providers are {all}"));
         }
-        // It goes into the request's address: an id is letters and digits.
-        let id = |v: &str| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-        let ids: Vec<&str> = match &self.voice {
-            Words::Same(v) => vec![v],
-            Words::PerLanguage(by) => by.values().map(String::as_str).collect(),
+        let names: Vec<&str> = match &self.voice {
+            None => Vec::new(),
+            Some(Words::Same(v)) => vec![v],
+            Some(Words::PerLanguage(by)) => by.values().map(String::as_str).collect(),
         };
-        if ids.is_empty() || !ids.iter().all(|v| id(v)) {
-            return Err("guide: `voice: { voice: … }` is the voice's id, as ElevenLabs gives it".into());
+        if provider == "elevenlabs" {
+            // It goes into the request's address: an id is letters and digits.
+            let id = |v: &&str| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if names.is_empty() || !names.iter().all(id) {
+                return Err("guide: `voice: { voice: … }` is the voice's id, as ElevenLabs gives it".into());
+            }
+        }
+        // A dash first would be an option of the program that speaks.
+        if (self.voice.is_some() && names.is_empty()) || names.iter().any(|v| v.trim().is_empty() || v.starts_with('-'))
+        {
+            return Err("guide: `voice: { voice: … }` is the voice's name, or one per language".into());
+        }
+        if provider == "openai" {
+            for (key, given) in
+                [("url", self.url.is_some()), ("model", self.model.is_some()), ("voice", self.voice.is_some())]
+            {
+                if !given {
+                    return Err(format!(
+                        "guide: `voice: {{ provider: openai }}` needs `{key}:`: it is a server of your own that speaks \
+                         OpenAI's speech API, such as {{ url: http://localhost:8880/v1, model: kokoro, voice: af_heart }}"
+                    ));
+                }
+            }
+        }
+        if provider == "system" {
+            let more =
+                [("model", self.model.is_some()), ("url", self.url.is_some()), ("keyEnv", self.key_env.is_some())];
+            if let Some((key, _)) = more.iter().find(|(_, given)| *given) {
+                return Err(format!("guide: `voice: {{ provider: system }}` is this machine's own: it has no `{key}`"));
+            }
         }
         if self.url.as_ref().is_some_and(|u| !crate::workspace::is_safe_address(u)) {
             return Err("guide: the voice's `url` must be https://, or http:// on this machine".into());
         }
         let s = self.settings.clone().unwrap_or_default();
+        let theirs = [("stability", s.stability), ("similarity", s.similarity), ("style", s.style)];
+        if let Some((key, _)) = theirs.iter().find(|(_, v)| v.is_some() && provider != "elevenlabs") {
+            return Err(format!("guide: the voice's `{key}` is ElevenLabs' alone: `{provider}` has `speed`"));
+        }
+        let (slowest, fastest) = if provider == "elevenlabs" { (0.7, 1.2) } else { (0.5, 2.0) };
         for (key, v, least, most) in [
             ("stability", s.stability, 0.0, 1.0),
             ("similarity", s.similarity, 0.0, 1.0),
             ("style", s.style, 0.0, 1.0),
-            ("speed", s.speed, 0.7, 1.2),
+            ("speed", s.speed, slowest, fastest),
         ] {
             if v.is_some_and(|v| !(least..=most).contains(&v)) {
                 return Err(format!("guide: the voice's `{key}` is {least} to {most}"));
