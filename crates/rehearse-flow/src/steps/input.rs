@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
-use super::shared::{StepArgs, join, need_selector, split};
+use super::shared::{StepArgs, join, need_selector, plain, split, write};
 use crate::{Selector, Text};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -31,6 +31,49 @@ impl StepArgs for SetText {
     }
     fn to_value(&self) -> Result<Value, String> {
         join(&self.selector, &ToArgs { to: self.to.clone() })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileArgs {
+    file: Value,
+}
+
+/// Chooses files for a web page's file field, named by the field or by what a person taps to choose
+/// one: `chooseFile: { id: upload, file: fixtures/import.xlsx }`, or a list of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChooseFile {
+    pub selector: Selector,
+    /// Named from the workspace's folder.
+    pub files: Vec<Text>,
+}
+
+impl StepArgs for ChooseFile {
+    fn parse(v: Value) -> Result<Self, String> {
+        let (selector, a): (Selector, FileArgs) = split(v, &["file"]).map_err(|e| {
+            if e.contains("missing field `file`") {
+                "`chooseFile` needs `file`: the file to choose, named from the workspace's folder".into()
+            } else {
+                e
+            }
+        })?;
+        need_selector(&selector, "chooseFile")?;
+        let files: Vec<Text> = match a.file {
+            Value::String(s) => vec![Text(s)],
+            other => plain(other).unwrap_or_default(),
+        };
+        if files.is_empty() || files.iter().any(|f| f.0.trim().is_empty()) {
+            return Err("`chooseFile`: `file` takes a file, or a list of them".into());
+        }
+        Ok(ChooseFile { selector, files })
+    }
+    fn to_value(&self) -> Result<Value, String> {
+        let file = match self.files.as_slice() {
+            [one] => Value::String(one.0.clone()),
+            many => write(&many)?,
+        };
+        join(&self.selector, &FileArgs { file })
     }
 }
 

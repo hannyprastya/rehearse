@@ -1367,6 +1367,176 @@
         {
           "additionalProperties": false,
           "properties": {
+            "chooseFile": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "$ref": "#/$defs/selector"
+                },
+                "below": {
+                  "$ref": "#/$defs/selector"
+                },
+                "checked": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "contains": {
+                  "$ref": "#/$defs/selector"
+                },
+                "enabled": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "file": {
+                  "oneOf": [
+                    {
+                      "description": "A file, named from the workspace's folder",
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "description": "A file, named from the workspace's folder",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "focused": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "id": {
+                  "description": "The identifier the app gave the element: Semantics(identifier: …)",
+                  "type": "string"
+                },
+                "index": {
+                  "description": "Which one, from 0, when several match",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inside": {
+                  "$ref": "#/$defs/selector"
+                },
+                "leftOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "ref": {
+                  "description": "In a session only: an element a tree listed (e12)",
+                  "type": "string"
+                },
+                "rightOf": {
+                  "$ref": "#/$defs/selector"
+                },
+                "role": {
+                  "enum": [
+                    "button",
+                    "textField",
+                    "checkbox",
+                    "radio",
+                    "switch",
+                    "slider",
+                    "link",
+                    "image",
+                    "header",
+                    "list",
+                    "text",
+                    "group"
+                  ]
+                },
+                "selected": {
+                  "description": "Its state",
+                  "type": "boolean"
+                },
+                "t": {
+                  "description": "A translation key: the words it gives in the app's language",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "The element's words, whole or one line; /a regular expression/ between slashes",
+                  "type": "string"
+                },
+                "tolerance": {
+                  "type": "number"
+                },
+                "value": {
+                  "description": "The element's value: a field's text",
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "file"
+              ],
+              "type": "object"
+            },
+            "label": {
+              "description": "Its name in the report",
+              "type": "string"
+            },
+            "on": {
+              "description": "Which app, when the flow has several",
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            },
+            "say": {
+              "oneOf": [
+                {
+                  "description": "What a guide says for the step: Markdown, ${label} the words of the element it touches",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "t": {
+                      "description": "A key from the app's translation files",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "t"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Words per language: { en: …, de: … }",
+                  "type": "object"
+                }
+              ]
+            },
+            "settle": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "A length of time: 500ms, 10s, 2m",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "chooseFile"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "label": {
               "description": "Its name in the report",
               "type": "string"

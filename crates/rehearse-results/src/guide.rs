@@ -192,7 +192,7 @@ fn step_seconds(words: &str, typed: Option<&str>, pace: Option<f64>) -> f64 {
 
 /// The steps a pointer presses: they get a press and a ripple.
 fn presses(verb: &str) -> bool {
-    matches!(verb, "tap" | "doubleTap" | "longPress" | "setText" | "paste" | "system")
+    matches!(verb, "tap" | "doubleTap" | "longPress" | "setText" | "chooseFile" | "paste" | "system")
 }
 
 /// The storyboard: the page's every scene, its timing and its look.

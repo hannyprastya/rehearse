@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rehearse_protocol::{Ability, Action, DriverEvent, ErrorCode, Hello, Tree};
+use rehearse_protocol::{Ability, Action, DriverEvent, ErrorCode, Hello, NodeId, Tree};
 use tokio::sync::broadcast;
 
 /// A driver's failure, with the code the results carry.
@@ -40,6 +41,11 @@ pub trait Driver: Send + Sync + fmt::Debug {
     /// The clipboard's text, if any. A driver without the ability can't say.
     async fn clipboard(&self) -> Result<Option<String>, DriverError> {
         Err(DriverError::new(rehearse_protocol::ErrorCode::Unsupported, "this driver can't read the clipboard"))
+    }
+    /// Chooses files for the file field that a tap on this node opens a chooser for (`chooseFile`).
+    /// Not one of the protocol's actions: the files are this machine's, which an app elsewhere can't read.
+    async fn choose_files(&self, _node: NodeId, _files: &[PathBuf]) -> Result<(), DriverError> {
+        Err(DriverError::new(rehearse_protocol::ErrorCode::Unsupported, "this driver can't choose files"))
     }
     /// What the driver says without being asked: tree changes, logs, errors.
     fn events(&self) -> broadcast::Receiver<DriverEvent>;

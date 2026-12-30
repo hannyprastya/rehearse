@@ -129,6 +129,11 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
             json!({ "oneOf": [direction(), selector_and(json!({ "direction": direction(), "until": { "$ref": "#/$defs/selector" } }), &[])] })
         }
         "setText" => selector_and(json!({ "to": text("The text the field ends with") }), &["to"]),
+        "chooseFile" => {
+            let file = || text("A file, named from the workspace's folder");
+            let files = json!({ "oneOf": [file(), { "type": "array", "items": file(), "minItems": 1 }] });
+            selector_and(json!({ "file": files }), &["file"])
+        }
         "type" => text("Text typed into the field that has the focus"),
         "erase" => json!({ "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1, "maximum": 10000 }] }),
         "key" => text("A key or a chord: enter, tab, escape, ctrl+s; in a system step also back, home, lock…"),

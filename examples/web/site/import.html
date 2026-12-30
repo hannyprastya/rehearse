@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Import</title></head>
+<body>
+  <h1>Import bills</h1>
+  <label for="statement">Statement</label>
+  <input id="statement" data-testid="statement" type="file">
+  <p data-testid="heard">Nothing chosen</p>
+
+  <!-- A button in front of a field that isn't drawn, as most sites have it. -->
+  <input id="bills" type="file" multiple hidden>
+  <button data-testid="import">Choose bills</button>
+  <p data-testid="imported">No bills</p>
+
+  <!-- The same with a label. -->
+  <label data-testid="photo">Add a receipt<input id="receipt" type="file" style="display: none"></label>
+  <p data-testid="added">No receipt</p>
+
+  <!-- A frame from another site, in a process of its own. -->
+  <iframe id="away" title="Bank" width="320" height="140"></iframe>
+  <script>
+    const say = (id, words) => { document.querySelector(`[data-testid=${id}]`).textContent = words; };
+    // What a page hears when a person chooses, and what it can read of the file.
+    const statement = document.getElementById('statement');
+    let heard = [];
+    statement.addEventListener('input', () => heard.push('input'));
+    statement.addEventListener('change', async () => {
+      heard.push('change');
+      const words = await statement.files[0].text();
+      say('heard', `${heard.join(' and ')}: ${words.trim().split('\n').pop()}`);
+    });
+    const bills = document.getElementById('bills');
+    document.querySelector('[data-testid=import]').addEventListener('click', () => bills.click());
+    // The page asks before it goes on, in a dialog of its own.
+    bills.addEventListener('change', () => {
+      const names = Array.from(bills.files).map(f => f.name).join(' and ');
+      say('imported', confirm(`Import ${names}?`) ? `Imported ${names}` : 'No bills');
+    });
+    const receipt = document.getElementById('receipt');
+    receipt.addEventListener('change', () => say('added', `Added ${receipt.files[0].name}`));
+    if (location.hostname === '127.0.0.1') {
+      document.getElementById('away').src = `http://localhost:${location.port}/bank.html`;
+    }
+  </script>
+</body>
+</html>

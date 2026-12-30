@@ -130,7 +130,7 @@ fn web_a_page_built_without_flutter_passes_through_the_outside_driver() {
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(&dir, &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("4 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("5 passed, 0 failed"), "{}", text(&o));
     let run_dir = only_run(out.path());
     let run: serde_json::Value = serde_json::from_slice(&std::fs::read(run_dir.join("run.json")).unwrap()).unwrap();
     assert_eq!(run["flows"][0]["apps"][0]["driver"], "browser", "the outside driver, not one inside the page");
@@ -207,6 +207,39 @@ fn web_a_page_that_keeps_its_date_is_told_from_a_date_of_the_wrong_form() {
         assert!(asked.contains("ok        3 openLink") && asked.contains("warn      4 see"), "{asked}");
         assert!(asked.contains("a dialog of the page is open in front of it"), "{asked}");
         assert!(asked.contains("the page's leave-this-page dialog \"\" is open"), "{asked}");
+    });
+}
+
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_page_that_cannot_be_given_a_file_says_why() {
+    let _desktop = desktop();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the file field's flows were not run");
+        return;
+    }
+    let page = r#"<!doctype html><title>files</title>
+        <label>Upload <input type="file" data-testid="file"></label>
+        <button data-testid="nothing">Nothing</button>"#;
+    let choose = |id: &str, file: &str| format!("  - chooseFile: {{ id: {id}, file: {file} }}\n");
+    let cases = [
+        ("several", choose("file", "[a.csv, b.csv]"), "its field takes one file, and the step gives it 2"),
+        ("nothing", choose("nothing", "a.csv"), "a tap on it opened no file chooser"),
+        ("typed", "  - setText: { id: file, to: a.csv }\n".to_string(), "a file field takes no typing"),
+    ];
+    let flows: Vec<(&str, &str)> = cases.iter().map(|(name, steps, _)| (*name, steps.as_str())).collect();
+    let dir = plain_page(page, &flows);
+    for f in ["a.csv", "b.csv"] {
+        std::fs::write(dir.path().join(f), "x").unwrap();
+    }
+    std::thread::scope(|s| {
+        for (name, _, why) in &cases {
+            let dir = dir.path();
+            s.spawn(move || {
+                let said = fails_on_the_page(dir, name);
+                assert!(said.contains(why), "{said}");
+            });
+        }
     });
 }
 /// This machine's theme is one for every app on it: a test that changes it

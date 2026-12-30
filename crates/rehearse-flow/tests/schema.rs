@@ -80,6 +80,7 @@ name: all of it
 apps:
   a: { windows: a.exe, android: { apk: a.apk, package: dev.a }, args: ["--x"], texts: "l10n/*.arb", permissions: { camera: allow } }
   b: till
+  w: { web: site, driver: outside }
 devices: { phone: { pin: "1234" } }
 accounts:
   m: { post: "http://h/login", body: { user: m }, token: $.token }
@@ -98,6 +99,8 @@ steps:
   - { on: a, scroll: { until: { text: Tea } } }
   - { on: a, scroll: up }
   - { on: a, setText: { id: pin, to: "1234" } }
+  - { on: w, chooseFile: { id: upload, file: fixtures/a.csv } }
+  - { on: w, chooseFile: { text: Import, file: [fixtures/a.csv, "${second}"] } }
   - { on: a, type: hello }
   - { on: a, erase: 4 }
   - { on: a, key: ctrl+s }
@@ -157,6 +160,9 @@ fn what_the_parser_refuses_the_schema_refuses() {
     bad("  - setText: { id: pin }\n");
     bad("  - tap: { id: x }\n    see: { id: y }\n");
     bad("  - tap: { idd: x }\n");
+    bad("  - chooseFile: { id: upload }\n");
+    bad("  - chooseFile: { file: a.csv }\n    see: { id: y }\n");
+    bad("  - chooseFile: { id: upload, file: [] }\n");
     bad("  - network: sideways\n");
     bad("  - system: { wait: 1s }\n");
     bad("  - permissions: { camera: maybe }\n");
