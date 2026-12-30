@@ -53,6 +53,12 @@ impl Feed {
         let _ = self.tx.send(what.to_string().into());
     }
 
+    /// How drawing a guide's video goes. Not kept: a page opened later asks which one is being drawn.
+    pub(super) fn guide(&self, mut what: Value) {
+        what["type"] = "guide".into();
+        let _ = self.tx.send(what.to_string().into());
+    }
+
     /// A sink for such a run's events: its log, and each flow as it starts and ends.
     pub(super) fn run_sink(&self) -> Box<dyn Sink> {
         Box::new(RunSink { log: FeedSink { feed: self.clone(), steps: BTreeMap::new() }, files: BTreeMap::new() })

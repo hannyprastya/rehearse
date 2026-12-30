@@ -135,8 +135,9 @@ impl GuideSink {
             let before = keep(&page.picture, format!("{:02}.png", i + 1))?;
             let after = keep(&page.after, format!("{:02}-after.png", i + 1))?;
             let words = inline(&page.words);
-            steps.push(Scene {
+            let mut scene = Scene {
                 n: i + 1,
+                step: page.step.clone(),
                 text: plain(&words),
                 words,
                 app: whose(&d.steps, i).map(esc),
@@ -151,14 +152,10 @@ impl GuideSink {
                 typed: page.typed.as_ref().map(|t| if t.contains("***") { "••••".into() } else { t.clone() }),
                 new_screen: page.new_screen,
                 area: page.area,
-                zoom: page.show.zoom,
-                hold: page.show.hold,
-                callout: page.show.callout.as_deref().map(inline),
-                dim: page.show.dim,
-                speak: page.show.speak.as_deref().map(|s| plain(&inline(s))),
-                recording: page.show.recording.clone(),
                 ..Scene::default()
-            });
+            };
+            scene.set_show(&page.show);
+            steps.push(scene);
         }
         let mut board = Storyboard {
             version: VERSION.into(),

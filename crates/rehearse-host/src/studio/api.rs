@@ -74,6 +74,13 @@ pub(super) async fn route(studio: Arc<Studio>, req: Request<Incoming>) -> Reply 
         "flaky" if is(&Method::GET) => Ok(studio.bench.flaky_steps()),
         "show" if is(&Method::POST) => show(&studio, req).await,
         "runs/pdf" if is(&Method::POST) => report_pdf(&studio, req).await,
+        "guides" if is(&Method::GET) => Ok(studio.finished_guides()),
+        "guides/look" if is(&Method::POST) => look(&studio, req).await,
+        "guides/draw" if is(&Method::POST) => draw(&studio, req).await,
+        "guides/draw" if is(&Method::DELETE) => {
+            studio.stop_drawing();
+            Ok(json!({}))
+        }
         "devices" if is(&Method::GET) => Ok(json!(studio.bench.devices().await)),
         "devices/start" if is(&Method::POST) => start_device(&studio, req).await,
         "devices/restore" if is(&Method::POST) => Ok(json!({ "said": studio.bench.restore_devices().await })),
@@ -475,6 +482,22 @@ async fn report_pdf(studio: &Studio, req: Request<Incoming>) -> Answer {
     let r: OfRun = body(req).await?;
     let path = studio.bench.report_pdf(&r.run).await.map_err(refused)?;
     Ok(json!({ "path": path }))
+}
+
+async fn look(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
+    let asked: super::LookAsked = body(req).await?;
+    studio.look(asked).await.map_err(refused)
+}
+
+#[derive(Deserialize)]
+struct OfGuide {
+    guide: String,
+}
+
+async fn draw(studio: &Arc<Studio>, req: Request<Incoming>) -> Answer {
+    let g: OfGuide = body(req).await?;
+    studio.draw(g.guide).map_err(|e| problem(StatusCode::CONFLICT, e))?;
+    Ok(json!({}))
 }
 
 #[derive(Deserialize)]

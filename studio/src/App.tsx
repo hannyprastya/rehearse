@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { setNonce as setStyleNonce } from "get-nonce";
 import {
+  Clapperboard,
   Ellipsis,
   FileCode2,
   History,
@@ -33,6 +34,7 @@ import { DeleteFlow, FilePath, LeaveUnsaved, NewEnvironment, NewFlow, SwitchWhil
 import { FlowEditor } from "./components/FlowEditor";
 import { FlowMenu } from "./components/FlowMenu";
 import { FlowTree, ProblemMark } from "./components/FlowTree";
+import { GuidesSidebar, GuidesView } from "./components/GuidesView";
 import { HistoryView, RunsSidebar, useRuns } from "./components/HistoryView";
 import { LiveScreen } from "./components/LiveScreen";
 import { RunControls } from "./components/RunFlows";
@@ -51,6 +53,7 @@ import { NONCE } from "./lib/nonce";
 import { uncover } from "./lib/theme";
 import { useAim, useBriefly } from "./lib/useAim";
 import { cn } from "./lib/utils";
+import { useGuides } from "./useGuides";
 import { useStudio } from "./useStudio";
 import { useWorkspace } from "./useWorkspace";
 
@@ -92,15 +95,22 @@ export function App() {
 const ADD = "+";
 
 type Pane = "screen" | "editor" | "workbench";
+type View = "studio" | "runs" | "guides" | "settings";
+const TITLES: Record<View, string> = { studio: "Flows", runs: "Runs", guides: "Guides", settings: "Settings" };
 
 function Desk({ client }: { client: StudioClient }) {
   const studio = useStudio(client);
   const { session, path } = studio;
   const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const [sidebar, setSidebar] = useState(true);
-  const [view, setView] = useState<"studio" | "runs" | "settings">("studio");
+  const [view, setView] = useState<View>("studio");
   const workspace = useWorkspace(client, studio.refreshInfo);
   const history = useRuns(client, view === "runs", studio.batch?.run);
+  const guides = useGuides(client, view === "guides", studio.drawing, studio.noteDrawing, [
+    ...(studio.dirty && path !== null ? [path] : []),
+    ...workspace.dirtyFiles,
+  ]);
+  const drawing = studio.drawing?.running ? studio.drawing.guide : null;
   const [hovered, setHovered] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -137,7 +147,7 @@ function Desk({ client }: { client: StudioClient }) {
 
   // Saved wherever the cursor is, not only in the editor.
   const save = useRef(studio.save);
-  save.current = view === "settings" ? (workspace.canSave ? workspace.save : () => {}) : studio.save;
+  save.current = view === "settings" ? (workspace.canSave ? workspace.save : () => {}) : view === "guides" ? guides.save : studio.save;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s" && !e.defaultPrevented) {
@@ -201,7 +211,7 @@ function Desk({ client }: { client: StudioClient }) {
   // One clear status for the header pill and top progress line, regardless of which tab is open.
   const runningStepIndex = Object.entries(studio.results).find(([, r]) => r.status === "running")?.[0];
   const batchDone = studio.batch?.flows.filter((f) => f.status).length ?? 0;
-  const activity: { key: string; label: string; target?: "studio" | "runs" } | null = studio.stoppingBatch
+  const activity: { key: string; label: string; target?: View } | null = studio.stoppingBatch
     ? { key: "stopping-batch", label: "Stopping flows", target: view !== "runs" ? "runs" : undefined }
     : studio.batch?.running
       ? {
@@ -232,7 +242,9 @@ function Desk({ client }: { client: StudioClient }) {
                     }
                   : studio.thinking
                     ? { key: "thinking", label: "AI thinking", target: view !== "studio" ? "studio" : undefined }
-                    : null;
+                    : drawing !== null
+                      ? { key: "drawing", label: "Drawing a video", target: view !== "guides" ? "guides" : undefined }
+                      : null;
   const elapsed = useElapsed(activity !== null, activity?.key);
   const aim = useAim(studio);
 
@@ -283,6 +295,14 @@ function Desk({ client }: { client: StudioClient }) {
                 <History className="h-3.5 w-3.5" /> Runs
                 {studio.batch?.running && <Spinner className="ml-auto h-3 w-3 text-indigo-500" />}
               </Entry>
+              <Entry on={view === "guides"} onClick={() => setView("guides")}>
+                <Clapperboard className="h-3.5 w-3.5" /> Guides
+                {drawing !== null ? (
+                  <Spinner className="ml-auto h-3 w-3 text-indigo-500" />
+                ) : (
+                  guides.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                )}
+              </Entry>
               <Entry on={view === "settings"} onClick={() => setView("settings")}>
                 <Settings className="h-3.5 w-3.5" /> Settings
                 {workspace.dirty && <span title="Not saved" className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
@@ -290,6 +310,8 @@ function Desk({ client }: { client: StudioClient }) {
             </div>
             {view === "runs" ? (
               <RunsSidebar history={history} flows={flows} onOpenFlow={openFlow} />
+            ) : view === "guides" ? (
+              <GuidesSidebar guides={guides} drawing={drawing} />
             ) : (
               <>
                 <div className="space-y-0.5">
@@ -384,7 +406,7 @@ function Desk({ client }: { client: StudioClient }) {
             </Button>
             <Separator orientation="vertical" className="h-4" />
             <span className="truncate font-mono text-sm font-medium">
-              {view === "studio" ? (path ?? "No flow open") : view === "runs" ? "Runs" : "Settings"}
+              {view === "studio" ? (path ?? "No flow open") : TITLES[view]}
             </span>
             {view === "runs" && history.passRate !== null && (
               <span
@@ -419,7 +441,7 @@ function Desk({ client }: { client: StudioClient }) {
                 type="button"
                 disabled={!activity.target}
                 onClick={() => activity.target && setView(activity.target)}
-                title={activity.target ? `Jump to ${activity.target === "runs" ? "Runs" : "Flows"}` : activity.label}
+                title={activity.target ? `Jump to ${TITLES[activity.target]}` : activity.label}
                 className={cn(
                   "enter-pop flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300",
                   activity.target ? "cursor-pointer hover:bg-indigo-500/20" : "cursor-default",
@@ -576,7 +598,20 @@ function Desk({ client }: { client: StudioClient }) {
             onNewEnvironment={() => setAddingEnvironment(true)}
           />
         ) : view === "runs" ? (
-          <HistoryView client={client} studio={studio} history={history} flows={flows} onOpenFlow={openFlow} />
+          <HistoryView
+            client={client}
+            studio={studio}
+            history={history}
+            flows={flows}
+            onOpenFlow={openFlow}
+            onLook={(guide) => {
+              // One whose look is changed and not saved stays open.
+              if (!guides.dirty) guides.choose(guide);
+              setView("guides");
+            }}
+          />
+        ) : view === "guides" ? (
+          <GuidesView guides={guides} studio={studio} />
         ) : (
           <main className="enter flex min-h-0 flex-1 flex-col gap-2 p-3">
             <div className="flex min-h-0 flex-1 gap-2">

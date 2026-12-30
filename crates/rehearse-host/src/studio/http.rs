@@ -19,7 +19,7 @@ use subtle::ConstantTimeEq;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
-use super::{Studio, api};
+use super::{Studio, api, guides};
 
 /// The page, built from `studio/` by `cargo xtask studio` and committed, so building Rehearse needs no Node.
 const INDEX: &str = include_str!("../../../../studio/dist/index.html");
@@ -61,18 +61,19 @@ async fn answer(studio: Arc<Studio>, req: Request<Incoming>) -> Reply {
     let mut reply = match let_in(&studio, req.method(), req.uri().path(), req.headers()) {
         Err((status, why)) => problem(status, why),
         Ok(()) if req.uri().path().starts_with("/api/") => api::route(studio, req).await,
-        Ok(()) => page(req.method(), req.uri().path()),
+        Ok(()) if req.uri().path().starts_with(guides::PLACE) => guides::page(&studio, req.uri().path()),
+        Ok(()) => page(&studio, req.method(), req.uri().path()),
     };
     let h = reply.headers_mut();
     for (name, value) in [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::CACHE_CONTROL, "no-store"),
-        (HeaderName::from_static("cross-origin-resource-policy"), "same-origin"),
         (HeaderName::from_static("cross-origin-opener-policy"), "same-origin"),
     ] {
         h.insert(name, HeaderValue::from_static(value));
     }
+    h.entry(HeaderName::from_static("cross-origin-resource-policy")).or_insert(HeaderValue::from_static("same-origin"));
     if !h.contains_key(header::CONTENT_SECURITY_POLICY) {
         h.insert(
             header::CONTENT_SECURITY_POLICY,
@@ -101,6 +102,12 @@ fn let_in(studio: &Studio, method: &Method, path: &str, headers: &HeaderMap) -> 
     if one(header::HOST) != Ok(Some(studio.host.as_str())) {
         return Err((StatusCode::MISDIRECTED_REQUEST, "this is not the address Studio is at"));
     }
+    if let Some(rest) = path.strip_prefix(guides::PLACE) {
+        // A guide's page has no origin to name, and is only read: who has its key was given it by Studio's own page.
+        let key = rest.split('/').next().unwrap_or_default();
+        let ours = method == Method::GET && bool::from(key.as_bytes().ct_eq(studio.look_key.as_bytes()));
+        return if ours { Ok(()) } else { Err((StatusCode::NOT_FOUND, "no such page")) };
+    }
     let foreign = Err((StatusCode::FORBIDDEN, "only Studio's own page may ask"));
     let safe = method == Method::GET || method == Method::HEAD;
     match one(header::ORIGIN) {
@@ -122,7 +129,7 @@ fn let_in(studio: &Studio, method: &Method, path: &str, headers: &HeaderMap) -> 
     Ok(())
 }
 
-fn page(method: &Method, path: &str) -> Reply {
+fn page(studio: &Studio, method: &Method, path: &str) -> Reply {
     if method != Method::GET {
         return problem(StatusCode::METHOD_NOT_ALLOWED, "only GET");
     }
@@ -137,7 +144,9 @@ fn page(method: &Method, path: &str) -> Reply {
             // Scripts only from the file beside the page: text from an app can never become one.
             let policy = format!(
                 "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; img-src data: blob:; media-src blob:; \
-                 connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                 connect-src 'self'; frame-src http://{}{}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                studio.host,
+                guides::PLACE
             );
             if let Ok(v) = HeaderValue::from_str(&policy) {
                 r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
@@ -183,7 +192,7 @@ pub(super) fn query(req: &Request<Incoming>, key: &str) -> Option<String> {
 }
 
 /// `%2F` and the like as what they stand for; `None` when that is not text.
-fn decoded(s: &str) -> Option<String> {
+pub(super) fn decoded(s: &str) -> Option<String> {
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.bytes();
     while let Some(b) = bytes.next() {

@@ -128,14 +128,14 @@ fn sound_file(p: &Path) -> Result<Value, String> {
 /// What the mixing page answers to `asked`, in the browser at `browser`.
 async fn in_mixer(browser: &Path, asked: String) -> Result<Value, String> {
     // A page from a file may read files; one of its own, as the guide's folder may be anyone's to look in.
-    let page = std::env::temp_dir().join(format!(
+    let page = crate::Passing(std::env::temp_dir().join(format!(
         "rehearse-mixer-{}-{}.html",
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
-    ));
-    std::fs::write(&page, MIXER).map_err(|e| format!("{}: {e}", page.display()))?;
+    )));
+    std::fs::write(&page.0, MIXER).map_err(|e| format!("{}: {e}", page.0.display()))?;
     let r = Render { width: 320, height: 240, fps: 1, seconds: 0.0 };
-    let at = page.clone();
+    let at = page.0.clone();
     let answer = with_browser(browser, r, move |devtools| async move {
         let mut p = attach(&devtools).await?;
         p.call("Page.navigate", json!({ "url": file_url(&at) })).await?;
@@ -149,7 +149,6 @@ async fn in_mixer(browser: &Path, asked: String) -> Result<Value, String> {
         p.eval(&asked).await
     })
     .await;
-    let _ = std::fs::remove_file(&page);
     // The browser's words without its stack.
     let first =
         |e: String| e.lines().next().unwrap_or_default().trim_start_matches("the page failed: Error: ").to_string();

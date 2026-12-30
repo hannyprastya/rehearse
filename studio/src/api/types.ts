@@ -210,7 +210,7 @@ export type RunEvent =
   | { type: "run"; state: "done"; ran: Ran }
   | { type: "run"; state: "failed"; message: string };
 
-export type FeedEvent = LogLine | AgentEvent | RunEvent | { type: "session" };
+export type FeedEvent = LogLine | AgentEvent | RunEvent | GuideEvent | { type: "session" };
 
 export interface Proposal {
   why: string;
@@ -238,6 +238,56 @@ export interface Ran {
   /** What came of making them, a line each. */
   said?: string[];
 }
+
+/** A video guide that is written. */
+export interface FinishedGuide {
+  /** Its folder in the guides folder: `sign-in/en-US`. */
+  path: string;
+  title: string;
+  /** The flow it was made from. */
+  file: string;
+  locale: string;
+  seconds: number;
+  /** Whether it has its `guide.mp4`, and not only the page. */
+  video: boolean;
+}
+
+/** What `guide:` or a step's `show:` says, by its keys. */
+export type Says = { [key: string]: Json };
+
+export interface LookedStep {
+  n: number;
+  words: string;
+  /** When it starts, and the moment that shows it best, in seconds. */
+  start: number;
+  at: number;
+  /** It touches an element, so there is something to look at closely, or to say words beside. */
+  element: boolean;
+  /** Which of its flow's steps it is, from 1; none where that can't be told. */
+  step: number | null;
+  show: Says;
+}
+
+/** A finished guide, as it would look. */
+export interface Looked {
+  /** Where its page is, on this server. */
+  page: string;
+  /** The look it comes to; what the flow's own `guide:` says, and the workspace's. */
+  look: Says;
+  own: Says;
+  ours: Says;
+  width: number;
+  height: number;
+  seconds: number;
+  steps: LookedStep[];
+}
+
+/** How drawing a guide's video goes. */
+export type GuideEvent = { type: "guide"; guide: string } & (
+  | { state: "started" | "done" | "stopped" }
+  | { state: "said"; line: string; wrong: boolean }
+  | { state: "failed"; message: string }
+);
 
 /** What a run is asked for beside its flows: `rehearse test`'s options. */
 export interface RunChoices {

@@ -293,7 +293,7 @@ function ChooseFlows({
 }
 
 /** Live progress strip while flows are running, or a dismissible notice when guides/errors need attention. */
-export function RunBanner({ studio }: { studio: Studio }) {
+export function RunBanner({ studio, onLook }: { studio: Studio; onLook: (guide: string) => void }) {
   const { batch } = studio;
   const running = batch?.running === true;
   const elapsed = useElapsed(running, batch?.plan ?? "flows");
@@ -368,7 +368,7 @@ export function RunBanner({ studio }: { studio: Studio }) {
             {line}
           </div>
         ))}
-        {batch.guides && <GuideLinks client={studio.client} guides={batch.guides} fail={studio.fail} />}
+        {batch.guides && <GuideLinks client={studio.client} guides={batch.guides} fail={studio.fail} onLook={onLook} />}
       </div>
       <Button variant="ghost" size="icon" className="h-5 w-5 shrink-0" onClick={studio.dismissBatch} title="Dismiss">
         <X className="h-3.5 w-3.5" />

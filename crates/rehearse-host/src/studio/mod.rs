@@ -13,6 +13,7 @@ mod again;
 mod agent;
 mod api;
 mod feed;
+mod guides;
 mod http;
 
 use std::path::PathBuf;
@@ -30,6 +31,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, watch};
 
 use feed::Feed;
+pub use guides::{FinishedGuide, LookAsked, Looked, LookedStep};
 
 /// What Studio needs from the binary, which alone knows the workspace's
 /// folder, the devices and the results.
@@ -120,6 +122,24 @@ pub trait Bench: Send + Sync {
     /// Prints a past run's `report.html` to `report.pdf` beside it, and gives that name.
     async fn report_pdf(&self, _run: &str) -> Result<String, String> {
         Err("no PDF can be printed here".into())
+    }
+    /// The video guides there are, finished.
+    fn guides(&self) -> Vec<FinishedGuide> {
+        Vec::new()
+    }
+    /// Draws a finished guide's page as the YAML asked with says, saved or not: only to be seen,
+    /// with nothing in the workspace changed. It replaces the one drawn before.
+    fn look(&self, _asked: &LookAsked) -> Result<Looked, String> {
+        Err("no guide can be drawn here".into())
+    }
+    /// A file of the page that [`Bench::look`] drew as `n`; `None` for anything else.
+    fn look_file(&self, _n: usize, _path: &str) -> Option<PathBuf> {
+        None
+    }
+    /// Draws a finished guide's video again, as `rehearse guide --render` does, telling `say` each
+    /// line of it, and whether it tells of something that went wrong.
+    async fn draw(&self, _guide: &str, _say: Box<dyn FnMut(String, bool) + Send>) -> Result<(), String> {
+        Err("no video can be drawn here".into())
     }
     /// The devices attached, and the emulators there are to start.
     async fn devices(&self) -> Devices {
@@ -330,7 +350,12 @@ struct Studio {
     running: std::sync::Mutex<Option<watch::Sender<bool>>>,
     /// Run again on save: whether, and what.
     again: std::sync::Mutex<again::Again>,
+    /// The guide whose video is being drawn, and what stops that.
+    drawing: std::sync::Mutex<Option<guides::Drawing>>,
     token: String,
+    /// In the addresses of a guide's page and its pictures: that page runs apart from Studio's,
+    /// and is not given the token.
+    look_key: String,
     /// `127.0.0.1:<port>`, as the page's requests name it.
     host: String,
 }
@@ -465,8 +490,12 @@ impl Server {
     /// Listens on a port of this machine's own address, with a token made for this run.
     pub async fn bind(bench: Arc<dyn Bench>) -> std::io::Result<Server> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(format!("no randomness for a token: {e}")))?;
+        let secret = || {
+            let mut bytes = [0u8; 32];
+            getrandom::fill(&mut bytes)
+                .map_err(|e| std::io::Error::other(format!("no randomness for a token: {e}")))?;
+            Ok::<String, std::io::Error>(bytes.iter().map(|b| format!("{b:02x}")).collect())
+        };
         let studio = Studio {
             bench,
             state: Default::default(),
@@ -475,7 +504,9 @@ impl Server {
             agent: agent::Agent::default(),
             running: Default::default(),
             again: Default::default(),
-            token: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+            drawing: Default::default(),
+            token: secret()?,
+            look_key: secret()?,
             host: listener.local_addr()?.to_string(),
         };
         Ok(Server { listener, studio: Arc::new(studio) })
@@ -512,6 +543,7 @@ impl Server {
         }
         watching.abort();
         studio.stop_run();
+        studio.stop_drawing();
         // A session still starting is let start, so that ending it puts back what it changed.
         let _one = studio.changing.lock().await;
         studio.end().await;

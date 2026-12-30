@@ -269,10 +269,11 @@ interface Props {
   history: RunsState;
   flows: string[];
   onOpenFlow: (path: string) => void;
+  onLook: (guide: string) => void;
 }
 
 /** Two-pane inspector for the selected run: Flows & steps on the left, Step detail on the right. */
-export function HistoryView({ client, studio, history, flows, onOpenFlow }: Props) {
+export function HistoryView({ client, studio, history, flows, onOpenFlow, onLook }: Props) {
   const { runs, full, loadingRun, step, setStep, problem, summary } = history;
 
   /** The flows a past run ran that are still here to run again. */
@@ -293,7 +294,7 @@ export function HistoryView({ client, studio, history, flows, onOpenFlow }: Prop
   return (
     <main className="enter flex min-h-0 flex-1 flex-col gap-2.5 p-3">
       {problem && <div className="shrink-0 text-xs text-rose-600 dark:text-rose-400">{problem}</div>}
-      <RunBanner studio={studio} />
+      <RunBanner studio={studio} onLook={onLook} />
 
       <PanelGroup direction="horizontal" className="min-h-0 flex-1">
         <Panel defaultSize={54} minSize={30}>

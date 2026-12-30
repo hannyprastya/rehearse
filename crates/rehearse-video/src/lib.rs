@@ -7,7 +7,7 @@
 //! here (OpenH264) and written into an MP4 (muxide), so rendering needs a
 //! browser and nothing else installed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +26,29 @@ mod sound;
 
 pub use chapters::Chapter;
 pub use sound::{Mix, Music, Sound, Speech, lengths, mix};
+
+/// A file or a folder there is only while something is made: it goes with this, also where the making is given
+/// up midway and nothing after it is run.
+pub(crate) struct Passing(pub(crate) PathBuf);
+
+impl Drop for Passing {
+    fn drop(&mut self) {
+        let gone = |p: &Path| (if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }).is_ok();
+        if !self.0.exists() || gone(&self.0) {
+            return;
+        }
+        // A browser that was just stopped holds its files a moment longer.
+        let path = std::mem::take(&mut self.0);
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(200));
+                if !path.exists() || gone(&path) {
+                    return;
+                }
+            }
+        });
+    }
+}
 
 /// How the video is made.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -218,9 +241,9 @@ pub async fn render(
     }
     let total = (r.seconds * f64::from(r.fps)).ceil().max(1.0) as u32;
     let times: Vec<f64> = (0..total).map(|i| f64::from(i) / f64::from(r.fps)).collect();
-    let part = out.with_extension("mp4.part");
-    let to = part.clone();
-    let rendered = with_browser(browser, r, move |devtools| async move {
+    let part = Passing(out.with_extension("mp4.part"));
+    let to = part.0.clone();
+    with_browser(browser, r, move |devtools| async move {
         let file = std::fs::File::create(&to).map_err(|e| format!("{}: {e}", to.display()))?;
         let mut mp4 = Mp4::with_sound(std::io::BufWriter::new(file), r.width, r.height, r.fps, sound)?;
         let mut frames = taken(&devtools, page, r, &times).await?;
@@ -232,11 +255,7 @@ pub async fn render(
         Ok(Rendered { frames: written, bytes: chapters::add(&to, chapters, r.seconds)? })
     })
     .await
-    .and_then(|r| std::fs::rename(&part, out).map(|()| r).map_err(|e| format!("{}: {e}", out.display())));
-    if rendered.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    rendered
+    .and_then(|r| std::fs::rename(&part.0, out).map(|()| r).map_err(|e| format!("{}: {e}", out.display())))
 }
 
 /// The frames at these times, as RGB pixels: what `render` would encode.
@@ -333,11 +352,12 @@ where
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
     ));
     std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+    let profile = Passing(profile);
     let mut command = tokio::process::Command::new(browser);
     command
         .args([
             "--headless=new".to_string(),
-            format!("--user-data-dir={}", profile.display()),
+            format!("--user-data-dir={}", profile.0.display()),
             format!("--window-size={},{}", r.width, r.height),
             "--force-device-scale-factor=1".into(),
             "--hide-scrollbars".into(),
@@ -363,7 +383,7 @@ where
     let _ = child.kill().await;
     let _ = child.wait().await;
     for _ in 0..10 {
-        if std::fs::remove_dir_all(&profile).is_ok() || !profile.exists() {
+        if std::fs::remove_dir_all(&profile.0).is_ok() || !profile.0.exists() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;

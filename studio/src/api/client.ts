@@ -3,10 +3,12 @@ import type {
   Checked,
   Devices,
   FeedEvent,
+  FinishedGuide,
   FlakyStep,
   FlowText,
   Found,
   Json,
+  Looked,
   PastRun,
   PastRunFull,
   Problem,
@@ -67,6 +69,16 @@ export interface StudioClient {
   runFile(run: string, path: string): Promise<Blob>;
   /** Opens in this machine's own app a file a past run wrote (its folder, when `path` is ""), or with no run a guide's. */
   show(run: string | null, path: string): Promise<void>;
+  /** The video guides there are, and which one's video is being drawn. */
+  guides(): Promise<{ guides: FinishedGuide[]; drawing: string | null }>;
+  /**
+   * How a finished guide would look with these texts for its flow and its workspace, saved or not:
+   * nothing is changed but the page it is shown on, which takes the place of the one before.
+   */
+  lookAt(guide: string, flow: string, workspace: string): Promise<Looked>;
+  /** Draws a guide's video again, as `rehearse guide --render` does; `follow` tells how it goes. */
+  drawGuide(guide: string): Promise<void>;
+  stopDrawing(): Promise<void>;
   /** Prints a past run's report to `report.pdf` beside it; answers with that name. */
   reportPdf(run: string): Promise<string>;
   devices(): Promise<Devices>;
@@ -222,6 +234,10 @@ export function live(token: string): StudioClient {
     run: (run) => get(`runs/one?${q({ run })}`),
     runFile: async (run, path) => (await ask(`runs/file?${q({ run, path })}`)).blob(),
     show: async (run, path) => void (await send("POST", "show", { run: run ?? undefined, path })),
+    guides: () => get("guides"),
+    lookAt: (guide, flow, workspace) => send("POST", "guides/look", { guide, flow, workspace }),
+    drawGuide: async (guide) => void (await send("POST", "guides/draw", { guide })),
+    stopDrawing: async () => void (await send("DELETE", "guides/draw")),
     reportPdf: async (run) => (await send<{ path: string }>("POST", "runs/pdf", { run })).path,
     devices: () => get("devices"),
     startDevice: async (name, how) =>
