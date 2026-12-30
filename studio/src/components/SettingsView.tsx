@@ -95,9 +95,9 @@ export function SettingsView({ workspace, studio, dark, onRestart, onNewEnvironm
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+    <div className="enter flex min-h-0 flex-1 flex-col gap-2 p-3">
       {workspace.changed && studio.running && (
-        <div className="flex shrink-0 items-center justify-between gap-3 rounded-lg border border-border bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+        <div className="enter-strip flex shrink-0 items-center justify-between gap-3 rounded-lg border border-border bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
           Saved. The running app still goes by the settings it was started with.
           <Button
             size="xs"

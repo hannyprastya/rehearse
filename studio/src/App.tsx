@@ -39,6 +39,8 @@ import { RunControls } from "./components/RunFlows";
 import { Spinner, useElapsed } from "./components/ui/activity";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { Glide } from "./components/ui/glide";
+import { Logo } from "./components/ui/logo";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Input } from "./components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "./components/ui/select";
@@ -46,6 +48,8 @@ import { Separator } from "./components/ui/separator";
 import { SettingsView } from "./components/SettingsView";
 import { Workbench } from "./components/Workbench";
 import { NONCE } from "./lib/nonce";
+import { uncover } from "./lib/theme";
+import { useAim, useBriefly } from "./lib/useAim";
 import { cn } from "./lib/utils";
 import { useStudio } from "./useStudio";
 import { useWorkspace } from "./useWorkspace";
@@ -76,7 +80,7 @@ export function App() {
         </div>
       ) : (
         <div className="flex items-center gap-2 text-muted-foreground">
-          <Spinner className="h-4 w-4 text-indigo-500" />
+          <Logo state="busy" />
           <span>Opening Studio…</span>
         </div>
       )}
@@ -230,22 +234,47 @@ function Desk({ client }: { client: StudioClient }) {
                     ? { key: "thinking", label: "AI thinking", target: view !== "studio" ? "studio" : undefined }
                     : null;
   const elapsed = useElapsed(activity !== null, activity?.key);
+  const aim = useAim(studio);
+
+  // How a run ended, said for a moment by the line under the header and the mark.
+  const { batch, lastRun, runTotal } = studio;
+  const flowRan = useBriefly(lastRun?.status === "stopped" ? null : lastRun, 1800);
+  const flowsRan = useBriefly(batch && !batch.running && batch.run ? batch : null, 1800);
+  const passed = flowRan ? flowRan.status === "passed" : flowsRan?.flows.every((f) => f.status === "passed");
+  const end = activity || passed === undefined ? undefined : passed ? "passed" : "failed";
+  const stepsDone = Object.values(studio.results).filter((r) => r.status !== "running" && r.status !== "failed").length;
+  const done = batch?.running
+    ? batch.total
+      ? batchDone / batch.total
+      : null
+    : runTotal && !studio.starting && !studio.stoppingRun
+      ? stepsDone / runTotal
+      : null;
+  /** How far the last run got, for the line to stay there as it goes. */
+  const reached = useRef(0);
+  if (done !== null) reached.current = done;
+  else if (activity) reached.current = 0;
+  else if (end === "passed") reached.current = 1;
   const studioActive = studio.runInProgress || studio.starting || studio.agentBusy;
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-background text-foreground">
-      {sidebar && (
-        <aside
-          className={cn(
-            "flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
-            view === "runs" ? "w-64" : "w-56",
-          )}
-        >
+      {/* Folded away, not taken out, so that it can slide. */}
+      <aside
+        inert={!sidebar}
+        className={cn(
+          "shrink-0 overflow-hidden bg-sidebar text-sidebar-foreground transition-[width] duration-300 ease-(--ease-out)",
+          !sidebar ? "w-0" : view === "runs" ? "w-64" : "w-56",
+        )}
+      >
+        <div className={cn("flex h-full flex-col border-r border-sidebar-border", view === "runs" ? "w-64" : "w-56")}>
           <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-3.5 text-sm font-semibold">
+            <Logo state={activity ? "busy" : (end ?? "still")} />
             Rehearse Studio
           </div>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2.5">
-            <div className="space-y-0.5">
+            <div className="relative space-y-0.5">
+              <Glide to="[data-on=true]" className="rounded-md bg-sidebar-accent" />
               <Entry on={view === "studio"} onClick={() => setView("studio")}>
                 <Wrench className="h-3.5 w-3.5" /> Flows
                 {studioActive && view !== "studio" && <Spinner className="ml-auto h-3 w-3 text-indigo-500" />}
@@ -285,14 +314,20 @@ function Desk({ client }: { client: StudioClient }) {
                   {taken.length > 6 && (
                     <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a flow" className="mb-1 h-7 text-xs" />
                   )}
-                  <FlowTree paths={listed} plans={studio.plans} find={find} entry={entry} planProblem={planProblem} />
+                  <div className="relative">
+                    <Glide to="[data-on=true]" className="rounded-md bg-sidebar-accent" />
+                    <FlowTree paths={listed} plans={studio.plans} find={find} entry={entry} planProblem={planProblem} />
+                  </div>
                 </div>
                 {sharedListed.length > 0 && (
                   <div className="space-y-0.5">
                     <div className="pl-2 text-xs font-medium text-muted-foreground" title="Steps that flows call with a `flow:` step">
                       Shared steps
                     </div>
-                    <FlowTree paths={sharedListed} plans={[]} find={find} entry={entry} />
+                    <div className="relative">
+                      <Glide to="[data-on=true]" className="rounded-md bg-sidebar-accent" />
+                      <FlowTree paths={sharedListed} plans={[]} find={find} entry={entry} />
+                    </div>
                   </div>
                 )}
               </>
@@ -338,8 +373,8 @@ function Desk({ client }: { client: StudioClient }) {
               )
             )}
           </div>
-        </aside>
-      )}
+        </div>
+      </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="relative flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3">
@@ -386,7 +421,7 @@ function Desk({ client }: { client: StudioClient }) {
                 onClick={() => activity.target && setView(activity.target)}
                 title={activity.target ? `Jump to ${activity.target === "runs" ? "Runs" : "Flows"}` : activity.label}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300",
+                  "enter-pop flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300",
                   activity.target ? "cursor-pointer hover:bg-indigo-500/20" : "cursor-default",
                 )}
               >
@@ -429,6 +464,7 @@ function Desk({ client }: { client: StudioClient }) {
               <>
                 {studio.runInProgress ? (
                   <Button
+                    key="stop"
                     size="sm"
                     variant="destructive"
                     disabled={studio.stoppingRun}
@@ -447,6 +483,7 @@ function Desk({ client }: { client: StudioClient }) {
                   </Button>
                 ) : (
                   <Button
+                    key="run"
                     size="sm"
                     disabled={studio.busy || studio.steps.length === 0 || studio.leftOut !== null || studio.isShared}
                     onClick={() => studio.runTo(studio.steps.length - 1)}
@@ -491,26 +528,33 @@ function Desk({ client }: { client: StudioClient }) {
                 <Separator orientation="vertical" className="mx-1 h-4" />
               </>
             )}
-            <Button variant="ghost" size="icon" onClick={() => setDark((d) => !d)} title={dark ? "Light" : "Dark"}>
+            <Button variant="ghost" size="icon" onClick={(e) => uncover(e.currentTarget, () => setDark(!dark))} title={dark ? "Light" : "Dark"}>
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
           </div>
-          {activity && (
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-indigo-500/15">
+          <div
+            aria-hidden="true"
+            data-on={activity !== null || end !== undefined}
+            data-end={end}
+            className="run-line pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-indigo-500/15"
+          >
+            {activity && done === null ? (
               <div className="activity-indeterminate-bar h-full w-1/3 bg-indigo-500" />
-            </div>
-          )}
+            ) : (
+              <div className="run-line-fill h-full" style={{ transform: `scaleX(${Math.max(reached.current, 0.03)})` }} />
+            )}
+          </div>
         </header>
 
         {!studio.online && (
-          <div role="alert" className="shrink-0 border-b border-border bg-rose-500/10 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-200">
+          <div role="alert" className="enter-strip shrink-0 border-b border-border bg-rose-500/10 px-3.5 py-2 text-xs text-rose-800 dark:text-rose-200">
             Studio's server doesn't answer. If it was stopped, run `rehearse studio` again for a new link. What is not saved is
             still here to copy.
           </div>
         )}
         {/* Only where it matters: flows that share their apps and setup share the app that runs. */}
         {other && view === "studio" && studio.sameSetup === false && (
-          <div className="flex shrink-0 items-center gap-3 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+          <div className="enter-strip flex shrink-0 items-center gap-3 border-b border-border bg-amber-500/10 px-3.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
             <span className="min-w-0">
               The app runs with the setup of {other}, and this flow's differs (its apps, devices, setup or variables).
             </span>
@@ -534,7 +578,7 @@ function Desk({ client }: { client: StudioClient }) {
         ) : view === "runs" ? (
           <HistoryView client={client} studio={studio} history={history} flows={flows} onOpenFlow={openFlow} />
         ) : (
-          <main className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+          <main className="enter flex min-h-0 flex-1 flex-col gap-2 p-3">
             <div className="flex min-h-0 flex-1 gap-2">
               {collapsed.screen && (
                 <Rail label="Screen" onClick={() => expand("screen")}>
@@ -546,6 +590,7 @@ function Desk({ client }: { client: StudioClient }) {
                 <Panel {...pane("screen")} defaultSize={40} minSize={18}>
                   <LiveScreen
                     studio={studio}
+                    aim={aim}
                     hovered={hovered}
                     selected={selected}
                     onHover={setHovered}
@@ -571,6 +616,7 @@ function Desk({ client }: { client: StudioClient }) {
                 <Panel {...pane("workbench")} defaultSize={26} minSize={18}>
                   <Workbench
                     studio={studio}
+                    aimed={aim?.element.ref ?? null}
                     hovered={hovered}
                     selected={selected}
                     onHover={setHovered}
@@ -589,7 +635,7 @@ function Desk({ client }: { client: StudioClient }) {
               <Button
                 variant="outline"
                 onClick={() => expand("editor")}
-                className="h-9 w-full shrink-0 justify-start gap-2 rounded-xl border-border px-3.5 text-xs font-normal text-muted-foreground shadow-none hover:text-foreground"
+                className="enter-pop h-9 w-full shrink-0 justify-start gap-2 rounded-xl border-border px-3.5 text-xs font-normal text-muted-foreground shadow-none hover:text-foreground"
               >
                 <PanelBottomOpen className="h-3.5 w-3.5" /> Flow
               </Button>
@@ -688,13 +734,14 @@ function Entry({
   return (
     <Button
       variant="ghost"
+      data-on={on}
       disabled={disabled}
       onClick={onClick}
       style={depth > 0 ? { paddingLeft: `${0.5 + depth * 0.75}rem` } : undefined}
       className={cn(
-        "h-auto w-full min-w-0 justify-start gap-2 px-2 py-1.5 text-left font-normal disabled:opacity-60",
+        "relative h-auto w-full min-w-0 justify-start gap-2 px-2 py-1.5 text-left font-normal disabled:opacity-60",
         on
-          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground hover:bg-sidebar-accent"
+          ? "font-medium text-sidebar-accent-foreground hover:bg-transparent"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       )}
     >
@@ -709,7 +756,7 @@ function Rail({ label, onClick, children }: { label: string; onClick: () => void
       variant="outline"
       onClick={onClick}
       title={`Show ${label}`}
-      className="h-full w-9 shrink-0 flex-col justify-start gap-3 rounded-xl border-border px-0 py-3 text-muted-foreground shadow-none hover:text-foreground"
+      className="enter-pop h-full w-9 shrink-0 flex-col justify-start gap-3 rounded-xl border-border px-0 py-3 text-muted-foreground shadow-none hover:text-foreground"
     >
       {children}
       <span className="text-xs font-medium [writing-mode:vertical-rl]">{label}</span>
