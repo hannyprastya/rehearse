@@ -446,13 +446,18 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
     sinks.push(Box::new(console::Console::new(a.common.json)));
     let mut bus = Bus::new(sinks);
     let summary = engine.run_flows(&flows, &options, &mut bus).await;
-    for e in bus.finish() {
+    let faults = bus.finish();
+    for e in &faults {
         eprintln!("writing results: {e}");
     }
     if !a.common.json {
         outln!("Results: {}", dir.join("report.html").display());
     }
-    ExitCode::from(summary.exit_code() as u8)
+    // The guide is what a guide run is for: one that could not be written is no success.
+    match summary.exit_code() {
+        0 if guide.is_some() && !faults.is_empty() => ExitCode::from(exit::MACHINE),
+        code => ExitCode::from(code as u8),
+    }
 }
 
 /// `--shards N`: the flows dealt across N attached Android devices, a share

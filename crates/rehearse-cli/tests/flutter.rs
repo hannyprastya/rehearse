@@ -935,3 +935,35 @@ fn web_a_video_guides_pictures_are_finer_and_its_marks_fit_them() {
         assert_eq!(seen == [255, 0, 0], red, "{dx} {dy}: {seen:?}, {rect}");
     }
 }
+
+/// A page's `confirm()` holds it still: no picture can be taken of it, so the last one stands for it,
+/// what the guide blurs covered in it still, though all there is to read then is the dialog.
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_guides_blur_stays_while_the_page_has_a_dialog_open() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the page's guide was not made");
+        return;
+    }
+    let page = r#"<!doctype html><title>asks</title><body style="margin:0">
+        <div data-testid="name" style="position:absolute;left:40px;top:40px;width:300px;height:60px;background:#f00">Ada</div>
+        <button data-testid="ask" aria-label="Ask" style="position:absolute;left:40px;top:200px;width:200px;height:60px"
+          onclick="confirm('Sure?')"></button>"#;
+    let steps = "  - tap: { id: ask }\n    say: Ask.\n  - tap: { id: dialog.ok }\n    say: Say yes.\n";
+    let dir = plain_page(page, &[("ask", steps)]);
+    let yaml = "name: page\nflows: [flows/*.yaml]\nguide: { size: 720p, titleCard: false, endCard: false, pace: 1, blur: [{ id: name }] }\n";
+    std::fs::write(dir.path().join("rehearse.yaml"), yaml).unwrap();
+    let o = rehearse(dir.path(), &["guide", "--platform", "web", "--format", "video", "--locale", "en"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let guide = dir.path().join("guides/ask/en");
+    let first = rehearse_core::picture::Picture::from_png(&std::fs::read(guide.join("01.png")).unwrap()).unwrap();
+    for name in ["01.png", "01-after.png", "02.png", "02-after.png"] {
+        let png = std::fs::read(guide.join(name)).unwrap_or_else(|e| panic!("{name}: {e}: {}", text(&o)));
+        let p = rehearse_core::picture::Picture::from_png(&png).unwrap();
+        assert_eq!(p.width, first.width, "{name} is as fine as the others");
+        let red = p.rgba.chunks(4).filter(|p| p[..3] == [255, 0, 0]).count();
+        assert_eq!(red, 0, "{name}: nothing of the name's box as it was");
+    }
+}

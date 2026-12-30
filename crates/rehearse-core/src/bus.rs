@@ -101,11 +101,19 @@ impl Bus {
             }),
             _ => None,
         };
+        // A look's files are where they are, whatever is in their paths' names.
+        let looks = match &event {
+            Event::GuideStarted { look, .. } => Some(look.clone()),
+            _ => None,
+        };
         let Ok(mut value) = serde_json::to_value(&event) else { return event };
         self.mask_value(&mut value);
         let Ok(mut masked) = serde_json::from_value::<Event>(value) else { return event };
         if let (Event::Artifact { artifact, .. }, Some(b)) = (&mut masked, bytes) {
             artifact.bytes = b;
+        }
+        if let (Event::GuideStarted { look, .. }, Some(l)) = (&mut masked, looks) {
+            *look = l;
         }
         masked
     }

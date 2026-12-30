@@ -7,7 +7,7 @@
 //! The storyboard is a file people and other pages read: fields are added to
 //! `rehearse-storyboard/1`, and not taken away.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rehearse_ports::events::GuideLook;
 use rehearse_protocol::Rect;
@@ -283,7 +283,7 @@ impl Storyboard {
             let name = format!("{name}.{}", from.extension().and_then(|e| e.to_str()).unwrap_or("png"));
             let to = dir.join(&name);
             if !same_file(from, &to) {
-                std::fs::copy(from, &to).map_err(|e| missing(from, &e))?;
+                copy_file(from, &to)?;
             }
             Ok(name)
         };
@@ -306,7 +306,7 @@ impl Storyboard {
                     )));
                 }
                 if !same_file(own, &dir.join(OWN_STYLE)) {
-                    copy_folder(own, &dir.join(OWN_STYLE))?;
+                    copy_folder(own, &dir.join(OWN_STYLE), &mut Vec::new())?;
                 }
                 if own.join("style.css").is_file() {
                     // Linked, not inlined: the fonts and pictures it names are beside it.
@@ -454,17 +454,37 @@ fn missing(file: &Path, e: &std::io::Error) -> std::io::Error {
     std::io::Error::new(e.kind(), format!("guide: {}: {e}", file.display()))
 }
 
-/// A folder's files put in another, over those of the same names.
-fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+/// A file's bytes put in another, and not its permissions: a read-only one's copy is written again.
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::write(to, std::fs::read(from).map_err(|e| missing(from, &e))?)
+}
+
+/// A folder's files put in another, over those of the same names, a link's as what it leads to.
+/// `within` are the folders this one is in, for a link may lead back to one of them.
+fn copy_folder(from: &Path, to: &Path, within: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let real = from.canonicalize().map_err(|e| missing(from, &e))?;
+    if within.contains(&real) {
+        return Ok(());
+    }
     std::fs::create_dir_all(to)?;
+    if to.canonicalize()?.starts_with(&real) {
+        return Err(std::io::Error::other(format!(
+            "guide: the style's folder {} has the guide itself in it, and would be copied into itself",
+            from.display()
+        )));
+    }
+    within.push(real);
     for e in std::fs::read_dir(from).map_err(|e| missing(from, &e))?.flatten() {
-        let (kind, at) = (e.file_type()?, to.join(e.file_name()));
+        let at = to.join(e.file_name());
+        // A link that leads nowhere is no file of the style's.
+        let Ok(kind) = std::fs::metadata(e.path()) else { continue };
         if kind.is_dir() {
-            copy_folder(&e.path(), &at)?;
+            copy_folder(&e.path(), &at, within)?;
         } else if kind.is_file() {
-            std::fs::copy(e.path(), at)?;
+            copy_file(&e.path(), &at)?;
         }
     }
+    within.pop();
     Ok(())
 }
 
@@ -475,15 +495,34 @@ pub(crate) fn esc(s: &str) -> String {
 /// The little Markdown a step's words use: `**bold**`.
 pub(crate) fn inline(s: &str) -> String {
     let mut out = String::new();
-    // A secret's mask is no Markdown: dots, as a person would see it.
-    let e = esc(s).replace("***", "•••");
+    let e = esc(s);
     let mut rest = e.as_str();
     let mut bold = false;
-    while let Some(i) = rest.find("**") {
+    while let Some(i) = rest.find('*') {
         out.push_str(&rest[..i]);
-        out.push_str(if bold { "</strong>" } else { "<strong>" });
-        bold = !bold;
-        rest = &rest[i + 2..];
+        rest = &rest[i..];
+        let stars = rest.len() - rest.trim_start_matches('*').len();
+        rest = &rest[stars..];
+        // A secret's mask is three, and no Markdown: dots, as a person would see it. Those over are
+        // the bold's around it, which starts before the mask or, once it has started, ends after it.
+        let (masks, marks) = match (stars, stars % 3) {
+            (1, _) => {
+                out.push('*');
+                continue;
+            }
+            (_, 0) => (stars / 3, 0),
+            (_, 1) => (stars / 3 - 1, 2),
+            _ => (stars / 3, 1),
+        };
+        let masks = "•••".repeat(masks);
+        match (marks, bold) {
+            (0, _) => out.push_str(&masks),
+            (1, true) => out.push_str(&format!("{masks}</strong>")),
+            (1, false) => out.push_str(&format!("<strong>{masks}")),
+            (_, true) => out.push_str(&format!("</strong>{masks}<strong>")),
+            (_, false) => out.push_str(&format!("<strong>{masks}</strong>")),
+        }
+        bold ^= marks == 1;
     }
     out.push_str(rest);
     if bold {
@@ -659,6 +698,10 @@ mod tests {
     #[test]
     fn a_secrets_mask_is_not_taken_for_bold() {
         assert_eq!(inline("Enter ***, then **Pay**."), "Enter •••, then <strong>Pay</strong>.");
+        assert_eq!(inline("Enter *******."), "Enter <strong>•••</strong>.", "a bold secret");
+        assert_eq!(inline("**PIN *****, ***** now**"), "<strong>PIN •••</strong>, <strong>••• now</strong>");
+        assert_eq!(inline("****** 2 * 3 ****"), "•••••• 2 * 3 <strong></strong>");
+        assert_eq!(plain(&inline("Enter *******.")), "Enter •••.");
     }
 
     #[test]
@@ -713,6 +756,50 @@ mod tests {
         assert_eq!(Storyboard::read(&out).unwrap().steps, b.steps);
         std::fs::remove_dir_all(&own).unwrap();
         assert!(b.write(&out).unwrap_err().to_string().contains("has no style.css"));
+    }
+
+    #[test]
+    fn a_looks_files_are_copied_whatever_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("acme");
+        std::fs::create_dir_all(own.join("img")).unwrap();
+        std::fs::create_dir_all(own.join("out")).unwrap();
+        std::fs::write(own.join("style.css"), "a").unwrap();
+        std::fs::write(own.join("img/a.png"), "a").unwrap();
+        std::fs::write(dir.path().join("logo.png"), "a").unwrap();
+        let read_only = |yes: bool| {
+            for f in [own.join("style.css"), dir.path().join("logo.png")] {
+                let mut p = std::fs::metadata(&f).unwrap().permissions();
+                p.set_readonly(yes);
+                std::fs::set_permissions(f, p).unwrap();
+            }
+        };
+        let mut b = board(vec![scene("Tap it.")], serde_json::json!({ "style": "acme", "logo": "logo.png" }));
+        b.set_look(b.look.clone().from_folder(dir.path()));
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        // Read-only: written, and written over the time after.
+        read_only(true);
+        b.write(&out).unwrap();
+        b.write(&out).unwrap();
+        read_only(false);
+        // A guide in its own style's folder: said, not copied into itself without end.
+        let e = b.write(&own.join("out")).unwrap_err().to_string();
+        assert!(e.contains("has the guide itself in it"), "{e}");
+        assert!(!own.join("out/style/out").exists());
+        // Links: what they lead to, but for one that leads back.
+        #[cfg(unix)]
+        {
+            std::fs::rename(own.join("style.css"), dir.path().join("shared.css")).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("shared.css"), own.join("style.css")).unwrap();
+            std::os::unix::fs::symlink(&own, own.join("img/back")).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("gone"), own.join("gone.css")).unwrap();
+            let out = dir.path().join("linked");
+            std::fs::create_dir_all(&out).unwrap();
+            b.write(&out).unwrap();
+            assert_eq!(std::fs::read_to_string(out.join("style/style.css")).unwrap(), "a");
+            assert!(out.join("style/img/a.png").is_file() && !out.join("style/img/back").exists());
+        }
     }
 
     #[test]

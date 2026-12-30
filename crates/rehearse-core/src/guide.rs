@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rehearse_flow::steps::{Direction, System};
 use rehearse_flow::{Say, Selector, Speak, Step, StepKind};
@@ -25,6 +26,9 @@ const MARGIN: f64 = 220.0;
 /// With a video, how many pixels a picture's longer side should have: enough to be shown close up.
 const FINE: f64 = 2560.0;
 
+/// How long what a picture must cover may move before there is no picture of it.
+const STILL_IN: Duration = Duration::from_secs(3);
+
 /// What a guide run keeps from step to step.
 #[derive(Debug, Default)]
 pub struct State {
@@ -34,7 +38,15 @@ pub struct State {
     blur: Vec<Blur>,
     /// Each app's last picture as it was, with what was covered in it: while a dialog is open, a
     /// tree may not have what is behind it, which is still seen through its shade.
-    last: HashMap<String, (Picture, Vec<Hidden>)>,
+    last: HashMap<String, Last>,
+}
+
+#[derive(Debug)]
+struct Last {
+    picture: Picture,
+    /// Its pixels for each of the screen's.
+    scale: f64,
+    hidden: Vec<Hidden>,
 }
 
 /// A step whose after-picture is still to take: where it acts, and the screen before it.
@@ -45,6 +57,9 @@ pub struct Before {
     shown: Shown,
     /// The step's own blur.
     blur: Vec<Blur>,
+    /// What the guide is to say of the step, and its picture, while something the step blurs is on
+    /// none of its pictures yet: one that may show it uncovered goes nowhere.
+    held: Option<(Vec<u8>, Box<Event>)>,
 }
 
 /// A `blur:` selector, and whether it has covered anything yet.
@@ -55,10 +70,8 @@ struct Blur {
 }
 
 /// An element a picture must not show.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Hidden {
-    /// Its id, else its words: the same one in the next tree.
-    name: String,
     /// In the picture's pixels.
     at: Rect,
     how: Cover,
@@ -155,7 +168,7 @@ impl FlowRun<'_> {
         let Some(opts) = self.opts.guide else { return Ok(()) };
         let app = if needs_app(&step.kind) { Some(self.app_name(step)?) } else { None };
         // What the step before blurred for itself alone.
-        self.guide.last.values_mut().for_each(|(_, hidden)| hidden.retain(|h| h.how != Cover::StepBlur));
+        self.guide.last.values_mut().for_each(|l| l.hidden.retain(|h| h.how != Cover::StepBlur));
         if step.say.is_none() && !(opts.all_steps && made_words(step, "", "").is_some()) {
             // Not in the guide; but it may open a dialog over what the next picture must not show.
             if let Some(app) = app.filter(|_| self.guide_hides()) {
@@ -185,13 +198,17 @@ impl FlowRun<'_> {
                 }
             }
         }
-        let shown = found.as_ref().map(element_words).unwrap_or_default();
-        let words = self.guide_words(step, app.as_deref(), &shown)?;
-        let typed = match &step.kind {
-            StepKind::SetText(a) => Some(self.resolve(&a.to)?),
-            StepKind::Type(a) => Some(self.resolve(&a.text)?),
-            _ => None,
-        };
+        let mut blur: Vec<Blur> = show.blur.into_iter().map(|of| Blur { of, covered: false }).collect();
+        let mut shown = found.as_ref().map(element_words).unwrap_or_default();
+        let mut typed = self.guide_typed(step)?;
+        if let Some(app) = &app {
+            if self.guide_blurs(app, found.as_ref(), &blur).await? {
+                // What its picture doesn't show, its words don't say.
+                shown = found.as_ref().and_then(element_role).unwrap_or_default();
+                typed = typed.map(|_| "***".into());
+            }
+        }
+        let words = self.guide_words(step, app.as_deref(), &shown, typed.as_deref().unwrap_or_default())?;
 
         let points =
             [("callout", show.callout.is_some()), ("dim", show.dim), ("zoom", show.zoom.is_some_and(|z| z > 1.0))];
@@ -216,35 +233,29 @@ impl FlowRun<'_> {
             Some(Speak::Nothing) => Some(String::new()),
             Some(Speak::Words(say)) => Some(self.guide_say("show: speak", say, app.as_deref(), &shown)?),
         };
-        let mut blur: Vec<Blur> = show.blur.into_iter().map(|of| Blur { of, covered: false }).collect();
 
-        let mut picture = None;
+        let mut taken = None;
         let mut note = None;
-        let mut scale = 1.0;
         if app.is_none() {
             all_covered(&blur)?;
         }
         if let Some(app) = &app {
             // For a video the screen as it is: the animation draws its own highlight.
             let marks = if opts.video { None } else { found.as_ref() };
-            let taken = match self.guide_picture(app, &mut blur).await {
+            let marked = match self.guide_picture(app, &mut blur).await {
                 Ok(shown) => Self::guide_marked(shown, marks, opts.crop && !opts.video),
                 Err(e) => Err(e),
             };
-            match taken {
+            match marked {
                 Ok((png, shown)) => {
                     // For a video, the screen after may be the one that has it.
                     if !opts.video {
                         all_covered(&blur)?;
                     }
-                    picture = Some(self.guide_artifact(path, "", png));
-                    scale = shown.scale;
                     if shown.blank {
                         note = Some("The system keeps this screen out of pictures, so it shows black here.".into());
                     }
-                    if opts.video {
-                        self.guide.after = Some(Before { app: app.clone(), path: path.to_vec(), shown, blur });
-                    }
+                    taken = Some((app.clone(), png, shown));
                 }
                 // A selector that can't be looked for is the flow's to put right, not a picture gone wrong.
                 Err(e) if matches!(e.code, ErrorCode::BadFlow | ErrorCode::ScriptError) => return Err(e),
@@ -253,29 +264,65 @@ impl FlowRun<'_> {
         }
         let several = self.flow.all_apps().len() > 1;
         let on = app.clone().filter(|a| several && !is_system(a));
-        self.bus.emit(Event::GuideStep {
+        let scale = taken.as_ref().map_or(1.0, |(_, _, shown)| shown.scale);
+        let told = Event::GuideStep {
             flow: self.index,
             step: path.to_vec(),
             app: on,
             words,
-            picture,
+            picture: None,
             note,
             rect: found.as_ref().map(|e| scaled(e.rect, scale)),
             verb: step.kind.verb().to_string(),
-            typed,
+            typed: typed.filter(|_| matches!(step.kind, StepKind::SetText(_) | StepKind::Type(_))),
             show: showing,
-        });
+        };
+        let Some((app, png, shown)) = taken else {
+            self.guide_tell(path, None, told);
+            return Ok(());
+        };
+        let held = if all_covered(&blur).is_ok() {
+            self.guide_tell(path, Some(png), told);
+            None
+        } else {
+            Some((png, Box::new(told)))
+        };
+        if opts.video {
+            self.guide.after = Some(Before { app, path: path.to_vec(), shown, blur, held });
+        }
         Ok(())
+    }
+
+    /// Tells the guide of a step, with its picture when it has one.
+    fn guide_tell(&mut self, path: &[usize], png: Option<Vec<u8>>, mut step: Event) {
+        let named = png.map(|png| self.guide_artifact(path, "", png));
+        if let Event::GuideStep { picture, rect, .. } = &mut step {
+            // A place in a picture there is none of is no place.
+            *rect = rect.filter(|_| named.is_some());
+            *picture = named;
+        }
+        self.bus.emit(step);
     }
 
     /// For a video, the screen once the step has acted: the new screen the
     /// animation fades to. Only after a step the guide pictured before.
-    /// Fails when neither picture had what the step's `blur` names.
-    pub(crate) async fn guide_after(&mut self, path: &[usize]) -> Result<(), Failure> {
+    /// Fails when neither picture had what the step's `blur` names. A step that did not act has no
+    /// screen after, and what it blurs may still be on the one before.
+    pub(crate) async fn guide_after(&mut self, path: &[usize], acted: bool) -> Result<(), Failure> {
         let Some(mut before) = self.guide.after.take().filter(|b| b.path == path) else { return Ok(()) };
-        let _ = self.settle(&before.app, std::time::Duration::from_secs(3)).await;
+        if !acted {
+            if let Some((_, step)) = before.held {
+                self.guide_tell(path, None, *step);
+            }
+            return Ok(());
+        }
+        let _ = self.settle(&before.app, Duration::from_secs(3)).await;
         let shown = self.guide_picture(&before.app, &mut before.blur).await;
-        all_covered(&before.blur)?;
+        let covered = all_covered(&before.blur);
+        if let Some((png, step)) = before.held {
+            self.guide_tell(path, covered.is_ok().then_some(png), *step);
+        }
+        covered?;
         let Ok(shown) = shown else { return Ok(()) };
         let new_screen = before.shown.left_for(&shown);
         let area = compare(&before.shown.picture, &shown.picture).ok().and_then(|d| d.area);
@@ -299,24 +346,51 @@ impl FlowRun<'_> {
 
     /// The step's words: its `say:` (in the guide's language, `${label}` the
     /// element's words), else words made from the step.
-    fn guide_words(&mut self, step: &Step, app: Option<&str>, shown: &str) -> Result<String, Failure> {
-        if let Some(say) = &step.say {
-            return self.guide_say("say", say, app, shown);
+    fn guide_words(&mut self, step: &Step, app: Option<&str>, shown: &str, typed: &str) -> Result<String, Failure> {
+        match &step.say {
+            Some(say) => self.guide_say("say", say, app, shown),
+            None => Ok(made_words(step, shown, typed).unwrap_or_default()),
         }
-        let typed = match &step.kind {
-            StepKind::SetText(a) => self.resolve(&a.to)?,
-            StepKind::Type(a) => self.resolve(&a.text)?,
+    }
+
+    /// What a step types, or the names of the files it chooses.
+    fn guide_typed(&mut self, step: &Step) -> Result<Option<String>, Failure> {
+        Ok(match &step.kind {
+            StepKind::SetText(a) => Some(self.resolve(&a.to)?),
+            StepKind::Type(a) => Some(self.resolve(&a.text)?),
             StepKind::ChooseFile(a) => {
                 let mut names = Vec::new();
                 for f in &a.files {
                     let f = self.resolve(f)?;
                     names.push(f.rsplit('/').next().unwrap_or(&f).to_string());
                 }
-                names.join(", ")
+                Some(names.join(", "))
             }
-            _ => String::new(),
+            _ => None,
+        })
+    }
+
+    /// Whether a `blur` covers the element a step touches (with none, the field it types in), or some
+    /// of the words it has: a row's may be made of those in it.
+    async fn guide_blurs(&mut self, app: &str, el: Option<&Element>, step: &[Blur]) -> Result<bool, Failure> {
+        if self.guide.blur.is_empty() && step.is_empty() {
+            return Ok(false);
+        }
+        let tree = self.guide_tree(app, true).await?;
+        let Some(el) = el.or_else(|| tree.elements.iter().find(|e| e.states.focused == Some(true))) else {
+            return Ok(false);
         };
-        Ok(made_words(step, shown, &typed).unwrap_or_default())
+        let hidden = self.guide_hidden(app, &tree, &mut step.to_vec(), 1.0)?;
+        let under = |e: &Element| hidden.iter().any(|h| h.how != Cover::Secret && encloses(h.at, e.rect));
+        let words = |e: &Element| [e.label.clone(), e.value.clone()].into_iter().flatten().collect::<Vec<_>>();
+        let theirs = words(el);
+        Ok(under(el)
+            || tree
+                .elements
+                .iter()
+                .filter(|e| under(e) && meet(el.rect, e.rect))
+                .flat_map(words)
+                .any(|w| !w.trim().is_empty() && theirs.iter().any(|t| t.contains(w.trim()))))
     }
 
     /// Words a step's `key` gives, in the guide's language, `${label}` the element's own.
@@ -358,10 +432,33 @@ impl FlowRun<'_> {
         let video = self.opts.guide.is_some_and(|g| g.video);
         let hides = self.guide_hides() || !blur.is_empty();
         // What is on the screen now: the tree a step last read may be from before it acted.
-        let tree = match self.guide_tree(app, video || hides).await {
+        let mut tree = match self.guide_tree(app, video || hides).await {
             // With no tree there is no telling what to cover, so there is no picture either.
             Err(e) if hides => return Err(e),
             tree => tree.unwrap_or_default(),
+        };
+        let d = self.driver(app)?;
+        let screen = d.hello().screen;
+        let finer = (FINE / screen.width.max(screen.height).max(1.0)).round().clamp(1.0, 3.0);
+        let until = tokio::time::Instant::now() + STILL_IN;
+        let (shot, mut hidden) = loop {
+            let shot = self.call(app, CALL_LIMIT * 2, d.screenshot_at(if video { finer } else { 1.0 })).await?;
+            if !hides {
+                break (shot, Vec::new());
+            }
+            // What is to be covered may be moving, and be pictured where no tree has it: only where it
+            // was the same before the picture and after it is it known to be there in it.
+            let since = self.guide_tree(app, true).await?;
+            let hidden = self.guide_hidden(app, &tree, blur, shot.scale)?;
+            let still = hidden == self.guide_hidden(app, &since, blur, shot.scale)?;
+            tree = since;
+            if still {
+                break (shot, hidden);
+            }
+            if tokio::time::Instant::now() >= until {
+                return Err(not_pictured("what it is to cover kept moving".into()));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         };
         let holds = tree
             .elements
@@ -369,29 +466,22 @@ impl FlowRun<'_> {
             .filter(|e| !e.hidden)
             .filter_map(|e| e.id.clone().or_else(|| e.label.clone()))
             .collect();
-        let d = self.driver(app)?;
-        let screen = d.hello().screen;
-        let finer = (FINE / screen.width.max(screen.height).max(1.0)).round().clamp(1.0, 3.0);
-        let shot = self.call(app, CALL_LIMIT * 2, d.screenshot_at(if video { finer } else { 1.0 })).await?;
         let mut picture = Picture::from_png(&shot.png).map_err(not_pictured)?;
         let blank = picture.is_blank();
         if hides {
-            // What came to the screen, or moved, while the picture was taken is in one of the two trees.
-            let since = self.guide_tree(app, true).await?;
-            let mut hidden = self.guide_hidden(app, &tree, blur, shot.scale)?;
-            for h in self.guide_hidden(app, &since, blur, shot.scale)? {
-                if !hidden.iter().any(|x| x.at == h.at && x.how == h.how) {
-                    hidden.push(h);
+            // What the last picture had covered and still shows, the tree saying nothing of it: a page
+            // behind a dialog. By how it looks, for the dialog may have an element of the same name.
+            if let Some(last) = self.guide.last.get(app) {
+                for h in &last.hidden {
+                    let at = scaled(h.at, shot.scale / last.scale);
+                    let known = hidden.iter().any(|x| x.how == h.how && encloses(x.at, at));
+                    if !known && remains(&last.picture, &picture, h.at) {
+                        hidden.push(Hidden { at, how: h.how });
+                    }
                 }
             }
-            if let Some((last, before)) = self.guide.last.get(app) {
-                let gone = |h: &&Hidden| {
-                    let named = |e: &Element| name_of(e) == h.name;
-                    !since.elements.iter().any(|e| !e.hidden && named(e)) && remains(last, &picture, h.at)
-                };
-                hidden.extend(before.iter().filter(gone).cloned());
-            }
-            self.guide.last.insert(app.to_string(), (picture.clone(), hidden.clone()));
+            let last = Last { picture: picture.clone(), scale: shot.scale, hidden: hidden.clone() };
+            self.guide.last.insert(app.to_string(), last);
             for h in hidden.iter().filter(|h| h.how != Cover::Secret) {
                 picture.blur(h.at, shot.scale);
             }
@@ -410,13 +500,11 @@ impl FlowRun<'_> {
     fn guide_hidden(&mut self, app: &str, tree: &Tree, step: &mut [Blur], scale: f64) -> Result<Vec<Hidden>, Failure> {
         let secrets = self.bus.secrets();
         let shows = |e: &&Element| {
-            let text = [e.label.as_deref(), e.value.as_deref()];
+            let text = [e.label.as_deref(), e.value.as_deref(), e.hint.as_deref()];
             text.iter().flatten().any(|t| secrets.iter().any(|s| t.contains(s.as_str())))
         };
-        let covered =
-            |e: &Element, how: Cover, at: Rect| Hidden { name: name_of(e).to_string(), at: scaled(at, scale), how };
-        let mut out: Vec<Hidden> =
-            tree.elements.iter().filter(shows).map(|e| covered(e, Cover::Secret, e.rect)).collect();
+        let covered = |how: Cover, at: Rect| Hidden { at: scaled(at, scale), how };
+        let mut out: Vec<Hidden> = tree.elements.iter().filter(shows).map(|e| covered(Cover::Secret, e.rect)).collect();
         let (texts, locale) = self.match_cx(app);
         let cx = MatchCx { texts: texts.as_ref(), locale: locale.as_deref() };
         let mut whole = self.guide.blur.clone();
@@ -430,7 +518,7 @@ impl FlowRun<'_> {
                     // A little more than the element: words may reach past its edges.
                     let r = e.rect;
                     let at = Rect { x: r.x - 2.0, y: r.y - 2.0, width: r.width + 4.0, height: r.height + 4.0 };
-                    out.push(covered(e, how, at));
+                    out.push(covered(how, at));
                 }
             }
         }
@@ -451,9 +539,17 @@ impl FlowRun<'_> {
     }
 }
 
-/// What tells an element from the others, from one tree to the next.
-fn name_of(e: &Element) -> &str {
-    [&e.id, &e.label, &e.value].into_iter().flatten().next().map_or("", String::as_str)
+/// Whether `inner` is within `outer`, but for a hair.
+fn encloses(outer: Rect, inner: Rect) -> bool {
+    inner.x >= outer.x - 1.0
+        && inner.y >= outer.y - 1.0
+        && inner.x + inner.width <= outer.x + outer.width + 1.0
+        && inner.y + inner.height <= outer.y + outer.height + 1.0
+}
+
+/// Whether two rectangles have a part in common.
+fn meet(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
 /// A step's `blur` that names nothing on its pictures would leave in what it was written to cover.
@@ -492,8 +588,13 @@ fn element_words(e: &Element) -> String {
         .filter(|l| !l.trim().is_empty())
         .or_else(|| e.value.clone().filter(|v| !v.trim().is_empty()))
         .map(|w| w.lines().collect::<Vec<_>>().join(" "))
-        .or_else(|| e.role.clone().map(|r| format!("the {r}")))
+        .or_else(|| element_role(e))
         .unwrap_or_default()
+}
+
+/// What an element is, for one with no words to say.
+fn element_role(e: &Element) -> Option<String> {
+    e.role.as_ref().map(|r| format!("the {r}"))
 }
 
 /// Words for a step with no `say:`, for `--all-steps`: none for a check or a

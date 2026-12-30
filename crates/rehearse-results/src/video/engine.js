@@ -172,12 +172,13 @@
     const at = sy + y + (cy - sy) * in_, over = Math.max(0, (dh * Z - ah) / 2);
     return { x, y, z: in_, X: ax - ax * Z, Y: ay - ay * Z + clamp((ay - at) * Z, -over, over), Z, lean: clamp(.5 - (z - 1), 0, .5) };
   };
-  const box = (r) => ({ x: sx + r.x * scale, y: sy + r.y * scale, w: r.width * scale, h: r.height * scale });
+  // A picture fills the screen, however fine it is: a place in one is told by its own size.
+  const sizeOf = (s) => s.size || [iw, ih];
+  const box = (r, [w, h]) => ({ x: sx + r.x * sw / w, y: sy + r.y * sh / h, w: r.width * sw / w, h: r.height * sh / h });
   // Where a box of the wide view is in this one, on the device's layer.
   const seen = (b, v) => ({ x: sx + (b.x - sx) * v.z + v.x, y: sy + (b.y - sy) * v.z + v.y, w: b.w * v.z, h: b.h * v.z });
   // A picture is shown at most a little past its own pixels: closer than that is only blur.
-  const closest = Math.max(1, Math.min(ZOOM, 1.25 / scale));
-  const near = (b, share) => clamp(Math.min(share * sw / b.w, share * sh / b.h), GROWS, Math.max(GROWS, closest));
+  const near = (b, share, [w]) => clamp(Math.min(share * sw / b.w, share * sh / b.h), GROWS, Math.max(GROWS, Math.min(ZOOM, 1.25 * w / sw)));
   const sees = (v, b) => {
     const e = seen(b, v);
     return e.x >= sx - 1 && e.y >= sy - 1 && e.x + e.w <= sx + sw + 1 && e.y + e.h <= sy + sh + 1;
@@ -211,11 +212,11 @@
     s.swap = s.change == null ? null : s.start + s.change;
     let to = wide;
     if (s.rect) {
-      const b = s.box = box(s.rect);
+      const b = s.box = box(s.rect, sizeOf(s));
       // An element larger than the screen (a list) is pointed at where it shows.
       const l = clamp(b.x, sx, sx + sw), r = clamp(b.x + b.w, sx, sx + sw), t = clamp(b.y, sy, sy + sh), u = clamp(b.y + b.h, sy, sy + sh);
       s.point = [(l + r) / 2, (t + u) / 2];
-      const z = s.zoom == null ? near(b, .4) : s.zoom;
+      const z = s.zoom == null ? near(b, .4, sizeOf(s)) : s.zoom;
       if (z > 1.1) to = look(s.point[0], s.point[1], z);
       s.from = last;
       last = s.point;
@@ -225,8 +226,8 @@
     if (s.newScreen) go(s.swap, wide, MOVE);
     else if (s.area) {
       // What the step changed is the point of it: out as far as shows it, if it doesn't.
-      const b = box(s.area);
-      if (!sees(viewAt(s.until), b)) go(s.swap, look(b.x + b.w / 2, b.y + b.h / 2, near(b, .8)), MOVE);
+      const b = box(s.area, sizeOf(s));
+      if (!sees(viewAt(s.until), b)) go(s.swap, look(b.x + b.w / 2, b.y + b.h / 2, near(b, .8, sizeOf(s))), MOVE);
     }
   }
 

@@ -666,6 +666,17 @@ fn what_a_video_lacks_is_said_before_the_app_is_started() {
     assert!(!ws.path().join("rehearse-results").exists(), "nothing ran");
 }
 
+/// A guide run whose guide can't be written is no success, though its flow passed.
+#[test]
+fn a_guide_that_cannot_be_written_fails_its_run() {
+    let ws = Ws::new("screenshots: none\n");
+    ws.flow("sign-in", "", SPOKEN_SIGN_IN);
+    std::fs::write(ws.path().join("guides"), "a file, where the guides' folder is to be").unwrap();
+    let o = ws.rehearse(&["guide", "--locale", "en"]);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    assert!(text(&o).contains("writing results: "), "{}", text(&o));
+}
+
 /// A second of silence, as a WAV.
 fn silence() -> Vec<u8> {
     let mut out = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
@@ -761,4 +772,52 @@ fn a_video_with_a_voice_and_drawn_again_without_the_app() {
     let o = ws.rehearse(&["guide", "--render", "guides", "--style", "promo", "--no-voice"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(!dir.join("guide.m4a").exists());
+}
+
+/// Pictures of one guide may be of unlike fineness (a page with a map in it, one behind a dialog):
+/// what a step touches is marked where it is on the screen all the same.
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_videos_marks_are_right_in_pictures_of_any_fineness() {
+    use rehearse_core::picture::Picture;
+    use rehearse_results::Storyboard;
+    let Some(browser) = rehearse_platform_desktop::web::find_browser() else { return };
+    // A screen of 800 by 500 with a button at (600, 400), in one picture's pixels or two for each of its own.
+    let picture = |fine: u32| {
+        let rgba = (0..500 * fine).flat_map(|y| {
+            (0..800 * fine).flat_map(move |x| {
+                let on = (600..700).contains(&(x / fine)) && (400..440).contains(&(y / fine));
+                if on { [20, 90, 200, 255] } else { [250, 250, 250, 255] }
+            })
+        });
+        Picture { width: 800 * fine, height: 500 * fine, rgba: rgba.collect() }.to_png().unwrap()
+    };
+    let mut shown = Vec::new();
+    for second in [2u32, 1] {
+        let dir = tempfile::tempdir().unwrap();
+        let step = |n: u32, fine: u32| {
+            std::fs::write(dir.path().join(format!("0{n}.png")), picture(fine)).unwrap();
+            let f = f64::from(fine);
+            serde_json::json!({
+                "n": n, "words": "Tap it.", "text": "Tap it.", "before": format!("0{n}.png"), "size": [800 * fine, 500 * fine],
+                "rect": { "x": 600.0 * f, "y": 400.0 * f, "width": 100.0 * f, "height": 40.0 * f },
+                "verb": "tap", "taps": true, "zoom": 1.0,
+            })
+        };
+        let empty = serde_json::to_value(Storyboard::default()).unwrap();
+        let mut board = empty.as_object().unwrap().clone();
+        board.insert("steps".into(), serde_json::json!([step(1, 2), step(2, second)]));
+        let mut board: Storyboard = serde_json::from_value(board.into()).unwrap();
+        board.set_look(serde_json::from_value(serde_json::json!({ "size": "720p", "pace": 2.0 })).unwrap());
+        board.write(dir.path()).unwrap();
+        let r = rehearse_video::Render { width: board.width, height: board.height, fps: 30, seconds: board.total };
+        let press = board.steps[1].start + board.steps[1].act;
+        let page = dir.path().join("guide.html");
+        shown.push(rehearse_video::frames_at(&browser, &page, r, &[press - 0.1, press + 0.1]).await.unwrap());
+    }
+    for (a, b) in shown[0].iter().zip(&shown[1]) {
+        let off =
+            a.chunks(3).zip(b.chunks(3)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 40)).count();
+        assert!(off < 400, "{off} pixels of the step's frame are elsewhere with a coarser picture");
+    }
 }

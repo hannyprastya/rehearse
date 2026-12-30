@@ -251,12 +251,8 @@ impl FlowRun<'_> {
 
         // A video guide's step: the screen once it has acted.
         let mut result = result;
-        if result.is_ok() {
-            if let Err(f) = self.guide_after(&path).await {
-                result = Err(f);
-            }
-        } else {
-            self.guide.after = None;
+        if let Err(f) = self.guide_after(&path, result.is_ok()).await {
+            result = Err(f);
         }
         let logs = self.report_events(Some(&path));
         self.step_logs.extend(logs);

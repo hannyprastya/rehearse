@@ -415,6 +415,8 @@ pub(crate) struct BrowserDriver {
     dialog: Arc<watch::Sender<Option<Dialog>>>,
     /// The page's last picture: what a picture taken while a dialog is open shows.
     last_shot: Mutex<Option<Vec<u8>>>,
+    /// The same, drawn finer than the screen, when that is the later of the two.
+    last_fine: Mutex<Option<Shot>>,
     /// The address the app was opened at: what a link is relative to before a page has loaded.
     home: Mutex<Option<String>>,
 }
@@ -617,6 +619,7 @@ impl BrowserDriver {
             places: tokio::sync::Mutex::default(),
             dialog,
             last_shot: Mutex::default(),
+            last_fine: Mutex::default(),
             home: Mutex::default(),
         })
     }
@@ -1399,14 +1402,23 @@ impl Driver for BrowserDriver {
             .decode(data)
             .map_err(|e| DriverError::new(ErrorCode::Internal, format!("the page's picture: {e}")))?;
         *lock(&self.last_shot) = Some(png.clone());
+        *lock(&self.last_fine) = None;
         Ok(png)
     }
 
     /// The page drawn again at a finer scale, not its picture enlarged.
     async fn screenshot_at(&self, scale: f64) -> Result<Shot, DriverError> {
         let plain = |png| Shot { png, scale: 1.0 };
-        if scale <= 1.0 || self.open_dialog().is_some() {
+        if scale <= 1.0 {
             return self.screenshot().await.map(plain);
+        }
+        if self.open_dialog().is_some() {
+            // As it was last pictured, and as finely: what a guide covered in it is found in it again.
+            let last = lock(&self.last_fine).clone();
+            return match last {
+                Some(shot) => Ok(shot),
+                None => self.screenshot().await.map(plain),
+            };
         }
         // The part of the page in view, in its own coordinates: a page may be scrolled.
         let view = "(v => [v.pageLeft, v.pageTop, v.width, v.height, devicePixelRatio])(window.visualViewport)";
@@ -1424,7 +1436,11 @@ impl Driver for BrowserDriver {
         // How much finer it came out is read from it: a browser may round, or not do it at all.
         let wide = png.as_ref().and_then(|p| Some(u32::from_be_bytes(p.get(16..20)?.try_into().ok()?)));
         match (png, wide) {
-            (Some(png), Some(w)) if width * ratio > 0.0 => Ok(Shot { png, scale: f64::from(w) / (width * ratio) }),
+            (Some(png), Some(w)) if width * ratio > 0.0 => {
+                let shot = Shot { png, scale: f64::from(w) / (width * ratio) };
+                *lock(&self.last_fine) = Some(shot.clone());
+                Ok(shot)
+            }
             _ => self.screenshot().await.map(plain),
         }
     }

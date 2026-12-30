@@ -277,7 +277,7 @@ pub fn shaded(light: &Picture, dark: &Picture) -> bool {
 /// open menu, or through the shade of a dialog, which may lie over the rest of it.
 pub fn remains(old: &Picture, now: &Picture, rect: Rect) -> bool {
     if (old.width, old.height) != (now.width, now.height) {
-        return false;
+        return resembles(old, now, rect);
     }
     let Ok(part) = old.crop(rect) else { return false };
     let ground = part.background();
@@ -321,6 +321,57 @@ pub fn remains(old: &Picture, now: &Picture, rect: Rect) -> bool {
         }
     }
     still > 0 && still * 5 >= pieces
+}
+
+/// As [`remains`] where one picture is finer than the other, so that no pixel is another's: whether
+/// light and dark go in `now` as they do in `old`'s rectangle, somewhere in it, whatever the shade.
+/// Told from a few pixels at a time, it takes words much like the old ones for them, too.
+fn resembles(old: &Picture, now: &Picture, rect: Rect) -> bool {
+    let by = f64::from(now.width) / f64::from(old.width.max(1));
+    if (f64::from(old.height) * by - f64::from(now.height)).abs() > 2.0 * by.max(1.0) {
+        return false; // A screen of another shape.
+    }
+    // Three pixels in the coarser of the two.
+    let cell = 3.0 * (1.0 / by).max(1.0);
+    let light = |p: &Picture, x: f64, y: f64, side: f64| {
+        let (x0, y0, x1, y1) = p.bounds(Rect { x: x.round(), y: y.round(), width: side.round(), height: side.round() });
+        let mut sum = 0.0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = ((y * p.width + x) * 4) as usize;
+                sum += p.rgba[i..i + 3].iter().map(|c| f64::from(*c)).sum::<f64>();
+            }
+        }
+        sum / f64::from(((x1 - x0) * (y1 - y0)).max(1))
+    };
+    let (x0, y0, x1, y1) = old.bounds(rect);
+    let (across, down) = ((f64::from(x1 - x0) / cell) as u32, (f64::from(y1 - y0) / cell) as u32);
+    let cells: Vec<Vec<(f64, f64)>> = (0..down.max(1))
+        .map(|j| {
+            let at = |i: u32| (f64::from(x0) + f64::from(i) * cell, f64::from(y0) + f64::from(j) * cell);
+            (0..across.max(1))
+                .map(at)
+                .map(|(x, y)| (light(old, x, y, cell), light(now, x * by, y * by, cell * by)))
+                .collect()
+        })
+        .collect();
+    // A piece at a time, for something may lie over the rest.
+    cells.chunks(8).any(|rows| {
+        (0..across.max(1) as usize).step_by(12).any(|i| {
+            let piece: Vec<(f64, f64)> = rows.iter().flat_map(|r| r.iter().skip(i).take(12)).copied().collect();
+            goes_with(&piece)
+        })
+    })
+}
+
+/// Whether the second of each pair is high where the first is, and low where it is low.
+fn goes_with(pairs: &[(f64, f64)]) -> bool {
+    let n = pairs.len().max(1) as f64;
+    let (a, b) = pairs.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+    let of = |f: &dyn Fn(f64, f64) -> f64| pairs.iter().map(|(x, y)| f(x - a, y - b)).sum::<f64>() / n;
+    let (old, now) = (of(&|x, _| x * x), of(&|_, y| y * y));
+    // Nothing shown in one of them is nothing alike.
+    old > 9.0 && now > 9.0 && of(&|x, y| x * y) > 0.6 * (old * now).sqrt()
 }
 
 #[cfg(test)]

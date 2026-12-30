@@ -88,19 +88,28 @@ impl Looks {
             }
             let ours = ws.guide.as_ref().map(rehearse_flow::GuideSpec::look).unwrap_or_default();
             let look = spec.look().over(&ours).from_folder(base);
-            looks.check(&look, base).map_err(|e| format!("{}: {e}", f.file))?;
+            looks.check(&look, base, root).map_err(|e| format!("{}: {e}", f.file))?;
             looks.by_flow.insert(f.file.clone(), look);
         }
         Ok(looks)
     }
 
     /// That what a look names is there.
-    fn check(&mut self, look: &GuideLook, base: &Path) -> Result<(), String> {
+    fn check(&mut self, look: &GuideLook, base: &Path, root: &Path) -> Result<(), String> {
         if let Some(own) = look.own_style().map(Path::new) {
             if !own.join("style.css").is_file() && !own.join("page.html").is_file() {
                 let ours = GuideLook::STYLES.join(", ");
                 return Err(format!(
                     "guide: the style {} is none of Rehearse's ({ours}), nor a folder with a style.css",
+                    own.display()
+                ));
+            }
+            // It is copied beside each guide: with the guides in it, into itself.
+            let whole = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+            if whole(root).starts_with(whole(own)) {
+                return Err(format!(
+                    "guide: the guides' folder {} is in the style's folder {}: keep one out of the other",
+                    root.display(),
                     own.display()
                 ));
             }
@@ -212,19 +221,10 @@ pub enum Drawn {
 /// music. Where the sound fails, all is left as it was: a video asked for with
 /// a voice is not made without one.
 pub async fn draw(dir: &Path, looks: &Looks, say: Say<'_>) -> Drawn {
-    let Some(browser) = rehearse_platform_desktop::web::find_browser() else {
-        let page = dir.join("guide.html");
-        say(
-            format!(
-                "no Chrome, Edge or Chromium here to render the video: {} plays in a browser as it is",
-                page.display()
-            ),
-            true,
-        );
-        return Drawn::PageAlone;
-    };
-    match drawn(&browser, dir, looks, say).await {
-        Ok(files) => Drawn::Video(files),
+    let browser = rehearse_platform_desktop::web::find_browser();
+    match drawn(browser.as_deref(), dir, looks, say).await {
+        Ok(Some(files)) => Drawn::Video(files),
+        Ok(None) => Drawn::PageAlone,
         Err(e) => {
             say(format!("no video: {e}"), true);
             Drawn::Failed
@@ -232,11 +232,30 @@ pub async fn draw(dir: &Path, looks: &Looks, say: Say<'_>) -> Drawn {
     }
 }
 
-async fn drawn(browser: &Path, dir: &Path, looks: &Looks, say: Say<'_>) -> Result<Vec<PathBuf>, String> {
+/// The files made; none where there is no browser to make them with, and only the page is drawn.
+async fn drawn(
+    browser: Option<&Path>,
+    dir: &Path,
+    looks: &Looks,
+    say: Say<'_>,
+) -> Result<Option<Vec<PathBuf>>, String> {
     let mut board = Storyboard::read(dir)?;
-    if let Some(look) = looks.by_flow.get(&board.file) {
-        board.set_look(look.clone());
+    match looks.by_flow.get(&board.file) {
+        Some(look) => board.set_look(look.clone()),
+        // A secret in its file's name, which is masked in all that is written of a run.
+        None => return Err(format!("{}: how its flow, {}, looks is not known", dir.display(), board.file)),
     }
+    let Some(browser) = browser else {
+        board.write(dir).map_err(|e| e.to_string())?;
+        say(
+            format!(
+                "no Chrome, Edge or Chromium here to render the video: {} plays in a browser as it is",
+                dir.join("guide.html").display()
+            ),
+            true,
+        );
+        return Ok(None);
+    };
     let mut speech = Vec::new();
     let mut seconds = Vec::new();
     if let Some(spec) = board.look.voice.as_ref().and_then(OrOff::on) {
@@ -301,7 +320,7 @@ async fn drawn(browser: &Path, dir: &Path, looks: &Looks, say: Say<'_>) -> Resul
         false,
     );
     files.push(out);
-    Ok(files)
+    Ok(Some(files))
 }
 
 /// The sound's file, beside a guide's page.
@@ -418,6 +437,8 @@ mod tests {
         std::fs::create_dir_all(base.join("styles/acme")).unwrap();
         std::fs::write(base.join("styles/acme/style.css"), "").unwrap();
         std::fs::write(base.join("bed.mp3"), "").unwrap();
+        std::fs::create_dir_all(base.join("guides")).unwrap();
+        std::fs::write(base.join("guides/style.css"), "").unwrap();
         let of = |guide: &str, asked: &Asked| {
             let yaml = format!("name: X\napp: {{ windows: app.exe }}\nguide: {guide}\nsteps:\n  - tap: {{ id: a }}\n");
             let flow = rehearse_flow::Flow::from_yaml(&yaml).unwrap();
@@ -432,6 +453,7 @@ mod tests {
             ("{ logo: gone.png }", "is not there"),
             ("{ background: gone.jpg }", "guide: its background, "),
             ("{ style: acme }", "is none of Rehearse's (guide, promo), nor a folder with a style.css"),
+            ("{ style: guides }", "is in the style's folder"),
             (
                 "{ voice: { voice: abc, keyEnv: REHEARSE_TEST_NO_SUCH_KEY } }",
                 "needs a key in REHEARSE_TEST_NO_SUCH_KEY",

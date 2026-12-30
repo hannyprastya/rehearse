@@ -175,8 +175,9 @@ pub enum Event {
         intro: Option<String>,
         /// The language it is written in: the run's `--locale`, else the app's.
         locale: String,
-        /// How its video looks: the flow's `guide:`, over the workspace's.
-        #[serde(default)]
+        /// How its video looks: the flow's `guide:`, over the workspace's. For the guide's writer
+        /// alone, as it names files of this machine by their whole paths.
+        #[serde(skip)]
         look: Box<GuideLook>,
     },
     /// A step of the guide: its words, and its picture (an artifact of kind
