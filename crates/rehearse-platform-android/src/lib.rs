@@ -104,11 +104,13 @@ pub struct Adb {
     device_back: Duration,
     /// The devices waited for in vain, until one answers: the next command on it is asked once.
     gone: Arc<Mutex<BTreeSet<String>>>,
+    /// How often each device's connection dropped and came back.
+    drops: Arc<Mutex<BTreeMap<String, u64>>>,
 }
 
 impl Adb {
     pub fn new(program: PathBuf) -> Self {
-        Self { program, device_back: DEVICE_BACK, gone: Arc::default() }
+        Self { program, device_back: DEVICE_BACK, gone: Arc::default(), drops: Arc::default() }
     }
 
     /// Where the program is.
@@ -167,7 +169,9 @@ impl Adb {
                 .map_err(|e| DeviceError(format!("can't run {}: {e}", self.program.display())))?;
             if out.status.success() {
                 if let Some(s) = serial {
-                    lock(&self.gone).remove(s);
+                    if lock(&self.gone).remove(s) || dropped.is_some() {
+                        self.dropped(s);
+                    }
                 }
                 return Ok((out.stdout, out.stderr));
             }
@@ -185,6 +189,11 @@ impl Adb {
                 _ => return Err(DeviceError(format!("`adb {}` failed: {}", args.join(" "), text.trim()))),
             }
         }
+    }
+
+    /// Counts a drop of a device's connection.
+    fn dropped(&self, serial: &str) {
+        *lock(&self.drops).entry(serial.to_string()).or_default() += 1;
     }
 
     /// The serials of the devices ready to use.
@@ -745,6 +754,10 @@ impl Device for AndroidDevice {
         Some(&self.serial)
     }
 
+    fn drops(&self) -> u64 {
+        lock(&self.adb.drops).get(&self.serial).copied().unwrap_or_default()
+    }
+
     fn chosen_by(&self) -> Option<&str> {
         Some(CHOSEN)
     }
@@ -1298,6 +1311,18 @@ struct AndroidRunning {
     stopped: Mutex<bool>,
 }
 
+impl AndroidRunning {
+    /// Counts a drop of the device's connection that no command met: the app's log, which `adb`
+    /// follows as long as the app runs, ends with the connection. Asked once the device has answered.
+    fn note_a_drop(&self) {
+        let mut log = lock(&self.logcat);
+        if log.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(Some(_)))) {
+            *log = None;
+            self.device.adb.dropped(&self.device.serial);
+        }
+    }
+}
+
 #[async_trait]
 impl Running for AndroidRunning {
     fn pid(&self) -> Option<u32> {
@@ -1308,7 +1333,16 @@ impl Running for AndroidRunning {
         if *lock(&self.stopped) {
             return Some("stopped".into());
         }
-        match self.device.pid_of(&self.package, self.user).await {
+        let mut now = self.device.pid_of(&self.package, self.user).await;
+        if now.is_err() {
+            // The question itself may have been cut off with the device's connection: asked again,
+            // it waits for that to come back.
+            now = self.device.pid_of(&self.package, self.user).await;
+        }
+        if now.is_ok() {
+            self.note_a_drop();
+        }
+        match now {
             Ok(Some(p)) if p == self.pid => None,
             Ok(Some(p)) => Some(format!("its process {} ended, and another ({p}) took its place", self.pid)),
             Ok(None) => Some(format!("its process {} ended", self.pid)),
@@ -1329,6 +1363,9 @@ impl Running for AndroidRunning {
             .shell(&format!("am force-stop --user {} {}", self.user, shell_quote(&self.package)))
             .await
             .map(|_| ());
+        if result.is_ok() {
+            self.note_a_drop();
+        }
         let _ = self.device.adb(&["reverse", "--remove", &format!("tcp:{}", self.port)]).await;
         for (name, value) in &self.animations {
             let line = restore_setting(name, value);
@@ -1465,8 +1502,13 @@ mod tests {
     async fn a_command_is_asked_again_while_the_devices_connection_comes_back() {
         let dir = tempfile::tempdir().unwrap();
         let adb = Adb::new(flaky_adb(dir.path(), 3, "adb.exe: device offline"));
+        let device = AndroidDevice::new(adb.clone(), "emulator-5554".into());
+        assert_eq!(device.drops(), 0);
         assert!(adb.run(Some("emulator-5554"), &["shell", "id"]).await.is_ok(), "the fourth try answers");
         assert_eq!(tries(dir.path()), 4);
+        assert_eq!(device.drops(), 1, "counted once, however often it was asked");
+        assert!(adb.run(Some("emulator-5554"), &["shell", "id"]).await.is_ok());
+        assert_eq!(device.drops(), 1, "and not again while it answers");
     }
 
     #[cfg(windows)]

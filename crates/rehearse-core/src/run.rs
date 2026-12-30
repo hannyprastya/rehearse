@@ -103,6 +103,8 @@ pub(crate) struct FlowRun<'r> {
     pub signed_in: BTreeMap<String, crate::steps::http::Auth>,
     /// What is in front on each device, by the device's name.
     pub front: BTreeMap<String, Front>,
+    /// How often its devices' connections had dropped before it began.
+    pub drops_before: u64,
 }
 
 /// What is in front on a device: the person, and for each person the app they see when they are.
@@ -145,6 +147,29 @@ fn status_of(f: &Failure) -> FlowStatus {
     }
 }
 
+/// How a try of a flow ended.
+pub(crate) struct Ended {
+    pub status: FlowStatus,
+    /// Its device's connection dropped while it ran, and that is why it failed.
+    pub cut_off: bool,
+}
+
+/// Said of a failure that came as the device's connection dropped.
+const DROPPED: &str = "the connection to the device dropped while the flow ran";
+
+/// Whether a lost connection can be why: the app or its device was not reached. What a flow found
+/// on a screen it did see, or in a file, is no matter of the connection.
+fn is_unreached(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::AppCrashed
+            | ErrorCode::AppHung
+            | ErrorCode::NotConnected
+            | ErrorCode::SetupFailed
+            | ErrorCode::Internal
+    )
+}
+
 pub(crate) async fn run_flow(
     engine: &Engine,
     opts: &RunOptions,
@@ -152,7 +177,7 @@ pub(crate) async fn run_flow(
     index: usize,
     source: &FlowSource,
     attempt: u32,
-) -> FlowStatus {
+) -> Ended {
     let started = Instant::now();
     let flow = &source.flow;
     bus.emit(Event::FlowStarted {
@@ -178,7 +203,7 @@ pub(crate) async fn run_flow(
         },
         None => run.prepare(&source.file).await,
     };
-    let (status, failure) = match prepared {
+    let (status, mut failure) = match prepared {
         Err(f) => (FlowStatus::Error, Some(f)),
         Ok(()) => {
             run.guide_start();
@@ -200,13 +225,15 @@ pub(crate) async fn run_flow(
         }
     };
     run.finish().await;
+    // Asked again now that the apps are stopped: a drop may show only in the commands that did it.
+    let cut_off = failure.as_mut().is_some_and(|f| run.say_if_cut_off(f));
     run.bus.emit(Event::FlowFinished {
         flow: index,
         status,
         duration_ms: started.elapsed().as_millis() as u64,
         failure,
     });
-    status
+    Ended { status, cut_off }
 }
 
 impl<'r> FlowRun<'r> {
@@ -256,6 +283,7 @@ impl<'r> FlowRun<'r> {
             http: None,
             signed_in: BTreeMap::new(),
             front: BTreeMap::new(),
+            drops_before: 0,
         }
     }
 }
@@ -267,6 +295,7 @@ impl FlowRun<'_> {
         self.set_variables(file)?;
         self.resolve_apps()?;
         let placement = self.place()?;
+        self.drops_before = placement.distinct().iter().map(|d| d.drops()).sum();
         // The flow's own device: its first app's, which `${rehearse.platform}` names.
         let first = self.flow.all_apps().into_keys().next().unwrap_or_default();
         let device = placement
@@ -290,6 +319,16 @@ impl FlowRun<'_> {
             self.start_video().await;
         }
         Ok(())
+    }
+
+    /// Whether the flow failed for its device's connection, which dropped while it ran; the failure then says so.
+    pub(crate) fn say_if_cut_off(&self, f: &mut Failure) -> bool {
+        let drops: u64 = self.placement.iter().flat_map(Placement::distinct).map(|d| d.drops()).sum();
+        let cut_off = is_unreached(f.code) && drops > self.drops_before;
+        if cut_off && !f.message.contains(DROPPED) {
+            f.message.push_str(&format!("; {DROPPED}"));
+        }
+        cut_off
     }
 
     /// Readies each device as the flow's `devices:` says: its screen lock.

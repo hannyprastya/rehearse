@@ -219,6 +219,12 @@ pub trait Device: Send + Sync + fmt::Debug {
         Ok(())
     }
 
+    /// How often this device's connection to this machine has dropped so far, those that came back
+    /// included: an app reached through it is lost each time. A desktop's never does.
+    fn drops(&self) -> u64 {
+        0
+    }
+
     /// Opens a link on the device, for the app (or the system) to handle: a deep link into the app.
     /// `running` is that app, None when a step ended it.
     async fn open_link(&self, _app: &AppSpec, _running: Option<&dyn Running>, _link: &str) -> Result<(), DeviceError> {
