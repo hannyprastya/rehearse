@@ -55,6 +55,25 @@ fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
+/// That each of `n` flows passed, and how many of them ran twice: no test here gives `retries:`, so
+/// one does only when its device's connection dropped, as a CI emulator's does now and then (#156).
+fn all_passed(o: &Output, n: usize) -> usize {
+    let said = text(o);
+    let again = said.matches("passed on try 2: flaky").count();
+    let flaky = if again > 0 { format!(" ({again} flaky)") } else { String::new() };
+    assert!(said.contains(&format!("{n} passed{flaky}, 0 failed")), "{said}");
+    if again > 0 {
+        eprintln!("note: {again} of {n} flows ran again, the device's connection having dropped:\n{said}");
+    }
+    again
+}
+
+/// A flow's folder in the results: its second try's, when it ran again.
+fn last_try(run_dir: &Path, slug: &str) -> PathBuf {
+    let second = run_dir.join(format!("{slug}-try2"));
+    if second.is_dir() { second } else { run_dir.join(slug) }
+}
+
 fn only_run(output: &Path) -> PathBuf {
     let mut runs: Vec<PathBuf> = std::fs::read_dir(output).unwrap().map(|e| e.unwrap().path()).collect();
     assert_eq!(runs.len(), 1);
@@ -334,7 +353,7 @@ fn android_the_systems_own_screens_are_answered() {
         &["test", "--platform", "android", "flows/android", "--output", out.path().to_str().unwrap()],
     );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("10 passed, 0 failed"), "{}", text(&o));
+    all_passed(&o, 10);
 
     let run_dir = only_run(out.path());
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
@@ -357,13 +376,13 @@ fn android_the_systems_own_screens_are_answered() {
         assert!(!holds_text(&body, "2580"), "the device's PIN is in {f}");
     }
     // Evidence: the flow's video, and a picture cut to one element.
-    let evidence = run_dir.join("08-a-video-a-picture-of-one-element-and-a-p");
+    let evidence = last_try(&run_dir, "08-a-video-a-picture-of-one-element-and-a-p");
     let video = std::fs::read(evidence.join("video.mp4")).unwrap();
     assert_eq!(&video[4..8], b"ftyp", "an MP4");
     assert!(evidence.join("screenshots/pin-field.png").is_file());
     // The picture of a system step is the device's whole screen.
-    let png =
-        std::fs::read(run_dir.join("01-the-app-asks-for-the-camera-and-the-pers/screenshots/dialog.png")).unwrap();
+    let camera = last_try(&run_dir, "01-the-app-asks-for-the-camera-and-the-pers");
+    let png = std::fs::read(camera.join("screenshots/dialog.png")).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     // The device is as it was: no screen lock, the network on.
     assert!(on_device("locksettings verify 2>&1").contains("verified successfully"), "the run's PIN was taken off");
@@ -429,7 +448,7 @@ fn android_a_web_view_in_split_screen_is_joined_where_it_is() {
     // It was in split screen: the app's last picture, with the page in it, is shorter than the screen.
     let screen: f64 =
         on_device("wm size").rsplit('x').next().and_then(|h| h.trim().parse().ok()).expect("the screen's height");
-    let steps = only_run(out.path()).join("01-a-web-view-in-split-screen/steps");
+    let steps = last_try(&only_run(out.path()), "01-a-web-view-in-split-screen").join("steps");
     let last = std::fs::read_dir(&steps).unwrap().map(|e| e.unwrap().path()).max().unwrap();
     let png = std::fs::read(&last).unwrap();
     let height = f64::from(u32::from_be_bytes(png[20..24].try_into().unwrap()));
@@ -575,7 +594,7 @@ fn the_example_flows_pass_on(platform: &str) {
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(&example(), &["test", "--platform", platform, "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("6 passed, 0 failed"), "{}", text(&o));
+    let again = all_passed(&o, 6);
 
     let run_dir = only_run(out.path());
     let run: serde_json::Value = serde_json::from_slice(&std::fs::read(run_dir.join("run.json")).unwrap()).unwrap();
@@ -586,7 +605,7 @@ fn the_example_flows_pass_on(platform: &str) {
     // What the app printed sits beside the step it came during, once.
     let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
     let signed_in = events.lines().filter(|l| l.contains("\"message\":\"signed in\"")).count();
-    assert_eq!(signed_in, 6, "one per flow, not echoed from the console too");
+    assert!((6..=6 + again).contains(&signed_in), "one per try, not echoed from the console too: {signed_in}");
 
     // Offline cut the app's real HTTP off, and online gave it back.
     assert!(events.contains("sync failed: offline"), "the app's request failed while offline");
@@ -598,7 +617,7 @@ fn the_example_flows_pass_on(platform: &str) {
     assert!(error.is_some_and(|l| l.contains("main.dart")), "the error and its stack: {error:?}");
 
     // A screenshot of what the app drew, at the screen's size.
-    let png = std::fs::read(run_dir.join("01-sign-in/screenshots/home.png")).unwrap();
+    let png = std::fs::read(last_try(&run_dir, "01-sign-in").join("screenshots/home.png")).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
     let height = u32::from_be_bytes(png[20..24].try_into().unwrap());

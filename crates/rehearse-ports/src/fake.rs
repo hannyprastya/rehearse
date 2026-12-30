@@ -2,7 +2,7 @@
 //! contract app: a small app that every driver's tests can stand up.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -636,6 +636,8 @@ pub struct FakeDevice {
     prints: Vec<String>,
     /// Why none of its apps starts, when a test says.
     fails: Option<String>,
+    /// How often its connection dropped, as a test counts it.
+    drops: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for FakeDevice {
@@ -669,7 +671,14 @@ impl FakeDevice {
             launched: Default::default(),
             prints: Vec::new(),
             fails: None,
+            drops: Default::default(),
         }
+    }
+
+    /// Its connection drops whenever a test adds to `drops`.
+    pub fn dropping(mut self, drops: Arc<AtomicU64>) -> Self {
+        self.drops = drops;
+        self
     }
 
     /// Makes each app it launches print these lines as it starts.
@@ -830,6 +839,10 @@ impl Device for FakeDevice {
 
     async fn close_left_alerts(&self) {
         lock(&self.log).push("close alerts".into());
+    }
+
+    fn drops(&self) -> u64 {
+        self.drops.load(Ordering::SeqCst)
     }
 
     fn starts_from_links(&self) -> bool {

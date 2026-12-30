@@ -2,6 +2,7 @@
 //! The engine against fakes: every verb, every way a flow can end.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -2556,6 +2557,71 @@ async fn a_real_fault_fails_every_try_and_a_guide_runs_once() {
     // Nothing passes by default: a flow runs once.
     let c = run(&r, &flow("  - tap: { id: nowhere }\n"), &options()).await;
     assert_eq!(attempts(&c), [1]);
+}
+
+/// A device whose connection drops at its first `drops` launches, taking the app's with it when `cut`.
+fn rig_dropping(drops: u64, cut: bool) -> Rig {
+    let hub = FakeHub::new();
+    let (dropped, count) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let device = Arc::new(
+        FakeDevice::new("windows", hub.clone(), {
+            let dropped = dropped.clone();
+            move |_| {
+                let d = FakeDriver::new(ContractApp::new());
+                if count.fetch_add(1, Ordering::SeqCst) < drops {
+                    dropped.fetch_add(1, Ordering::SeqCst);
+                    d.set_faults(Faults { crashed: cut, ..Default::default() });
+                }
+                Some(d)
+            }
+        })
+        .dropping(dropped),
+    );
+    Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers: Default::default() }
+}
+
+#[tokio::test]
+async fn a_flow_cut_off_by_its_devices_connection_runs_again_once() {
+    // With no `retries:` at all.
+    let c = run(&rig_dropping(1, true), &flow(SIGN_IN), &options()).await;
+    assert_eq!(attempts(&c), [1, 2]);
+    assert_eq!(c.flow_status(), [FlowStatus::Crashed, FlowStatus::Passed]);
+    assert!(matches!(c.events().last(), Some(Event::RunFinished { passed: 1, failed: 0, flaky: 1, .. })));
+    let why = c.failure_message();
+    assert!(why.contains("the connection to the device dropped"), "{why}");
+
+    let c = run(&rig_dropping(9, true), &flow(SIGN_IN), &options()).await;
+    assert_eq!(attempts(&c), [1, 2], "once, though it dropped again");
+    assert_eq!(c.flow_status(), [FlowStatus::Crashed, FlowStatus::Crashed]);
+
+    // It takes none of the tries that `retries:` gives.
+    let c = run(&rig_dropping(1, true), &flow("  - tap: { id: nowhere }\n"), &retrying(1)).await;
+    assert_eq!(attempts(&c), [1, 2, 3]);
+    assert_eq!(c.flow_status(), [FlowStatus::Crashed, FlowStatus::Failed, FlowStatus::Failed]);
+
+    let mut guide = options();
+    guide.guide = Some(rehearse_core::GuideOptions::default());
+    let c = run(&rig_dropping(1, true), &flow(SIGN_IN), &guide).await;
+    assert_eq!(attempts(&c), [1], "a guide is written from one run");
+}
+
+#[tokio::test]
+async fn a_flow_that_failed_of_itself_does_not_run_again() {
+    // The connection dropped and came back, and the app was reached all along: what the flow found is so.
+    let c = run(&rig_dropping(1, false), &flow("  - tap: { id: nowhere }\n"), &options()).await;
+    assert_eq!(attempts(&c), [1]);
+    assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+
+    // An app that crashed, its device's connection whole.
+    let r = rig_with(|_| {
+        let d = FakeDriver::new(ContractApp::new());
+        d.set_faults(Faults { crashed: true, ..Default::default() });
+        Some(d)
+    });
+    let c = run(&r, &flow(SIGN_IN), &options()).await;
+    assert_eq!(attempts(&c), [1]);
+    assert_eq!(c.flow_status(), [FlowStatus::Crashed]);
+    assert!(!c.failure_message().contains("dropped"));
 }
 
 /// The contract app with its elements replaced under the runner: each of the next `times` actions

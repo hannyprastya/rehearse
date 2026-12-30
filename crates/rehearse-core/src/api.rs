@@ -145,7 +145,8 @@ impl Engine {
         });
         let mut summary = RunSummary::default();
         // A guide is written once, from a flow's one run.
-        let tries = if options.guide.is_some() { 1 } else { options.workspace.retries.saturating_add(1) };
+        let once = options.guide.is_some();
+        let tries = if once { 1 } else { options.workspace.retries.saturating_add(1) };
         for (i, source) in flows.iter().enumerate() {
             if options.cancelled() {
                 break;
@@ -153,8 +154,16 @@ impl Engine {
             // A flow that failed runs again from a fresh start, as `retries:` allows: one that
             // passes then is flaky, and a real fault fails every time.
             let mut attempt = 1;
+            // One that lost its device's connection says nothing of the app: once, it runs again
+            // whatever `retries:` allows, and takes none of its tries.
+            let (mut tries, mut cut_off_before) = (tries, once);
             let status = loop {
-                let status = crate::run::run_flow(self, options, bus, i + 1, source, attempt).await;
+                let ended = crate::run::run_flow(self, options, bus, i + 1, source, attempt).await;
+                if ended.cut_off && !cut_off_before {
+                    cut_off_before = true;
+                    tries = tries.saturating_add(1);
+                }
+                let status = ended.status;
                 if status == FlowStatus::Passed || attempt >= tries || options.cancelled() {
                     break status;
                 }

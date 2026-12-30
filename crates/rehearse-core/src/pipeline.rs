@@ -261,6 +261,7 @@ impl FlowRun<'_> {
         // An app that stopped answering: the system may say so too (Android's
         // "isn't responding" dialog), and the failure names it.
         if let Err(f) = &mut result {
+            self.say_if_cut_off(f);
             if f.code == ErrorCode::AppHung {
                 let devices = self.placement.as_ref().map(crate::run::Placement::distinct).unwrap_or_default();
                 for d in devices {
