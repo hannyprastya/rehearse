@@ -42,6 +42,7 @@
   if ((light(word('--accent', '')) ?? 0) > .5) set('--on-accent', '#14161c');
   if (L.background) {
     stage.classList.add('own-background');
+    if (!L.background.startsWith('#')) stage.classList.add('own-picture');
     stage.style.background = L.background.startsWith('#') ? L.background : `center / cover url("${L.background}")`;
   }
   const MOVE = number('--move', .72), ZOOM = number('--zoom', 2), SPRING = number('--spring', 0),

@@ -24,6 +24,12 @@ body { display: flex; align-items: center; justify-content: center; }
 #backdrop, .card { position: absolute; inset: 0; }
 #backdrop i { position: absolute; display: block; border-radius: 50%; }
 #stage.own-background #backdrop { display: none; }
+/* Over a picture, words that have no card stand on a cloud of the style's own --bg. */
+#stage.own-picture { --veil: color-mix(in srgb, var(--bg) 88%, transparent); }
+:where(.own-picture) #title { background: linear-gradient(90deg, var(--veil) 36%, transparent 60%); }
+:where(.own-picture.tall) #title { background: linear-gradient(180deg, var(--veil) 26%, transparent 46%); }
+:where(.own-picture) #end { background: radial-gradient(closest-side, var(--veil) 30%, transparent); }
+:where(.own-picture.cap-side) #caption::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--u) * -4); background: var(--veil); border-radius: calc(var(--u) * 6); filter: blur(calc(var(--u) * 2.5)); }
 /* The device. No will-change: a layer kept from another size is a blurred one. */
 #camera, #tilt, #world { position: absolute; inset: 0; transform-origin: 0 0; }
 #device { position: absolute; box-sizing: border-box; }

@@ -596,7 +596,7 @@ All of this keeps from accidents, not from someone who means to: who can edit th
 | Command | Does |
 | --- | --- |
 | `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--environment` (`-e`), `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--retries n` (a flow that failed runs again, up to n more times; see Retries), `--plan name` (one of the workspace's `plans:`, in place of paths), `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
-| `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video`, `--guides <folder>` |
+| `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video|pdf`, `--guides <folder>`; for a video, `--style`, `--no-voice`, and `--render <folder>`, which draws a finished one again without its app |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, and every plan, without running them, and says the line of what is wrong. A step that no build of its app can do (`back` in a flow with only an `ios` build) is refused, unless it is `optional` or a `${…}` condition says when it runs; `--plan name` checks one plan and its flows |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
@@ -729,7 +729,7 @@ steps:
 
 - **Which steps.** Those with `say:`, and no others: setup, checks and waits stay out. `--all-steps` takes every step that touches an app, with words made from the step ("Tap **Sign in**.", in English).
 - **Words.** `say:` is Markdown, with `${…}` resolved and `${label}` standing for the touched element's words as the app showed them. Several languages: `say:` per language (`say: { en: Enter your PIN., de: Geben Sie Ihre PIN ein. }`), or a key from the app's translation files (`say: { t: guide.enterPin }`). A secret is masked in the words.
-- **Pictures.** Taken once the step has found its element and before it acts, so the picture shows what the reader is about to touch, ringed in red. A scroll rings the area it scrolls, when it names one, and never what it scrolls until, which is not there before it has scrolled. `--crop` cuts each to the area around the element. An element whose text holds a secret is covered. A screen the system keeps out of pictures (Android's lock screen) comes out black, and the guide says so under it.
+- **Pictures.** Taken once the step has found its element and before it acts, so the picture shows what the reader is about to touch, ringed in red. A scroll rings the area it scrolls, when it names one, and never what it scrolls until, which is not there before it has scrolled. `--crop` cuts each to the area around the element. An element whose text holds a secret is covered, and stays covered while it shows through the shade of a dialog over it. `blur:` hides more (see below). A screen the system keeps out of pictures (Android's lock screen) comes out black, and the guide says so under it.
 - **Several people.** A step on another app says whose it is ("On **manager**:"); `system:` steps are pictured from the device.
 - **Languages and platforms.** `--locale de-DE` sets the app's own language on Android 13 and later (`cmd locale set-app-locales`, put back at the end) and on iOS (for that start alone); on a desktop, `${rehearse.locale}` is there for the app's `args:`. With no `--locale`, the guide is in the language the app reports. `--platform` and the rest are `rehearse test`'s. With `t:` selectors and `say: { t: … }`, one flow makes the guide in every language the app has.
 - **What it writes.** `guides/<flow>/<locale>/index.md` (`--guides` names another folder) and its pictures, `01.png` on, in order; files an earlier, longer guide left there go, so a guide checked into a docs folder changes only where the screens did. `--format html` writes one page per flow; `--format pdf` writes it and prints it to `index.pdf` beside it, in Chrome or Edge, a step and its picture kept on one page. A guide run is a run: results go to `rehearse-results/`, a flow that fails writes no guide, and the exit code is `rehearse test`'s.
@@ -738,21 +738,93 @@ steps:
 
 `rehearse guide --format video` writes the same guide as an animation: an MP4 to share, and a page that plays it with controls. It is composed from the guide run, not recorded from the screen, so it is clean (no loading, no stutter), the same on every platform, and the same video for the same screens.
 
-- **What it shows.** A title card, then each step: the screen in a frame, the camera easing towards the element, a pointer gliding to it, a press and a ripple, the element outlined with a soft glow, the step's words in a caption card (with what it types, typed out; a secret as dots), then the screen after the step fading in; then an end card. A guide run for video keeps each step's screen as it is (the animation marks the element), and takes another once the step has acted.
-- **What it writes.** Beside the pictures, `guide.html` (the page: it plays in a browser, with play, pause, step by step and a scrubber, and keys), `storyboard.json` (every scene and its timing), and `guide.mp4` (H.264, at the look's size, 30 frames a second).
-- **How the MP4 is made.** Inside Rehearse, with nothing to install: the page draws itself as a function of time, and each frame is drawn and taken in this machine's Chrome or Edge (headless, several pages at once), then encoded with OpenH264 and written into the MP4. With no Chrome or Edge, the page is still written, and the run says so. The page is also a HyperFrames composition, for anyone who wants that tool's other formats. H.264 is a patented format: Cisco pays its licence only for its own builds of OpenH264, so Rehearse's own copy matters to a company that sells or widely redistributes Rehearse; for internal use it doesn't.
-- **How it looks.** Chosen in a flow's `guide:`, else the workspace's `guide:`:
+- **What it shows.** A title card, then each step: the screen in a frame, the camera going from one element to the next, a pointer, a press and a ripple, the element outlined, the step's words in a caption (with what it types, typed out; a secret as dots), then the screen after the step; then an end card. A guide run for video keeps each step's screen as it is (the animation marks the element), sharper than the app shows it where its driver can (Flutter and the web: about 2560 pixels on the long side), and takes another once the step has acted.
+- **How long.** Each movement takes the same fraction of a second whatever the words; what grows is the time to read a caption, type, or say a line. `pace:` sets the seconds of every step, `hold:` how long the screen after one stays.
+- **What it writes.** Beside the pictures: `guide.mp4` (H.264, at the look's size); `guide.html`, the page it is drawn from, which plays in a browser with controls and keys; `guide.vtt`, its subtitles; `chapters.txt`, a line a step (`0:14 Tap Sign in.`), to paste under a shared video (YouTube makes chapters of them when there are three or more, none shorter than 10 seconds); `guide.m4a`, when it has a sound; and `storyboard.json`, every scene and its timing.
+- **How the MP4 is made.** Inside Rehearse, with nothing to install: the page draws itself as a function of time, and each frame is drawn and taken in this machine's Chrome or Edge (headless, several pages at once), then encoded with OpenH264 and written into the MP4. The same browser mixes and encodes its sound, as AAC; one that has no AAC encoder (as on Linux) gives Opus, which some players don't play, and the run says so. With no Chrome or Edge, the page is still written, and the run says so. The page is also a HyperFrames composition, for anyone who wants that tool's other formats. H.264 is a patented format: Cisco pays its licence only for its own builds of OpenH264, so Rehearse's own copy matters to a company that sells or widely redistributes Rehearse; for internal use it doesn't.
 
-  | Key | Values | Default |
-  | --- | --- | --- |
-  | `frame` | `phone`, `browser`, `window`, `none`, `auto` | `auto`: a phone for a tall screen, a browser window otherwise |
-  | `pointer` | `finger`, `cursor`, `none`, `auto` | `auto`: a finger on a tall screen |
-  | `theme`, `accent` | `light` or `dark`; a colour such as `#4f46e5` | `light`, indigo |
-  | `font` | a font family | the system's |
-  | `size` | `1080p`, `720p`, `square`, `vertical` | `1080p` |
-  | `pace` | seconds a step holds | by its words and what it types |
-  | `titleCard`, `logo` | `true` or `false`; a picture from the workspace's folder | a title card, no logo |
+**How it looks.** Chosen in a flow's `guide:`, else the workspace's `guide:`, key by key:
 
+| Key | Values | Default |
+| --- | --- | --- |
+| `style` | `guide` (calm: for showing how), `promo` (lively: for showing off), or a folder of the workspace (a style of your own, below) | `guide` |
+| `theme`, `accent` | `light` or `dark`; a colour such as `#4f46e5` | the style's |
+| `background` | a colour (`"#101426"`), or a picture in the workspace | the style's |
+| `font` | a font family | the system's |
+| `captions` | `bottom`, `top`, `side`, `none`, `auto` | `auto`: beside a phone, else below |
+| `frame` | `phone`, `browser`, `window`, `none`, `auto` | `auto`: a phone for a tall screen, a browser window otherwise |
+| `pointer` | `finger`, `cursor`, `none`, `auto` | `auto`: a finger on a tall screen |
+| `size`, `fps` | `1080p`, `720p`, `1440p`, `square`, `vertical`; `30` or `60` | `1080p`, `30` |
+| `pace` | seconds a step holds | by its words and what it types |
+| `titleCard`, `logo` | `true` or `false`; a picture from the workspace's folder | a title card, no logo |
+| `endCard`, `done` | `true` or `false`; its words, or words per language | an end card; "Done" in English, a tick alone in any other language |
+| `music` | `{ file: audio/bed.mp3, volume: 0.25 }`, or `false` | none |
+| `voice` | `{ provider: elevenlabs, voice: <its id> }`, or `false` | none |
+
+**How one step is shown.** `show:` beside the step's verb:
+
+```yaml
+- tap: { id: pay }
+  say: "Tap **${label}**."
+  show:
+    zoom: 2                      # how close: 1 to 3, or false for the whole screen
+    hold: 2s                     # how long the screen after it stays
+    callout: Takes card or cash  # beside the element: words, or words per language
+    dim: true                    # all but the element darkened
+    blur: [{ id: customerName }] # not to be read in its pictures
+    speak: Now take the payment. # what the voice says in place of `say:`; false for nothing
+```
+
+`blur:` is for Markdown and HTML guides too: the elements are painted over in the picture itself, with a pattern that holds nothing of what was there. One that matches nothing fails the step, so a renamed element doesn't show what was hidden. `guide: { blur: […] }` hides them on every screen, and the run warns when one was never found.
+
+**A voice.** `voice:` has the guide's words spoken by [ElevenLabs](https://elevenlabs.io): its title and intro, then a line a step, each step lasting as long as its line.
+
+```yaml
+guide:
+  voice:
+    provider: elevenlabs
+    voice: JBFqnCBsd6RMkjVDRZzb      # or one per language: { en: …, de: … }
+    model: eleven_multilingual_v2    # the default
+    settings: { stability: 0.5, similarity: 0.75, style: 0, speed: 1 }   # each optional
+```
+
+- **The key** is read from `ELEVENLABS_API_KEY` (or the variable `keyEnv:` names), in the environment or in `.env` beside `rehearse.yaml`. It is in no result, event or storyboard. A key that is missing is said before the flows run.
+- **What is sent** is the words to speak, without their Markdown and without a masked secret, and nothing else of the guide: no picture, no flow. Only with `voice:`, and `--no-voice` leaves it out. The run says how many characters it sent, which is what ElevenLabs counts credit by.
+- **Each line is paid for once.** It is kept in `guides/.voice/`, by its words, voice, model and settings. With that folder checked in, CI needs no key until a line changes.
+- **A voice that fails** (a wrong key, no credit) is said with ElevenLabs' own words, the run fails, and there is no MP4, rather than one that is silent.
+
+**Drawing it again.** `rehearse guide --render guides/sign-in` draws a finished video guide again from its `storyboard.json`, with no app: the look, music and voice as the YAML has them now; the steps, words, pictures and what is blurred as they were when the flow ran. It takes a folder of guides too, `--style promo` to try another look without changing the YAML, and `--no-voice`.
+
+**A style of your own** is a folder in the workspace, `style: styles/acme`, with a `style.css` that comes after the `guide` style's. It is copied beside the guide, with the fonts and pictures it names. Most of a design is in the variables on `#stage`, some of which set how things move:
+
+```css
+/* styles/acme/style.css */
+@font-face { font-family: Acme; src: url(acme.woff2); }
+#stage {
+  --accent: #ff5a1f; --bg: #1c1410; --ink: #fff4ec; --muted: #cbb4a6; --card: #2b1f18;
+  --font: Acme, sans-serif;
+  --theme: dark; --zoom: 2.4; --spring: .8; --screens: push; --words-in: words;
+}
+#caption { border-radius: 0; }
+```
+
+| Variable | Is | `guide`, `promo` |
+| --- | --- | --- |
+| `--accent`, `--on-accent` | the highlight's colour, and words on it (`accent:` in the YAML wins) | |
+| `--bg`, `--card`, `--edge`, `--ink`, `--muted` | behind it all, a caption's card, thin lines, words, quieter words | |
+| `--font` | the words' font family | |
+| `--theme` | `light` or `dark`, when the YAML chooses none | `light`, `dark` |
+| `--move` | seconds the camera takes | `.72`, `.68` |
+| `--zoom` | the closest it goes by itself, 1 to 3 | `2`, `2.4` |
+| `--spring` | how far a movement overshoots: 0 glides, 1.2 bounces | `0`, `.75` |
+| `--tilt`, `--float` | degrees the device leans, seen whole; degrees it drifts | `0`, `9` and `.7` |
+| `--screens` | how a new screen comes in: `fade`, `push` or `zoom` | `fade`, `push` |
+| `--words-in` | how a caption does: `rise`, or `words`, one by one | `rise`, `words` |
+| `--room` | the caption's share of the height, above or below | `.2`, `.2` |
+
+The parts are `#backdrop`, `#device`, `#chrome`, `#screen`, `#glow`, `#ripple`, `#pointer`, `#callout`, `#title`, `#caption`, `#end` and `#progress`; the engine places them and sets their opacity and transform, and a style may do as it likes with the rest. `--u` is a hundredth of the video's shorter side, so one style fits every size. Nothing moves by a CSS animation or transition, since each frame is drawn on its own: what moves by itself is written with `--t`, the video's seconds, or `--s`, the step's (`rotate: calc(var(--t) * 4deg)`).
+
+A `page.html` in the folder replaces the page altogether. In it `__STORYBOARD__` stands for the storyboard's JSON, `__STYLE__` for the styles, `__ENGINE__` for the script that draws the parts above, `__TITLE__` and `__LANG__` for the guide's. A page that draws itself sets `window.__seek = (seconds) => …`, which draws that moment and nothing left over from another, and `window.__ready`, a promise kept once its pictures are loaded. `storyboard.json` is versioned (`rehearse-storyboard/1`): fields may be added.
   The camera never enlarges a picture past its own pixels, so text stays sharp.
 
 ## Results

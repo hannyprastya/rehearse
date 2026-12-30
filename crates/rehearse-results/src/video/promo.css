@@ -47,6 +47,8 @@
 .cap-side #caption .w { font-size: calc(var(--u) * 6); line-height: 1.08; }
 .cap-side #caption .typed { font-size: .5em; }
 .tall #caption .w { font-size: calc(var(--u) * 6.4); }
+/* Its captions have no card anywhere. */
+:where(.own-picture) #caption::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--u) * -2.5) calc(var(--u) * -3); background: var(--veil); border-radius: calc(var(--u) * 6); filter: blur(calc(var(--u) * 2.5)); }
 #callout { padding: calc(var(--u) * 1) calc(var(--u) * 1.7); border-radius: calc(var(--u) * 1.5); background: linear-gradient(135deg, var(--accent), var(--warm)); color: #fff; font-size: calc(var(--u) * 2.4); line-height: 1.3; font-weight: 700; letter-spacing: -.01em; box-shadow: 0 calc(var(--u) * 1.4) calc(var(--u) * 4) rgba(4,5,16,.45); }
 /* Bars along the top, one a step, as stories have. */
 #progress { left: 3%; right: 3%; top: calc(var(--u) * 2.2); height: calc(var(--u) * .55); gap: calc(var(--u) * .7); }
