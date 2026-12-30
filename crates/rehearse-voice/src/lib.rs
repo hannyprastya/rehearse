@@ -103,14 +103,17 @@ struct Kept {
     seconds: f64,
 }
 
+/// A short name for some bytes, the same on any machine (FNV-1a).
+pub fn name_of(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    format!("{hash:016x}")
+}
+
 impl Asked {
     /// Its name in the folder: the same for the same request, on any machine.
     fn name(&self) -> String {
-        // FNV-1a. Two requests with one name are told apart by what is kept beside the sound.
-        let bytes = serde_json::to_vec(self).unwrap_or_default();
-        let hash =
-            bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
-        format!("{hash:016x}")
+        // Two requests with one name are told apart by what is kept beside the sound.
+        name_of(&serde_json::to_vec(self).unwrap_or_default())
     }
 
     fn body(&self) -> Value {

@@ -156,6 +156,7 @@ impl GuideSink {
                 callout: page.show.callout.as_deref().map(inline),
                 dim: page.show.dim,
                 speak: page.show.speak.as_deref().map(|s| plain(&inline(s))),
+                recording: page.show.recording.clone(),
                 ..Scene::default()
             });
         }
@@ -479,6 +480,7 @@ mod tests {
                     callout: Some("The **4** digits <b>".into()),
                     dim: true,
                     speak: Some("Now, **enter** it.".into()),
+                    recording: Some("audio/pin.wav".into()),
                 },
             },
             shot("r/guide/01-after.png"),
@@ -505,6 +507,7 @@ mod tests {
         assert_eq!((&step["zoom"], &step["hold"], &step["dim"]), (&2.0.into(), &1.5.into(), &true.into()));
         assert_eq!(step["callout"], "The <strong>4</strong> digits &lt;b&gt;");
         assert_eq!(step["speak"], "Now, enter it.", "words alone for a voice");
+        assert_eq!(step["recording"], "audio/pin.wav");
         assert_eq!(step["taps"], true);
         assert_eq!(step["size"], serde_json::json!([1080, 2400]));
         assert!(board["total"].as_f64().unwrap() > step["dur"].as_f64().unwrap(), "the end card after it");

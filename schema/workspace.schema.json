@@ -375,6 +375,102 @@
             "vertical"
           ]
         },
+        "speak": {
+          "oneOf": [
+            {
+              "description": "What a video says over its title card, in place of the title and the intro",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "t": {
+                  "description": "A key from the app's translation files",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "t"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Words per language: { en: …, de: … }",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+              },
+              "type": "object"
+            },
+            {
+              "const": false
+            },
+            {
+              "additionalProperties": false,
+              "description": "A recording of your own",
+              "properties": {
+                "file": {
+                  "oneOf": [
+                    {
+                      "description": "A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "A file per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "words": {
+                  "oneOf": [
+                    {
+                      "description": "What it says, for the subtitles, where that is not what the guide shows",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "t": {
+                          "description": "A key from the app's translation files",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "t"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Words per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "file"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "style": {
           "description": "The video's design: guide (calm, the default), promo (lively), or a folder of the workspace with a style.css",
           "type": "string"
@@ -688,6 +784,10 @@
                 "type": "string"
               },
               "description": "Words per language: { en: …, de: … }",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+              },
               "type": "object"
             }
           ]
@@ -704,7 +804,7 @@
         "speak": {
           "oneOf": [
             {
-              "description": "What the video's voice says in place of `say`",
+              "description": "What a video says in place of `say`",
               "type": "string"
             },
             {
@@ -725,10 +825,75 @@
                 "type": "string"
               },
               "description": "Words per language: { en: …, de: … }",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+              },
               "type": "object"
             },
             {
               "const": false
+            },
+            {
+              "additionalProperties": false,
+              "description": "A recording of your own",
+              "properties": {
+                "file": {
+                  "oneOf": [
+                    {
+                      "description": "A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "A file per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "words": {
+                  "oneOf": [
+                    {
+                      "description": "What it says, for the subtitles, where that is not what the guide shows",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "t": {
+                          "description": "A key from the app's translation files",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "t"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Words per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "file"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -788,6 +953,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1042,6 +1211,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1206,6 +1379,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1270,6 +1447,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1376,6 +1557,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1554,6 +1739,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1824,6 +2013,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1888,6 +2081,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1968,6 +2165,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2036,6 +2237,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2100,6 +2305,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2346,6 +2555,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2507,6 +2720,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2571,6 +2788,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2689,6 +2910,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2753,6 +2978,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2828,6 +3057,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2969,6 +3202,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3055,6 +3292,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3143,6 +3384,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3234,6 +3479,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3384,6 +3633,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3448,6 +3701,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3540,6 +3797,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3608,6 +3869,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3694,6 +3959,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3758,6 +4027,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3844,6 +4117,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3919,6 +4196,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4004,6 +4285,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4079,6 +4364,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4154,6 +4443,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4247,6 +4540,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4311,6 +4608,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4428,6 +4729,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4495,6 +4800,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4559,6 +4868,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4659,6 +4972,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4747,6 +5064,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4822,6 +5143,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4897,6 +5222,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -5009,6 +5338,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -5073,6 +5406,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]

@@ -127,9 +127,12 @@ pub struct GuideShow {
     pub callout: Option<String>,
     /// All but the element darkened.
     pub dim: bool,
-    /// What a voice says instead of the step's words; nothing, when empty.
+    /// What is heard instead of the step's words; nothing, when empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speak: Option<String>,
+    /// A sound file of the workspace's, played for the step: it says `speak`, else the step's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

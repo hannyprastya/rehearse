@@ -145,9 +145,12 @@ pub struct Scene {
     /// All but `rect` darkened.
     #[serde(default)]
     pub dim: bool,
-    /// What a voice says in place of `text`; nothing, when empty.
+    /// What is heard in place of `text`; nothing, when empty.
     #[serde(default)]
     pub speak: Option<String>,
+    /// A recording that says it: a file of the workspace's.
+    #[serde(default)]
+    pub recording: Option<String>,
     #[serde(default)]
     pub speech: Option<Speech>,
     #[serde(default)]
@@ -168,6 +171,16 @@ pub struct Scene {
     pub change: Option<f64>,
 }
 
+/// A recording of one's own, played in place of a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    /// As the YAML names it.
+    pub file: String,
+    /// What it says, and whether the YAML says so; else it is what the guide shows.
+    pub says: String,
+    pub told: bool,
+}
+
 impl Storyboard {
     /// Takes a look, and times every scene for it.
     pub fn set_look(&mut self, look: GuideLook) {
@@ -184,15 +197,30 @@ impl Storyboard {
         self.time();
     }
 
-    /// What a voice says: the title card's words, then each step's. None where it says nothing.
+    /// What is heard, by a voice or in a recording: the title card's words, then each step's. None
+    /// where nothing is.
     pub fn lines(&self) -> Vec<Option<String>> {
         let title = (self.title_card > 0.0).then(|| {
+            if let Some(words) = self.look.speak.as_ref().and_then(|s| s.words_in(&self.locale)) {
+                return plain(&inline(words));
+            }
             let end = if self.title.ends_with(['.', '?', '!']) { "" } else { "." };
             let intro = self.intro.as_deref().map(plain).unwrap_or_default();
             format!("{}{end} {intro}", self.title)
         });
         let steps = self.steps.iter().map(|s| s.speak.clone().unwrap_or_else(|| s.text.clone()));
         std::iter::once(title).chain(steps.map(Some)).map(|l| l.as_deref().and_then(spoken)).collect()
+    }
+
+    /// The recordings that say some of [`Self::lines`], each in its line's place.
+    pub fn recordings(&self) -> Vec<Option<Recorded>> {
+        let speak = self.look.speak.as_ref().filter(|_| self.title_card > 0.0);
+        let title = speak.and_then(|s| Some((s.recording(&self.locale)?, s.words_in(&self.locale).is_some())));
+        let steps = self.steps.iter().map(|s| Some((s.recording.as_deref()?, s.speak.is_some())));
+        let recorded = std::iter::once(title).chain(steps).zip(self.lines());
+        recorded
+            .map(|(r, says)| r.map(|(file, told)| Recorded { file: file.into(), says: says.unwrap_or_default(), told }))
+            .collect()
     }
 
     /// Takes how long each of [`Self::lines`] takes to say, and times the scenes by it. With none, no voice.
@@ -286,7 +314,7 @@ impl Storyboard {
             Ok(name)
         };
         // What it sounds like is in its sound's file, and is chosen anew each time it is drawn.
-        (board.look.music, board.look.voice) = (None, None);
+        (board.look.music, board.look.voice, board.look.speak) = (None, None, None);
         if let Some(logo) = &self.look.logo {
             board.look.logo = Some(beside(logo, "logo")?);
         }
@@ -651,6 +679,40 @@ mod tests {
         assert!(b.steps[0].act >= 3.9 && b.steps[0].act < 6.3, "{}", b.steps[0].act);
         b.set_speech(&[]);
         assert!(b.steps[0].speech.is_none() && b.steps[0].dur < 4.0, "and with no voice, as before");
+    }
+
+    #[test]
+    fn recordings_stand_in_their_lines_places_with_the_words_they_say() {
+        let file = |f: &str| Some(format!("audio/{f}.wav"));
+        let mut b = board(
+            vec![
+                Scene { recording: file("pin"), ..scene("Enter your **PIN**.") },
+                Scene { recording: file("pay"), speak: Some("Then pay.".into()), ..scene("Tap **Pay**.") },
+                scene("Tap OK."),
+            ],
+            serde_json::json!({ "speak": { "file": { "de": "audio/hallo.wav", "en": "audio/hello.wav" }, "words": "Hallo." } }),
+        );
+        let of = |file: &str, says: &str, told| {
+            Some(Recorded { file: format!("audio/{file}.wav"), says: says.into(), told })
+        };
+        assert_eq!(
+            b.recordings(),
+            [of("hallo", "Hallo.", true), of("pin", "Enter your PIN.", false), of("pay", "Then pay.", true), None]
+        );
+        // The subtitles have the words of each, while it says them.
+        b.set_speech(&[Some(1.0), Some(4.0), Some(1.0), None]);
+        let text = b.subtitles();
+        assert!(text.contains("\nHallo.\n") && text.contains("\nThen pay.\n") && !text.contains("Tap Pay."), "{text}");
+        assert!(b.steps[0].dur >= 4.8, "as long as its recording");
+        // No title card, so nothing over it; and silence where that is asked for.
+        b.set_look(
+            serde_json::from_value(serde_json::json!({ "titleCard": false, "speak": { "file": "a.wav" } })).unwrap(),
+        );
+        assert_eq!((b.recordings()[0].clone(), b.lines()[0].clone()), (None, None));
+        b.set_look(serde_json::from_value(serde_json::json!({ "speak": false })).unwrap());
+        assert_eq!(b.lines()[0], None);
+        b.set_look(serde_json::from_value(serde_json::json!({ "speak": "Willkommen." })).unwrap());
+        assert_eq!((b.lines()[0].as_deref(), b.recordings()[0].clone()), (Some("Willkommen."), None));
     }
 
     #[test]

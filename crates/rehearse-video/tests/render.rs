@@ -174,6 +174,23 @@ window.__ready = (async () => { const ctx = new OfflineAudioContext(2, 48000, 48
 
 #[tokio::test]
 #[ignore = "needs Chrome or Edge on this machine"]
+async fn how_long_a_sound_is_and_a_file_that_is_none() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    std::fs::write(at("one.wav"), wav(440.0, 1.5, 0.5)).unwrap();
+    std::fs::write(at("two.wav"), wav(440.0, 0.25, 0.5)).unwrap();
+    let lengths = rehearse_video::lengths(&browser, &[at("one.wav"), at("two.wav")]).await.unwrap();
+    assert!((lengths[0] - 1.5).abs() < 0.01 && (lengths[1] - 0.25).abs() < 0.01, "{lengths:?}");
+    std::fs::write(at("words.wav"), "not a sound").unwrap();
+    let e = rehearse_video::lengths(&browser, &[at("one.wav"), at("words.wav")]).await.unwrap_err();
+    assert!(e.contains("words.wav is not a sound the browser can play"), "{e}");
+    let e = rehearse_video::lengths(&browser, &[at("gone.wav")]).await.unwrap_err();
+    assert!(e.contains("gone.wav: no such file"), "{e}");
+}
+
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
 async fn a_video_sounds_as_it_was_mixed_the_music_lower_under_speech() {
     let Some(browser) = browser() else { return };
     let dir = tempfile::tempdir().unwrap();

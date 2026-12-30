@@ -17,6 +17,7 @@ mod dotenv;
 mod find;
 mod guides;
 mod prep;
+mod recorded;
 mod sessions;
 mod shards;
 mod studio;

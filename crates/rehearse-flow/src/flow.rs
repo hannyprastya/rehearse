@@ -5,7 +5,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
-use crate::{Captions, Dur, FlowError, Music, OrOff, Step, StepKind, Text, VoiceSpec};
+use crate::{Captions, Dur, FlowError, Music, OrOff, Speak, Step, StepKind, Text, VoiceSpec};
 
 /// A program and its arguments, with no shell between them. Where the
 /// operating systems must differ: `{ windows: […], unix: […] }`.
@@ -763,7 +763,7 @@ fn check_step(
 }
 
 /// Words in every language, or per language: `{ en: All set, de: Fertig }`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, expecting = "words, or words per language: { en: ..., de: ... }")]
 pub enum Words {
     Same(String),
@@ -869,6 +869,8 @@ look! {
     music: OrOff<Music>,
     /// Who speaks the words.
     voice: OrOff<VoiceSpec>,
+    /// What is heard over the title card, in place of the title and the intro.
+    speak: Speak,
 }
 
 impl GuideSpec {
@@ -906,6 +908,7 @@ impl GuideSpec {
         }
         self.music.as_ref().and_then(OrOff::on).map_or(Ok(()), Music::check)?;
         self.voice.as_ref().and_then(OrOff::on).map_or(Ok(()), VoiceSpec::check)?;
+        self.speak.as_ref().map_or(Ok(()), Speak::check_opening)?;
         crate::show::check_blur(&self.blur).map_err(|e| format!("guide: {e}"))
     }
 }
@@ -954,6 +957,10 @@ impl GuideLook {
         if let Some(OrOff::On(m)) = &mut self.music {
             m.file = whole(std::mem::take(&mut m.file));
         }
+        self.speak = self.speak.map(|s| match s {
+            Speak::Recorded(r) => Speak::Recorded(r.renamed(whole)),
+            words => words,
+        });
         self
     }
 }
