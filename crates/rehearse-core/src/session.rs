@@ -22,10 +22,10 @@ use serde_json::Value;
 
 use crate::api::{Engine, FlowSource, RunOptions, now};
 use crate::assist::ModelView;
-use crate::pipeline::CALL_LIMIT;
+use crate::pipeline::{CALL_LIMIT, Open};
 use crate::run::{FlowRun, fail};
 use crate::select::MatchCx;
-use crate::view::ScreenView;
+use crate::view::{FittingStep, ScreenView};
 use crate::{Bus, view};
 
 /// What a session is running.
@@ -65,7 +65,17 @@ pub struct StepReport {
     /// goes; not in the answer's JSON, since `rehearse steps` gives them all.
     #[serde(skip)]
     pub written: Option<Box<Step>>,
+    /// The tap opened a file chooser, which is held back: the step that gives it its files, to take next and
+    /// have in the tap's place. Any other step closes the chooser, as Cancel does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instead: Option<Box<FittingStep>>,
 }
+
+/// What a client is told of a tap that opened a file chooser (`instead`), beside what came of the step. It
+/// quotes nothing of the app's: the client knows how it named what it tapped.
+pub const CHOOSER_WAITS: &str = "it opened a file chooser, which waits for its file: give it one with `chooseFile` as the next \
+     step, naming what was tapped as this step did. The flow keeps that step in place of the tap. Any other step \
+     closes the chooser, with no file";
 
 type Reply<T> = oneshot::Sender<Result<T, Failure>>;
 
@@ -421,7 +431,34 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
     if let Some(a) = &app {
         name_refs(run, a, &mut written).await;
     }
+    // A chooser is the next step's to answer; any other closes it.
+    let answers = answers_the_chooser(run, &step);
+    if !answers {
+        close_chooser(run).await;
+    } else if let (Some(open), StepKind::ChooseFile(c)) = (&run.choosers.open, &mut written.kind) {
+        // As the tap was written: what it touched may be gone since, and no ref names it.
+        c.selector = open.tapped[1].clone();
+    }
+    // Only of an element's own middle, which is where a `chooseFile` step taps.
+    let tapped = match &step.kind {
+        StepKind::Tap(t) if t.point.is_none() && !t.selector.is_empty() => Some(t.selector.clone()),
+        _ => None,
+    };
+    run.choosers.watched = tapped.is_some();
     let outcome = run.take_step(&step, vec![n]).await;
+    run.choosers.watched = false;
+    let opened = std::mem::take(&mut run.choosers.opened);
+    let passed = matches!(outcome.status, StepStatus::Passed | StepStatus::Warned);
+    let mut instead = None;
+    if let (true, Some(given), Some(a), StepKind::Tap(t)) = (opened, tapped, &app, &written.kind) {
+        let tapped = [given, t.selector.clone()];
+        run.choosers.open = Some(Open { app: a.clone(), tapped, element: outcome.element.clone() });
+        if passed {
+            instead = Some(Box::new(view::choose_file_for(&written, &t.selector)));
+        } else {
+            close_chooser(run).await;
+        }
+    }
     let mut changes = Vec::new();
     if let Some(a) = &app {
         if run.driver(a).is_ok_and(|d| d.is_connected() && d.can(Ability::Tree)) {
@@ -435,6 +472,10 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
     match outcome.status {
         StepStatus::Passed | StepStatus::Warned => {
             write_captured(run, &mut written);
+            // The step that answers a chooser is a flow's whole: it taps what opens it too.
+            if answers && run.choosers.open.is_none() {
+                state.recorded.pop();
+            }
             state.recorded.push(written.clone());
             kept = Some(Box::new(written));
         }
@@ -456,6 +497,22 @@ async fn take(run: &mut FlowRun<'_>, state: &mut State, step: Step) -> StepRepor
         failure,
         changes,
         written: kept,
+        instead,
+    }
+}
+
+/// Whether a step gives its files to the chooser the last tap opened.
+fn answers_the_chooser(run: &FlowRun<'_>, step: &Step) -> bool {
+    let (Some(open), StepKind::ChooseFile(c)) = (&run.choosers.open, &step.kind) else { return false };
+    open.tapped.contains(&c.selector) && run.app_name(step).is_ok_and(|a| a == open.app)
+}
+
+/// Closes the chooser the last tap opened, if there is one: the page is told what it is of a person's Cancel.
+async fn close_chooser(run: &mut FlowRun<'_>) {
+    let Some(open) = run.choosers.open.take() else { return };
+    if let Ok(d) = run.driver(&open.app) {
+        // One gone with its page needs no closing.
+        let _ = run.call(&open.app, CALL_LIMIT, d.answer_chooser(&[])).await;
     }
 }
 

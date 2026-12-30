@@ -12,6 +12,6 @@ mod sink;
 pub mod suite;
 
 pub use device::{Device, DeviceError, DeviceStep, Launch, Recording, Running, WithDriver};
-pub use driver::{Driver, DriverError, Endpoint, Hub, Opening, Shot};
+pub use driver::{CHOOSER, Driver, DriverError, Endpoint, Hub, Opening, Shot};
 pub use events::Event;
 pub use sink::Sink;

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use rehearse_ports::{Driver, DriverError, Opening, Shot};
+use rehearse_ports::{CHOOSER, Driver, DriverError, Opening, Shot};
 use rehearse_protocol::{
     Ability, Action, Direction, DriverEvent, Element, ErrorCode, Hello, LogLevel, NodeId, PROTOCOL, Point, Size, Tree,
 };
@@ -294,8 +294,27 @@ const UNCOVERED: Duration = Duration::from_secs(5);
 /// having put it back: a page that controls its field draws the new one once its state has changed.
 const REDRAWN: Duration = Duration::from_secs(2);
 
-/// How long a tap may take to open a file chooser.
-const CHOOSER: Duration = Duration::from_secs(3);
+/// Has the page keep the file field whose chooser a script opens, until `LET_GO_JS`. A browser that shows the
+/// chooser holds the field itself; with the chooser held back nothing may, and one that is not on the page is
+/// thrown away before it can be asked for.
+const KEEP_FIELD_JS: &str = r#"(() => {
+  if (window.__rehearseLetGo) return;
+  let field = null;
+  const own = [[HTMLElement.prototype, 'click'], [HTMLInputElement.prototype, 'showPicker'],
+    [EventTarget.prototype, 'dispatchEvent']].filter(([of, name]) => of[name]).map(([of, name]) => {
+    const theirs = of[name];
+    const ours = function (...a) {
+      if (this instanceof HTMLInputElement && this.type === 'file') field = this;
+      return theirs.apply(this, a);
+    };
+    of[name] = ours;
+    return () => { if (of[name] === ours) of[name] = theirs; };
+  });
+  window.__rehearseLetGo = () => { own.forEach(back => back()); delete window.__rehearseLetGo; return field; };
+})()"#;
+
+/// The page's functions are its own again, and the field no longer kept.
+const LET_GO_JS: &str = "void (window.__rehearseLetGo && window.__rehearseLetGo())";
 
 /// Scrolls a page by most of what shows of it: the element given, else the nearest of its
 /// containers that scrolls that way; with none, the page itself when it scrolls, else what scrolls
@@ -419,6 +438,18 @@ pub(crate) struct BrowserDriver {
     last_fine: Mutex<Option<Shot>>,
     /// The address the app was opened at: what a link is relative to before a page has loaded.
     home: Mutex<Option<String>>,
+    /// The file chooser held back, until it is answered.
+    chooser: Mutex<Option<Chooser>>,
+}
+
+/// A file chooser the page opened, which the browser did not show.
+#[derive(Debug, Clone)]
+struct Chooser {
+    place: Where,
+    /// Its file field, held for as long as the chooser is open; none for a page that asks for a file itself.
+    field: Option<String>,
+    /// It takes more than one file.
+    several: bool,
 }
 
 /// A frame read apart from the page: of another origin, whose document the page's world
@@ -621,6 +652,7 @@ impl BrowserDriver {
             last_shot: Mutex::default(),
             last_fine: Mutex::default(),
             home: Mutex::default(),
+            chooser: Mutex::default(),
         })
     }
 
@@ -1038,69 +1070,35 @@ impl BrowserDriver {
         self.cdp.input("Input.dispatchKeyEvent", up).await.map_err(failed)
     }
 
-    /// Does what opens a chooser and gives its field these files. The browser is told to say that a
-    /// chooser opens rather than to open it.
-    async fn give_files(
+    /// The chooser that opens within `wait` of what is done, if one does. The browser is told already to say
+    /// that one opens rather than to open it.
+    async fn chooser_opened(
         &self,
         place: &Where,
-        files: &[PathBuf],
+        wait: Duration,
         opening: impl Future<Output = Result<(), DriverError>>,
-    ) -> Result<(), DriverError> {
-        let say = |on: bool| self.cdp.call_where(place, "Page.setInterceptFileChooserDialog", json!({ "enabled": on }));
-        if let Where::Target(_) = place {
-            self.cdp.call_where(place, "Page.enable", json!({})).await.map_err(failed)?;
-        }
-        say(true).await.map_err(failed)?;
-        let done = self.field_given(place, files, opening).await;
-        // Put back either way. The page may be gone, or held up by a dialog: then no answer comes.
-        let _ = tokio::time::timeout(Duration::from_secs(1), say(false)).await;
-        done
-    }
-
-    /// The same, with the chooser already held back.
-    async fn field_given(
-        &self,
-        place: &Where,
-        files: &[PathBuf],
-        opening: impl Future<Output = Result<(), DriverError>>,
-    ) -> Result<(), DriverError> {
+    ) -> Result<Option<Chooser>, DriverError> {
         let opens = self.cdp.next_event(place, "Page.fileChooserOpened");
-        let chooser = self
-            .unless_dialog(async {
-                opening.await?;
-                match tokio::time::timeout(CHOOSER, opens).await {
-                    Ok(p) => p.map_err(failed),
-                    Err(_) => Err(DriverError::new(
-                        ErrorCode::Unsupported,
-                        format!(
-                            "a tap on it opened no file chooser within {}s: name the file field, or the button or \
-                             label a person taps to choose a file",
-                            CHOOSER.as_secs()
-                        ),
-                    )),
-                }
-            })
-            .await?;
-        if files.len() > 1 && chooser.get("mode").and_then(Value::as_str) != Some("selectMultiple") {
-            return Err(DriverError::new(
-                ErrorCode::Unsupported,
-                format!("its field takes one file, and the step gives it {}", files.len()),
-            ));
-        }
-        let Some(field) = chooser.get("backendNodeId") else {
-            return Err(DriverError::new(
-                ErrorCode::Unsupported,
-                "the chooser it opened is not a file field's (`<input type=\"file\">`), and can't be given files",
-            ));
-        };
-        let params = json!({ "files": files, "backendNodeId": field });
-        let mut opened = self.dialog.subscribe();
-        tokio::select! {
+        opening.await?;
+        let mut dialog = self.dialog.subscribe();
+        let said = tokio::select! {
             biased;
-            r = self.cdp.call_where(place, "DOM.setFileInputFiles", params) => r.map(|_| ()).map_err(failed),
-            // The page heard of its files, and asks something: the flow's next step answers.
-            Ok(_) = opened.wait_for(Option::is_some) => Ok(()),
-        }
+            said = opens => said.map_err(failed)?,
+            // It asks something instead.
+            _ = dialog.wait_for(Option::is_some) => return Ok(None),
+            () = tokio::time::sleep(wait) => return Ok(None),
+        };
+        // The field is taken hold of, until its files are given: the page keeps it only until now.
+        let field = match said.get("backendNodeId") {
+            Some(node) => {
+                let r = self.cdp.call_where(place, "DOM.resolveNode", json!({ "backendNodeId": node })).await;
+                let r = r.map_err(failed)?;
+                r.pointer("/object/objectId").and_then(Value::as_str).map(String::from)
+            }
+            None => None,
+        };
+        let several = said.get("mode").and_then(Value::as_str) == Some("selectMultiple");
+        Ok(Some(Chooser { place: place.clone(), field, several }))
     }
 
     async fn insert(&self, text: &str) -> Result<(), DriverError> {
@@ -1359,22 +1357,97 @@ impl Driver for BrowserDriver {
         if dialog::is_dialog_node(node) {
             return Err(DriverError::new(ErrorCode::StaleRef, "the dialog has been answered: it is no longer there"));
         }
-        let (place, _, _) = self.place_of(node)?;
-        let at = self.centre(node).await?;
-        self.give_files(&place, files, self.click(at, 1)).await
+        let tap = async {
+            let at = self.centre(node).await?;
+            self.click(at, 1).await
+        };
+        if !self.hold_chooser(Some(node), CHOOSER, Box::pin(tap)).await? {
+            return Err(self.open_dialog().map_or_else(DriverError::no_chooser, |d| Self::dialog_in_the_way(&d)));
+        }
+        self.answer_chooser(files).await
     }
 
-    async fn answer_chooser(&self, files: &[PathBuf], opening: Opening<'_>) -> Result<(), DriverError> {
-        if let Some(d) = self.open_dialog() {
-            return Err(Self::dialog_in_the_way(&d));
-        }
-        // A page may open a chooser only just after a person did something in it, and a tap that the app's
-        // own driver makes inside the app is nothing the browser saw: it is told of one first.
-        let opening = async {
-            self.cdp.eval_as_person("0").await.map_err(failed)?;
-            opening.await
+    async fn hold_chooser(
+        &self,
+        at: Option<NodeId>,
+        wait: Duration,
+        opening: Opening<'_>,
+    ) -> Result<bool, DriverError> {
+        let place = match (at, self.open_dialog()) {
+            // A dialog's own buttons open none.
+            (Some(_), Some(_)) => return opening.await.map(|()| false),
+            (Some(n), None) if dialog::is_dialog_node(n) => return opening.await.map(|()| false),
+            (Some(n), None) => self.place_of(n)?.0,
+            (None, Some(d)) => return Err(Self::dialog_in_the_way(&d)),
+            (None, None) => Where::Page,
         };
-        self.give_files(&Where::Page, files, opening).await
+        let say =
+            |on: bool| self.cdp.call_where(&place, "Page.setInterceptFileChooserDialog", json!({ "enabled": on }));
+        if let Where::Target(_) = place {
+            self.cdp.call_where(&place, "Page.enable", json!({})).await.map_err(failed)?;
+        }
+        // A frame read from a world of ours has its scripts in another, where nothing of ours can be put.
+        let page_script = |js: &'static str| async {
+            if !matches!(place, Where::World(_)) {
+                let _ = self.cdp.eval_where(&place, js, false).await;
+            }
+        };
+        say(true).await.map_err(failed)?;
+        page_script(KEEP_FIELD_JS).await;
+        let opened = if at.is_some() {
+            self.chooser_opened(&place, wait, opening).await
+        } else {
+            // The app's own driver, inside the page, gives no answer once the page is held up by a dialog.
+            self.chooser_opened(&place, wait, self.unless_dialog(opening)).await
+        };
+        // Put back either way. The page may be gone, or held up by a dialog: then no answer comes.
+        let back = async { tokio::join!(say(false), page_script(LET_GO_JS)) };
+        let _ = tokio::time::timeout(Duration::from_secs(1), back).await;
+        let opened = opened?;
+        let any = opened.is_some();
+        *lock(&self.chooser) = opened;
+        Ok(any)
+    }
+
+    async fn answer_chooser(&self, files: &[PathBuf]) -> Result<(), DriverError> {
+        let unsupported = |why: String| Err(DriverError::new(ErrorCode::Unsupported, why));
+        let Some(Chooser { place, field, several }) = lock(&self.chooser).clone() else {
+            return unsupported("no file chooser is open".into());
+        };
+        let Some(field) = field else {
+            return unsupported(
+                "the chooser it opened is not a file field's (`<input type=\"file\">`), and can't be given files"
+                    .into(),
+            );
+        };
+        if files.len() > 1 && !several {
+            return unsupported(format!("its field takes one file, and the step gives it {}", files.len()));
+        }
+        *lock(&self.chooser) = None;
+        let (method, params) = if files.is_empty() {
+            let cancel = "function () { this.dispatchEvent(new Event('cancel', { bubbles: true })); }";
+            ("Runtime.callFunctionOn", json!({ "objectId": field, "functionDeclaration": cancel }))
+        } else {
+            ("DOM.setFileInputFiles", json!({ "files": files, "objectId": field }))
+        };
+        let mut opened = self.dialog.subscribe();
+        let done = tokio::select! {
+            biased;
+            r = self.cdp.call_where(&place, method, params) => r.map(|_| ()).map_err(failed),
+            // The page heard of its files, and asks something: the flow's next step answers.
+            Ok(_) = opened.wait_for(Option::is_some) => return Ok(()),
+        };
+        // Let go of; one gone with its page is already.
+        let _ = self.cdp.call_where(&place, "Runtime.releaseObject", json!({ "objectId": field })).await;
+        done
+    }
+
+    async fn person_acts(&self) -> Result<(), DriverError> {
+        // A page held up by a dialog runs nothing until the dialog is answered.
+        if self.open_dialog().is_some() {
+            return Ok(());
+        }
+        self.cdp.eval_as_person("0").await.map(|_| ()).map_err(failed)
     }
 
     async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
@@ -1518,6 +1591,49 @@ mod tests {
         assert!(key_of("lock").is_none());
         assert_eq!(modifier("ctrl"), Some(2));
         assert_eq!(modifier("x"), None);
+    }
+
+    /// A chooser's field that is not on the page is the browser's to throw away once the chooser is held
+    /// back: here it is told to clean up before it is even asked for the field.
+    #[tokio::test]
+    #[ignore = "needs Chrome or Edge: cargo xtask driver"]
+    async fn browser_a_field_that_is_not_on_the_page_is_there_for_its_files() {
+        let Some(browser) = crate::web::find_browser() else {
+            eprintln!("note: no Chrome, Edge or Chromium here, so a loose file field was not tried");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.csv");
+        std::fs::write(&file, "x").unwrap();
+        let args = [
+            format!("--user-data-dir={}", dir.path().join("profile").display()),
+            "--no-first-run".into(),
+            "--headless=new".into(),
+            "--app=data:text/html,<p>page".into(),
+        ];
+        let mut command = rehearse_process::command(&browser, &args, dir.path());
+        let (mut child, devtools) = rehearse_process::spawn_browser(&mut command).unwrap();
+        let cdp = Cdp::attach(devtools, Duration::from_secs(30)).await.unwrap();
+        let page = BrowserDriver::new(cdp).await.unwrap();
+        for way in ["i.click()", "i.showPicker()", "i.dispatchEvent(new MouseEvent('click'))"] {
+            let opens = format!(
+                "(() => {{ window.got = null; const i = document.createElement('input'); i.type = 'file'; \
+                 i.onchange = () => {{ window.got = i.files.length }}; {way}; }})()"
+            );
+            let opening = async {
+                page.cdp.eval_as_person(&opens).await.map_err(failed)?;
+                page.cdp.call("HeapProfiler.collectGarbage", json!({})).await.map(|_| ()).map_err(failed)
+            };
+            let opened = page.hold_chooser(None, Duration::from_secs(1), Box::pin(opening)).await;
+            assert_eq!(opened, Ok(true), "{way}");
+            page.cdp.call("HeapProfiler.collectGarbage", json!({})).await.unwrap();
+            page.answer_chooser(std::slice::from_ref(&file)).await.unwrap();
+            assert_eq!(page.cdp.eval("window.got").await.unwrap(), json!(1), "{way}");
+        }
+        let own = "[HTMLElement.prototype.click, HTMLInputElement.prototype.showPicker, \
+                   EventTarget.prototype.dispatchEvent].every(f => String(f).includes('[native code]'))";
+        assert_eq!(page.cdp.eval(own).await.unwrap(), json!(true), "the page's own functions are its own again");
+        child.kill().await.unwrap();
     }
 
     #[test]

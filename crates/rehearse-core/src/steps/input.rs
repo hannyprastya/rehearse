@@ -5,7 +5,7 @@ use rehearse_flow::steps::{ChooseFile, Erase, Key, SetText, Type};
 use rehearse_ports::events::Failure;
 use rehearse_protocol::{Action, ErrorCode};
 
-use crate::pipeline::{Done, StepResult, Touch};
+use crate::pipeline::{CALL_LIMIT, Done, StepResult, Touch};
 use crate::run::{FlowRun, fail};
 
 pub(super) async fn set_text(run: &mut FlowRun<'_>, step: &Step, a: &SetText) -> StepResult {
@@ -23,6 +23,13 @@ pub(super) async fn choose_file(run: &mut FlowRun<'_>, step: &Step, a: &ChooseFi
     let mut files = Vec::new();
     for f in &a.files {
         files.push(to_choose(run, &run.resolve(f)?)?);
+    }
+    // The chooser that the session's last tap opened is waiting for these.
+    if let Some(open) = run.choosers.open.clone().filter(|o| o.app == app && o.tapped.contains(&a.selector)) {
+        let d = run.driver(&app)?;
+        run.call(&app, CALL_LIMIT * 2, d.answer_chooser(&files)).await?;
+        run.choosers.open = None;
+        return Ok(Done { element: open.element, ..Done::default() });
     }
     let timeout = run.timeout(step);
     let el = run

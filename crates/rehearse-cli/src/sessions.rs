@@ -392,6 +392,9 @@ fn print_report(r: &serde_json::Value) {
         line.push_str(&format!("  on {e}"));
     }
     outln!("{line}");
+    if r["instead"].is_object() {
+        outln!("{}", rehearse_core::CHOOSER_WAITS);
+    }
     if let Ok(f) = serde_json::from_value::<Failure>(r["failure"].clone()) {
         outln!("{}", failure_text(&f));
     }

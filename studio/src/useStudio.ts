@@ -17,6 +17,7 @@ import type {
   StudioInfo,
   Words,
 } from "./api/types";
+import { chooserAfter } from "./lib/fitting";
 import {
   hasKey,
   insertStep,
@@ -134,6 +135,8 @@ export function useStudio(client: StudioClient) {
 
   /** What the page itself is waiting for: a step, or a run of them. */
   const [busy, setBusy] = useState(false);
+  /** The step that gives a file to the chooser a click opened in the app, until it is taken or another is. */
+  const [chooser, setChooser] = useState<FittingStep | null>(null);
   /** Starting or restarting the app session, before the server's next status arrives. */
   const [startingApp, setStartingApp] = useState(false);
   /** Manually refreshing the live screen. */
@@ -248,6 +251,7 @@ export function useStudio(client: StudioClient) {
   useEffect(() => {
     setScreen(null);
     setStale(null);
+    setChooser(null);
     if (!apps) return;
     const first = apps.split("\n")[0];
     now.current.app = first;
@@ -506,6 +510,8 @@ export function useStudio(client: StudioClient) {
       show({ status: "running" });
       try {
         const r = await client.step(step);
+        // A step of the flow's own says what it does already.
+        setChooser((open) => (typeof step === "string" ? null : chooserAfter(open, step, r)));
         show({ status: r.status, ms: Math.round(performance.now() - began), failure: r.failure });
         // Not waited for: a slow picture must not hold up the next step.
         look().catch(() => {});
@@ -530,7 +536,8 @@ export function useStudio(client: StudioClient) {
           const near = x.failure?.nearest?.length ? ` Nearest: ${x.failure.nearest.join("; ")}` : "";
           notifyError(`${writeStep(step)} failed, so it was not added. ${x.failure?.message ?? ""}${near}`);
         });
-        if (r && r.status !== "failed") {
+        // One that opened a file chooser is not the flow's yet: the step with its file is, once a person names it.
+        if (r && r.status !== "failed" && !r.instead) {
           record(r.written ?? step, r.status);
           return true;
         }
@@ -1014,6 +1021,8 @@ export function useStudio(client: StudioClient) {
     typeSecret: (s: Step, name: string, value: string, onKept: () => void) => void typeSecret(s, name, value, onKept),
     /** Resolves to whether the step passed and was added. */
     runAndAdd: (s: Step) => runAndAdd(s),
+    chooser,
+    leaveChooser: () => setChooser(null),
     add,
     runOne: (i: number) => void runOne(i),
     runTo: (i: number) => void runTo(i),

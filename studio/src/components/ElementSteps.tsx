@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Play, Plus, X } from "lucide-react";
 import type { ElementView, FittingStep, Step } from "../api/types";
 import { withArgument, writeStep } from "../flow/yaml";
-import { WORDS, askedFirst, asks, isGiven, verbIn as verb } from "../lib/fitting";
+import { WORDS, askedFirst, verbIn as verb } from "../lib/fitting";
+import { GivenForm } from "./GivenForm";
 import { describe, selectorText } from "./describe";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -36,16 +37,9 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd, onSecret, v
   );
   /** A secret's own form, until the person says it is none. */
   const [plain, setPlain] = useState(false);
-  const [given, setGiven] = useState("");
-
-  const ready = isGiven(asking?.needs, given);
-  const step = asking?.needs ? withArgument(asking.step, asking.needs, given) : null;
 
   function pick(f: FittingStep) {
-    if (f.needs) {
-      setGiven("");
-      return setAsking(f);
-    }
+    if (f.needs) return setAsking(f);
     // It is on the screen now, so checking that it is gone can only be for later.
     if (verb(f.step) === "notSee") onAdd(f.step);
     else onRun(f.step);
@@ -79,40 +73,15 @@ export function ElementSteps({ element, busy, onClose, onRun, onAdd, onSecret, v
           onPlain={() => setPlain(true)}
           onClose={() => setAsking(null)}
         />
-      ) : asking && step ? (
-        <form
-          className="space-y-1.5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (ready && !busy) onRun(step);
-          }}
-        >
-          <div className="flex items-center gap-1.5">
-            <Input
-              autoFocus
-              className="h-7 text-xs"
-              value={given}
-              onChange={(e) => setGiven(e.target.value)}
-              placeholder={asks(asking.needs, element.hint)}
-              onKeyDown={(e) => e.key === "Escape" && setAsking(null)}
-            />
-            <Button type="submit" size="sm" disabled={busy || !ready}>
-              <Play className="h-3 w-3" /> Run and add
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled={!ready} onClick={() => onAdd(step)}>
-              <Plus className="h-3 w-3" /> Only add
-            </Button>
-          </div>
-          <div className="truncate text-xs text-muted-foreground">
-            {asking.needs !== "to" ? (
-              <code className="font-mono">{writeStep(step)}</code>
-            ) : (
-              <>
-                The flow keeps it as typed.
-              </>
-            )}
-          </div>
-        </form>
+      ) : asking?.needs ? (
+        <GivenForm
+          asking={asking}
+          hint={element.hint}
+          busy={busy}
+          onRun={onRun}
+          onAdd={onAdd}
+          onClose={() => setAsking(null)}
+        />
       ) : (
         <div className="flex flex-wrap gap-1.5">
           {element.steps.map((f) => {

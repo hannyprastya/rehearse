@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { FittingStep } from "../api/types";
-import { WORDS, askedFirst, asks, isGiven } from "./fitting";
+import type { FittingStep, Step } from "../api/types";
+import { WORDS, askedFirst, asks, chooserAfter, isGiven } from "./fitting";
 
 const file: FittingStep = { step: { chooseFile: { id: "upload", file: "" } }, needs: "file" };
 const tap: FittingStep = { step: { tap: { id: "upload" } } };
@@ -18,6 +18,17 @@ describe("the steps that fit an element", () => {
     expect(asks("file", "Upload")).toContain("fixtures/import.xlsx");
     expect(asks("to", "PIN")).toBe("PIN");
     expect(asks("to")).toBe("The text to type");
+  });
+
+  it("has a chooser open from the tap that opened it to the step that closes it", () => {
+    const see: Step = { see: { id: "upload" } };
+    const give: Step = { chooseFile: { id: "upload", file: "a.csv" } };
+    expect(chooserAfter(null, tap.step, { status: "passed", instead: file })).toBe(file);
+    expect(chooserAfter(null, tap.step, { status: "passed" })).toBeNull();
+    expect(chooserAfter(file, give, { status: "passed" })).toBeNull();
+    expect(chooserAfter(file, give, { status: "failed" }), "no such file: another can be named").toBe(file);
+    expect(chooserAfter(file, see, { status: "failed" })).toBeNull();
+    expect(chooserAfter(file, see, null), "refused before it was taken").toBe(file);
   });
 
   it("takes an empty text, and no empty file or variable", () => {

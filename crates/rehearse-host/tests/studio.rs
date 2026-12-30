@@ -28,6 +28,8 @@ struct Desk {
     device: Mutex<Option<Arc<FakeDevice>>>,
     ai: Option<AiSpec>,
     in_prod: AtomicBool,
+    /// Every tap in the app opens a file chooser.
+    choosers: AtomicBool,
     kept: Mutex<Vec<(String, String)>>,
     /// What the last run was asked for beside its flows.
     chose: Mutex<Option<Choices>>,
@@ -174,7 +176,12 @@ impl Bench for Desk {
             said: Vec::new(),
         })?;
         let hub = FakeHub::new();
-        let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))));
+        let choosers = self.choosers.load(Ordering::SeqCst);
+        let device = Arc::new(FakeDevice::new("windows", hub.clone(), move |_| {
+            let app = FakeDriver::new(ContractApp::new());
+            app.set_opens_chooser(choosers);
+            Some(app)
+        }));
         *self.device.lock().unwrap() = Some(device.clone());
         let session = Engine::new(hub, vec![device])
             .start_session(
@@ -285,6 +292,7 @@ impl Page {
             device: Mutex::new(None),
             ai,
             in_prod: AtomicBool::new(false),
+            choosers: AtomicBool::new(false),
             kept: Mutex::default(),
             chose: Mutex::default(),
             shown: Mutex::default(),
@@ -706,6 +714,33 @@ async fn the_agent_takes_the_steps_it_may_and_is_refused_the_rest() {
     let third = asked.lock().unwrap()[2].clone();
     assert!(third.contains("may not take `run` steps"), "it is told: {third}");
     assert_eq!(p.ask("GET", "/api/info", Value::Null).await.json()["ai"]["busy"], false);
+    p.close().await;
+}
+
+/// The page is given the step to ask a file for, and the agent is told that it can't give one itself.
+#[tokio::test]
+async fn a_tap_that_opens_a_file_chooser_says_so_to_the_page_and_to_the_agent() {
+    let step = |s: &str| json!({ "next": "step", "step": s, "why": "because" });
+    let (spec, asked) =
+        model(vec![step("tap: { id: signIn }"), json!({ "next": "stuck", "step": "", "why": "needs a file" })]).await;
+    let p = Page::open(Some(spec)).await;
+    p.desk.choosers.store(true, Ordering::SeqCst);
+    p.started().await;
+    let tapped = p.ask("POST", "/api/step", json!({ "step": { "tap": { "id": "signIn" } } })).await.json();
+    assert_eq!(
+        tapped["instead"],
+        json!({ "step": { "chooseFile": { "id": "signIn", "file": "" } }, "needs": "file" }),
+        "{tapped}"
+    );
+    assert_eq!(p.ask("POST", "/api/ai/agent", json!({ "goal": "Import" })).await.status, 200);
+    for _ in 0..200 {
+        if asked.lock().unwrap().len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let second = asked.lock().unwrap()[1].clone();
+    assert!(second.contains("only a person can give it a file"), "{second}");
     p.close().await;
 }
 

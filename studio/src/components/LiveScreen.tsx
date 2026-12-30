@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Circle, PanelLeftClose, Play, RefreshCw, Search, Smartphone } from "lucide-react";
+import { Circle, PanelLeftClose, Play, RefreshCw, Search, Smartphone, X } from "lucide-react";
 import type { ElementView, Step } from "../api/types";
 import { askedFirst, verbIn } from "../lib/fitting";
 import type { AimNow } from "../lib/useAim";
@@ -8,6 +8,7 @@ import type { Studio } from "../useStudio";
 import { forApp } from "./AddStep";
 import { describe } from "./describe";
 import { ElementSteps } from "./ElementSteps";
+import { GivenForm } from "./GivenForm";
 import { Spinner, useElapsed } from "./ui/activity";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -106,6 +107,7 @@ export function LiveScreen({
   /** A click on an element: what it means depends on what the person is doing. */
   function click(el: ElementView, check: boolean) {
     if (pointing !== null) return studio.pointAt(el.selector);
+    studio.leaveChooser();
     if (!recording) return onSelect(el.ref);
     if (studio.busy) return;
     const fits = (v: string) => el.steps.find((f) => verbIn(f.step) === v)?.step;
@@ -324,7 +326,26 @@ export function LiveScreen({
       </div>
 
       <div className="min-h-28 shrink-0 border-t border-border px-3 py-2.5">
-        {selectedElement ? (
+        {studio.chooser ? (
+          <div className="space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs">
+                <div className="font-semibold">The app asks for a file</div>
+                <div className="text-muted-foreground">Name the one to give it. The step goes in the flow in place of the tap.</div>
+              </div>
+              <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={studio.leaveChooser} title="Close">
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <GivenForm
+              asking={studio.chooser}
+              busy={studio.busy}
+              onRun={studio.runAndAdd}
+              onAdd={(s) => (studio.add(s), studio.leaveChooser())}
+              onClose={studio.leaveChooser}
+            />
+          </div>
+        ) : selectedElement ? (
           <ElementSteps
             key={selectedElement.ref}
             element={selectedElement}

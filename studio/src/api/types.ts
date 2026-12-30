@@ -62,6 +62,8 @@ export interface StepReport {
   failure?: Failure;
   /** The step as the flow should hold it, once it passed. */
   written?: Step | null;
+  /** The tap opened a file chooser, which waits: the step that gives it a file, to have in the tap's place. */
+  instead?: FittingStep;
 }
 
 export type SessionState =
