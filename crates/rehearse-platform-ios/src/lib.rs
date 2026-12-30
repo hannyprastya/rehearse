@@ -499,7 +499,7 @@ impl Device for Simulator {
         SimulatorRecording::start(&self.udid, self.changes.clone()).await.map(|r| Box::new(r) as Box<dyn Recording>)
     }
 
-    async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError> {
+    async fn open_link(&self, app: &AppSpec, _running: Option<&dyn Running>, link: &str) -> Result<(), DeviceError> {
         self.open(link, &Self::build(app)?.bundle).await
     }
 

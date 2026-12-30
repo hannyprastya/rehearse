@@ -237,7 +237,7 @@ pub trait Device: Send + Sync + Debug {
     async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError>; // for `system:` steps
     async fn enter_pin(&self, pin: &str) -> Result<(), DeviceError>;
     async fn restore(&self);                                               // puts back what prepare and the outside driver changed
-    async fn open_link(&self, app: &AppSpec, link: &str) -> Result<(), DeviceError>;
+    async fn open_link(&self, app: &AppSpec, running: Option<&dyn Running>, link: &str) -> Result<(), DeviceError>;
     async fn kill_app(&self, app: &AppSpec, running: &dyn Running) -> Result<(), DeviceError>; // default: a stop
     async fn set_permissions(&self, app: &AppSpec, answers: &BTreeMap<String, Permission>) -> Result<(), DeviceError>;
 }

@@ -91,6 +91,7 @@ fn the_example_flows_pass() {
 fn web_the_example_flows_pass() {
     let _desktop = desktop();
     let _clipboard = clipboard();
+    let _browser = browser();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the web flows were not run");
         return;
@@ -122,7 +123,7 @@ fn device() -> std::sync::MutexGuard<'static, ()> {
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_built_without_flutter_passes_through_the_outside_driver() {
     let _desktop = desktop();
-    let _pages = plain_pages();
+    let _browser = browser();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the plain web page's flow was not run");
         return;
@@ -159,12 +160,12 @@ fn plain_page(html: &str, flows: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
-/// The plain pages' tests run one at a time, each its flows in turn: a CI runner that starts several
-/// browsers at once, beside the example's own, leaves them no time to answer.
-static PLAIN_PAGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The tests of the web run one at a time, each its flows in turn: a CI runner that starts several
+/// browsers at once leaves them no time to answer, or to load Flutter's engine (#159).
+static BROWSERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn plain_pages() -> std::sync::MutexGuard<'static, ()> {
-    PLAIN_PAGES.lock().unwrap_or_else(|e| e.into_inner())
+fn browser() -> std::sync::MutexGuard<'static, ()> {
+    BROWSERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Runs a plain page's flows, which must all fail; what `rehearse` said of each, by its name.
@@ -183,7 +184,7 @@ fn fail_on_the_page(dir: &Path, flows: usize) -> std::collections::BTreeMap<Stri
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_that_keeps_its_date_is_told_from_a_date_of_the_wrong_form() {
     let _desktop = desktop();
-    let _pages = plain_pages();
+    let _browser = browser();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the date field's flows were not run");
         return;
@@ -222,7 +223,7 @@ fn web_a_page_that_keeps_its_date_is_told_from_a_date_of_the_wrong_form() {
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_that_cannot_be_given_a_file_says_why() {
     let _desktop = desktop();
-    let _pages = plain_pages();
+    let _browser = browser();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the file field's flows were not run");
         return;
@@ -246,6 +247,38 @@ fn web_a_page_that_cannot_be_given_a_file_says_why() {
         assert!(said[*name].contains(why), "{name}: {}", said[*name]);
     }
 }
+
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_page_of_each_of_two_apps_goes_to_its_own_link() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the flows with two pages were not run");
+        return;
+    }
+    let dir = plain_page("<!doctype html><title>index</title><h1>Page index</h1>", &[]);
+    std::fs::write(dir.path().join("site/one.html"), "<!doctype html><title>one</title><h1>Page one</h1>").unwrap();
+    // Equal in all but their names; and apps start in the order of those, so `budi` has the newest page.
+    let flow = |name: &str, steps: &str| {
+        let app = "{ web: site, driver: outside }";
+        let yaml = format!("name: {name}\napps: {{ ani: {app}, budi: {app} }}\nsteps:\n{steps}");
+        std::fs::write(dir.path().join("flows").join(format!("{name}.yaml")), yaml).unwrap();
+    };
+    flow(
+        "each",
+        "  - { on: ani, openLink: /one.html }\n  - { on: ani, see: { text: Page one } }\n  \
+         - { on: budi, see: { text: Page index } }\n  \
+         - { on: ani, launch: }\n  - { on: budi, openLink: /one.html }\n  \
+         - { on: budi, see: { text: Page one } }\n  - { on: ani, see: { text: Page index } }\n",
+    );
+    flow("stopped", "  - { on: ani, stop: }\n  - { on: ani, openLink: /one.html }\n");
+    let out = tempfile::tempdir().unwrap();
+    let said = text(&rehearse(dir.path(), &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]));
+    assert!(said.contains("1 passed, 1 failed"), "{said}");
+    assert!(said.contains("the app has no page open"), "{said}");
+}
+
 /// This machine's theme is one for every app on it: a test that changes it
 /// runs alone, and the other desktop tests side by side.
 static DESKTOP: std::sync::RwLock<()> = std::sync::RwLock::new(());
@@ -817,6 +850,7 @@ fn a_secret_is_found_as_text_and_not_as_a_duration() {
 #[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
 fn web_a_platform_views_page_is_read_tapped_and_drawn() {
     let _desktop = desktop();
+    let _browser = browser();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the web's platform view was not tried");
         return;

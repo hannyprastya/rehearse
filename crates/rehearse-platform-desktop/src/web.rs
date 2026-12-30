@@ -50,7 +50,7 @@ pub fn find_browser() -> Option<PathBuf> {
 #[derive(Debug)]
 pub struct Web {
     browser: PathBuf,
-    /// The outside drivers of the browsers started, each by its process: what resizes a page.
+    /// The outside drivers of the browsers started, each by its process: what resizes a page and takes it to a link.
     open: Mutex<Vec<(Option<u32>, std::sync::Weak<crate::browser::BrowserDriver>)>>,
     /// The browsers of pages with a driver inside, newest last: what reads their platform views.
     inside: Mutex<Vec<std::sync::Weak<Inside>>>,
@@ -68,6 +68,12 @@ struct Inside {
 impl Web {
     pub fn new(browser: PathBuf) -> Self {
         Self { browser, open: Mutex::default(), inside: Mutex::default() }
+    }
+
+    /// The outside driver of an app's page, found by its browser's process: two apps may be
+    /// described alike, so what the flow says of one can't tell whose page it is.
+    fn page_of(&self, running: &dyn Running) -> Option<Arc<crate::browser::BrowserDriver>> {
+        crate::lock(&self.open).iter().find(|(pid, _)| *pid == running.pid()).and_then(|(_, d)| d.upgrade())
     }
 
     /// The profile an app's browser keeps: a new one each launch, so a flow
@@ -366,24 +372,19 @@ impl Device for Web {
         &[DeviceStep::Window]
     }
 
-    /// Goes to the link in the newest page with the browser's outside driver, as a person
-    /// typing it in the address bar: an address, or one relative to the page's (`/orders/42`).
-    async fn open_link(&self, _app: &AppSpec, link: &str) -> Result<(), DeviceError> {
-        let driver = {
-            let mut open = crate::lock(&self.open);
-            open.retain(|(_, d)| d.strong_count() > 0);
-            open.last().and_then(|(_, d)| d.upgrade())
-        };
-        let driver = driver.ok_or_else(|| {
-            DeviceError("on the web a link is opened in a page with `driver: outside`, and none is open".into())
-        })?;
+    /// Goes to the link in the app's own page, as a person typing it in the address bar:
+    /// an address, or one relative to the page's (`/orders/42`).
+    async fn open_link(&self, _app: &AppSpec, running: Option<&dyn Running>, link: &str) -> Result<(), DeviceError> {
+        let running =
+            running.ok_or_else(|| DeviceError("the app has no page open: start it with a `launch` step".into()))?;
+        let driver = self
+            .page_of(running)
+            .ok_or_else(|| DeviceError("on the web only an app with `driver: outside` can be given a link".into()))?;
         driver.navigate(link).await.map_err(DeviceError)
     }
 
     async fn resize(&self, _app: &AppSpec, running: &dyn Running, width: u32, height: u32) -> Result<(), DeviceError> {
-        let driver =
-            crate::lock(&self.open).iter().find(|(pid, _)| *pid == running.pid()).and_then(|(_, d)| d.upgrade());
-        let driver = driver.ok_or_else(|| {
+        let driver = self.page_of(running).ok_or_else(|| {
             DeviceError("on the web only an app with `driver: outside` can be shown in another size".into())
         })?;
         driver.resize(width, height).await.map_err(DeviceError)

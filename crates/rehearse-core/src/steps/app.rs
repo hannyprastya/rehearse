@@ -108,7 +108,11 @@ pub(super) async fn open_link(run: &mut FlowRun<'_>, step: &Step, a: &OpenLink) 
     if device.starts_from_links() && run.apps.get(&name).is_some_and(|app| app.stopped.is_some()) {
         return start(run, step, &Launch::default(), Some(link)).await;
     }
-    device.open_link(&spec, &link).await.map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
+    let running = run.apps.get(&name).filter(|a| a.stopped.is_none()).map(|a| a.running.as_ref());
+    device
+        .open_link(&spec, running, &link)
+        .await
+        .map_err(|e| fail(ErrorCode::Unsupported, format!("opening {link}: {e}")))?;
     run.now_in_front(&name);
     Ok(Done::default())
 }
