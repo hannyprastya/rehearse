@@ -133,7 +133,7 @@ fn multipart_parts(json: &str, root: Option<&std::path::Path>) -> Result<Vec<Par
 
 /// `relative` under `root`, if it names a path there: not absolute, no `..`,
 /// no drive or backslash.
-fn inside(root: &std::path::Path, relative: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn inside(root: &std::path::Path, relative: &str) -> Option<std::path::PathBuf> {
     if relative.is_empty() || relative.contains([':', '\\']) || relative.starts_with('/') {
         return None;
     }

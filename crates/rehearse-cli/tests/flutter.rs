@@ -122,6 +122,7 @@ fn device() -> std::sync::MutexGuard<'static, ()> {
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_built_without_flutter_passes_through_the_outside_driver() {
     let _desktop = desktop();
+    let _pages = plain_pages();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the plain web page's flow was not run");
         return;
@@ -130,7 +131,7 @@ fn web_a_page_built_without_flutter_passes_through_the_outside_driver() {
     let out = tempfile::tempdir().unwrap();
     let o = rehearse(&dir, &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("4 passed, 0 failed"), "{}", text(&o));
+    assert!(text(&o).contains("5 passed, 0 failed"), "{}", text(&o));
     let run_dir = only_run(out.path());
     let run: serde_json::Value = serde_json::from_slice(&std::fs::read(run_dir.join("run.json")).unwrap()).unwrap();
     assert_eq!(run["flows"][0]["apps"][0]["driver"], "browser", "the outside driver, not one inside the page");
@@ -158,20 +159,31 @@ fn plain_page(html: &str, flows: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
-/// Runs a plain page's flow, which must fail; what `rehearse` said.
-fn fails_on_the_page(dir: &Path, flow: &str) -> String {
+/// The plain pages' tests run one at a time, each its flows in turn: a CI runner that starts several
+/// browsers at once, beside the example's own, leaves them no time to answer.
+static PLAIN_PAGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn plain_pages() -> std::sync::MutexGuard<'static, ()> {
+    PLAIN_PAGES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs a plain page's flows, which must all fail; what `rehearse` said of each, by its name.
+fn fail_on_the_page(dir: &Path, flows: usize) -> std::collections::BTreeMap<String, String> {
     let out = tempfile::tempdir().unwrap();
-    let file = format!("flows/{flow}.yaml");
-    let o = rehearse(dir, &["test", "--platform", "web", &file, "--output", out.path().to_str().unwrap()]);
+    let o = rehearse(dir, &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]);
     let said = text(&o);
     assert_eq!(o.status.code(), Some(1), "{said}");
-    said
+    assert!(said.contains(&format!("0 passed, {flows} failed")), "{said}");
+    // Each flow's part starts with its name and file: `kept  (flows/kept.yaml)`.
+    let parts = said.split("  (flows/").skip(1).filter_map(|p| p.split_once(".yaml)"));
+    parts.map(|(name, rest)| (name.to_string(), rest.to_string())).collect()
 }
 
 #[test]
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_that_keeps_its_date_is_told_from_a_date_of_the_wrong_form() {
     let _desktop = desktop();
+    let _pages = plain_pages();
     if rehearse_platform_desktop::web::find_browser().is_none() {
         eprintln!("note: no Chrome, Edge or Chromium here, so the date field's flows were not run");
         return;
@@ -195,19 +207,44 @@ fn web_a_page_that_keeps_its_date_is_told_from_a_date_of_the_wrong_form() {
             ),
         ],
     );
-    std::thread::scope(|s| {
-        let [form, kept, asked] = ["form", "kept", "asked"].map(|flow| s.spawn(|| fails_on_the_page(dir.path(), flow)));
-        let form = form.join().unwrap();
-        assert!(form.contains("takes its value as `2027-01-31`, and `31 December` is not one"), "{form}");
-        let kept = kept.join().unwrap();
-        assert!(kept.contains("the page put \"2026-07-13\" back"), "{kept}");
-        assert!(!kept.contains("is not one"), "the date's form was right: {kept}");
-        // A link ends at the browser's question, and steps meant for the page then name it.
-        let asked = asked.join().unwrap();
-        assert!(asked.contains("ok        3 openLink") && asked.contains("warn      4 see"), "{asked}");
-        assert!(asked.contains("a dialog of the page is open in front of it"), "{asked}");
-        assert!(asked.contains("the page's leave-this-page dialog \"\" is open"), "{asked}");
-    });
+    let said = fail_on_the_page(dir.path(), 3);
+    let (form, kept, asked) = (&said["form"], &said["kept"], &said["asked"]);
+    assert!(form.contains("takes its value as `2027-01-31`, and `31 December` is not one"), "{form}");
+    assert!(kept.contains("the page put \"2026-07-13\" back"), "{kept}");
+    assert!(!kept.contains("is not one"), "the date's form was right: {kept}");
+    // A link ends at the browser's question, and steps meant for the page then name it.
+    assert!(asked.contains("ok        3 openLink") && asked.contains("warn      4 see"), "{asked}");
+    assert!(asked.contains("a dialog of the page is open in front of it"), "{asked}");
+    assert!(asked.contains("the page's leave-this-page dialog \"\" is open"), "{asked}");
+}
+
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_page_that_cannot_be_given_a_file_says_why() {
+    let _desktop = desktop();
+    let _pages = plain_pages();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the file field's flows were not run");
+        return;
+    }
+    let page = r#"<!doctype html><title>files</title>
+        <label>Upload <input type="file" data-testid="file"></label>
+        <button data-testid="nothing">Nothing</button>"#;
+    let choose = |id: &str, file: &str| format!("  - chooseFile: {{ id: {id}, file: {file} }}\n");
+    let cases = [
+        ("several", choose("file", "[a.csv, b.csv]"), "its field takes one file, and the step gives it 2"),
+        ("nothing", choose("nothing", "a.csv"), "a tap on it opened no file chooser"),
+        ("typed", "  - setText: { id: file, to: a.csv }\n".to_string(), "a file field takes no typing"),
+    ];
+    let flows: Vec<(&str, &str)> = cases.iter().map(|(name, steps, _)| (*name, steps.as_str())).collect();
+    let dir = plain_page(page, &flows);
+    for f in ["a.csv", "b.csv"] {
+        std::fs::write(dir.path().join(f), "x").unwrap();
+    }
+    let said = fail_on_the_page(dir.path(), cases.len());
+    for (name, _, why) in &cases {
+        assert!(said[*name].contains(why), "{name}: {}", said[*name]);
+    }
 }
 /// This machine's theme is one for every app on it: a test that changes it
 /// runs alone, and the other desktop tests side by side.

@@ -160,6 +160,14 @@ impl FlowRun<'_> {
                 let typed = match &step.kind {
                     StepKind::SetText(a) => self.resolve(&a.to)?,
                     StepKind::Type(a) => self.resolve(&a.text)?,
+                    StepKind::ChooseFile(a) => {
+                        let mut names = Vec::new();
+                        for f in &a.files {
+                            let f = self.resolve(f)?;
+                            names.push(f.rsplit('/').next().unwrap_or(&f).to_string());
+                        }
+                        names.join(", ")
+                    }
                     _ => String::new(),
                 };
                 return Ok(made_words(step, shown, &typed).unwrap_or_default());
@@ -237,6 +245,7 @@ pub(crate) fn made_words(step: &Step, shown: &str, typed: &str) -> Option<String
         StepKind::DoubleTap(_) => format!("Double-tap {}.", it(shown)),
         StepKind::LongPress(_) => format!("Press and hold {}.", it(shown)),
         StepKind::SetText(_) => format!("Enter **{typed}** in {}.", it(shown)),
+        StepKind::ChooseFile(_) => format!("Choose **{typed}** with {}.", it(shown)),
         StepKind::Type(_) => format!("Type **{typed}**."),
         StepKind::Key(k) => format!("Press **{}**.", k.key),
         StepKind::Scroll(s) => format!("Scroll {}.", way(s.direction)),

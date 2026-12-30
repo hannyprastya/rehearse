@@ -26,6 +26,7 @@ pub(crate) async fn execute(run: &mut FlowRun<'_>, step: &Step, path: &[usize]) 
         StepKind::Swipe(a) => gesture::swipe(run, step, a).await,
         StepKind::Scroll(a) => gesture::scroll(run, step, a).await,
         StepKind::SetText(a) => input::set_text(run, step, a).await,
+        StepKind::ChooseFile(a) => input::choose_file(run, step, a).await,
         StepKind::Type(a) => input::type_text(run, step, a).await,
         StepKind::Erase(a) => input::erase(run, step, a).await,
         StepKind::Key(a) => input::key(run, step, a).await,

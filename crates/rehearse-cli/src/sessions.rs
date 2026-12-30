@@ -513,6 +513,10 @@ pub fn short_form(verb: &str, rest: &[String]) -> Option<String> {
     match (verb, rest) {
         (_, []) => None,
         ("setText", [r, text]) if is_ref(r) => Some(format!("setText: {{ ref: {r}, to: {} }}", quoted(text))),
+        ("chooseFile", [r, files @ ..]) if is_ref(r) && !files.is_empty() => Some(format!(
+            "chooseFile: {{ ref: {r}, file: [{}] }}",
+            files.iter().map(|f| quoted(f)).collect::<Vec<_>>().join(", ")
+        )),
         ("read", [r, name]) if is_ref(r) => Some(format!("read: {{ ref: {r}, as: {name} }}")),
         ("type", words) => Some(format!("type: {}", quoted(&words.join(" ")))),
         (_, [r]) if is_ref(r) => Some(format!("{verb}: {{ ref: {r} }}")),
@@ -541,6 +545,7 @@ mod tests {
         for f in [
             short_form("tap", &s(&["e12"])),
             short_form("setText", &s(&["e3", "x"])),
+            short_form("chooseFile", &s(&["e3", "a.csv", "b c.csv"])),
             short_form("system", &s(&["pin"])),
         ] {
             rehearse_host::parse_step(&f.unwrap(), None).unwrap();

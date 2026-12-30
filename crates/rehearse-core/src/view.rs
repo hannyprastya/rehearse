@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rehearse_flow::steps::{DoubleTap, LongPress, NotSee, Read, Scroll, See, SetText, System, Tap};
+use rehearse_flow::steps::{ChooseFile, DoubleTap, LongPress, NotSee, Read, Scroll, See, SetText, System, Tap};
 use rehearse_flow::{SYSTEM, Selector, Step, StepKind, Text, TextMatch};
 use rehearse_protocol::{Element, NodeId, Rect, States, Tree};
 use serde::Serialize;
@@ -231,7 +231,7 @@ pub struct ElementView {
 #[serde(rename_all = "camelCase")]
 pub struct FittingStep {
     pub step: Step,
-    /// The verb's argument a person has yet to give: `to`, for `setText`; `as`, for `read`.
+    /// The verb's argument a person has yet to give: `to`, for `setText`; `file`, for `chooseFile`; `as`, for `read`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<&'static str>,
 }
@@ -242,7 +242,10 @@ fn fitting(app: &str, on: Option<&str>, e: &Element, selector: &Selector) -> Vec
     let role = e.role.as_deref().unwrap_or_default();
     let selector = || selector.clone();
     let mut kinds: Vec<(StepKind, Option<&'static str>)> = Vec::new();
-    if does("setText") || role == "textField" {
+    if does("chooseFile") {
+        let step = ChooseFile { selector: selector(), files: vec![Text(String::new())] };
+        kinds.push((StepKind::ChooseFile(step), Some("file")));
+    } else if does("setText") || role == "textField" {
         kinds.push((StepKind::SetText(SetText { selector: selector(), to: Text(String::new()) }), Some("to")));
     }
     if does("tap") {
@@ -454,6 +457,15 @@ mod tests {
             settled: true,
             origin: None,
         }
+    }
+
+    #[test]
+    fn a_file_field_is_given_a_file_and_never_typed_into() {
+        let mut field = el(1, None, "textField", Some("Upload"), Some("upload"));
+        field.actions = vec!["tap".into(), "chooseFile".into()];
+        let steps = fitting("app", None, &field, &Selector { id: Some("upload".into()), ..Selector::default() });
+        assert_eq!((steps[0].step.kind.verb(), steps[0].needs), ("chooseFile", Some("file")));
+        assert!(steps.iter().all(|s| s.step.kind.verb() != "setText"));
     }
 
     #[test]

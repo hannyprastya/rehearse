@@ -3,6 +3,7 @@
 //! A verb's own file says only what is its own.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use tokio::time::Instant;
 use rehearse_flow::{Condition, Screenshots, Selector, Step, StepKind};
 use rehearse_ports::events::{Artifact, ArtifactKind, Failure, StepPath, StepStatus};
 use rehearse_ports::{Driver, DriverError, Event};
-use rehearse_protocol::{Ability, Action, DriverEvent, Element, ErrorCode, Tree};
+use rehearse_protocol::{Ability, Action, DriverEvent, Element, ErrorCode, NodeId, Tree};
 
 use crate::run::{FlowRun, fail, is_system};
 use crate::select::{self, MatchCx};
@@ -62,6 +63,22 @@ pub(crate) fn path_text(p: &[usize]) -> String {
 struct Found {
     element: Option<Element>,
     waited: bool,
+}
+
+/// What is done to an element a selector named.
+pub(crate) enum Touch {
+    Act(Action),
+    /// Files of this machine given to the file field it opens the chooser of.
+    ChooseFiles {
+        node: NodeId,
+        files: Vec<PathBuf>,
+    },
+}
+
+impl From<Action> for Touch {
+    fn from(a: Action) -> Self {
+        Touch::Act(a)
+    }
 }
 
 /// Whether a verb touches an app.
@@ -344,6 +361,7 @@ impl FlowRun<'_> {
             StepKind::DoubleTap(_) => "doubleTap",
             StepKind::LongPress(_) => "longPress",
             StepKind::SetText(_) => "setText",
+            StepKind::ChooseFile(_) => "chooseFile",
             StepKind::Type(_) => "type",
             StepKind::Erase(_) => "erase",
             StepKind::Key(_) => "key",
@@ -589,13 +607,13 @@ impl FlowRun<'_> {
     /// replaced between the two (a page still coming in builds its own anew) is `stale_ref`, and
     /// nothing was done to it: it is looked for again, until the step's time is up. A session's ref
     /// names that one element, so it is stale at once.
-    pub(crate) async fn act_on(
+    pub(crate) async fn act_on<T: Into<Touch>>(
         &mut self,
         app: &str,
         step: &Step,
         sel: &Selector,
         timeout: Duration,
-        action: impl Fn(&Element) -> Action + Send + Sync,
+        action: impl Fn(&Element) -> T + Send + Sync,
     ) -> Result<Element, Failure> {
         let mut deadline = Instant::now() + timeout;
         loop {
@@ -609,7 +627,15 @@ impl FlowRun<'_> {
                 found = self.wait_until(app, sel, Want::One, &mut deadline, timeout).await?;
             }
             let el = found.element.ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
-            match self.act(app, action(&el)).await {
+            let touch = action(&el).into();
+            let done = match touch {
+                Touch::Act(a) => self.act(app, a).await,
+                Touch::ChooseFiles { node, files } => {
+                    let d = self.driver(app)?;
+                    self.call(app, CALL_LIMIT * 2, d.choose_files(node, &files)).await
+                }
+            };
+            match done {
                 Err(f) if f.code == ErrorCode::StaleRef && sel.reference.is_none() && Instant::now() < deadline => {
                     self.wait_change(app, deadline).await;
                 }

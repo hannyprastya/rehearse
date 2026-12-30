@@ -52,6 +52,7 @@ steps! {
     "swipe" => Swipe,
     "scroll" => Scroll,
     "setText" => SetText,
+    "chooseFile" => ChooseFile,
     "type" => Type,
     "erase" => Erase,
     "key" => Key,
@@ -99,6 +100,7 @@ impl StepKind {
             StepKind::Location(_) | StepKind::Travel(_) | StepKind::Permissions(_) => Some(&["android", "ios"]),
             StepKind::DarkMode(_) => Some(&["windows", "macos", "android", "ios"]),
             StepKind::Window(_) => Some(&["windows", "macos", "android", "web"]),
+            StepKind::ChooseFile(_) => Some(&["web"]),
             _ => None,
         }
     }
@@ -117,6 +119,7 @@ impl StepKind {
                 out.extend(a.until.as_mut());
             }
             StepKind::SetText(a) => out.push(&mut a.selector),
+            StepKind::ChooseFile(a) => out.push(&mut a.selector),
             StepKind::See(a) => out.push(&mut a.selector),
             StepKind::NotSee(a) => out.push(&mut a.selector),
             StepKind::Read(a) => out.push(&mut a.selector),

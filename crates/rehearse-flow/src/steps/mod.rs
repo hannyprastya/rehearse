@@ -20,7 +20,7 @@ pub use app::{Back, ClearState, Kill, Launch, OpenLink, Permissions, Stop};
 pub use device::{AddMedia, Clipboard, DarkMode, HideKeyboard, Location, Orientation, Paste, Place, Travel, Window};
 pub use gesture::{DoubleTap, LongPress, Scroll, Swipe, Tap};
 pub use http::{Account, Expect, Http, METHODS};
-pub use input::{Erase, Key, SetText, Type};
+pub use input::{ChooseFile, Erase, Key, SetText, Type};
 pub use look::{NotSee, Read, See};
 pub use other::{MatchScreenshot, Network, Repeat, Retry, Run, Screenshot, Wait};
 pub use reuse::{FlowStep, StepsFile, files_called};

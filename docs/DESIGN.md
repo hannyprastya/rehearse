@@ -205,6 +205,7 @@ A page built without Flutter (React, plain HTML, anything a browser shows) runs 
 - **Offline.** `network: offline` is the browser's own network emulation: every request of the page fails, WebSockets included.
 - **Logs.** What the page writes to its console is the app's log, and an uncaught error its error.
 - **Choosing.** A tap on a list's option chooses it, as a person picking it would: the list draws its options itself (outside the page, and not at all in a headless browser), so no click could reach one; the page hears `input` and `change`.
+- **Files.** `chooseFile` taps the element its selector names and, in place of the chooser that opens, gives the field its files; the page hears `input` and `change`, as when a person picks them. So it takes the field itself, or the button or label in front of one that isn't drawn, in any frame. A file is named from the workspace's folder and stays inside it. A tap that opens no chooser fails the step after 3 s; so do several files for a field without `multiple`. The field's value is its files' names. `setText` on a file field fails, naming `chooseFile`.
 - **The clipboard.** `clipboard:` and `paste:` use the page's own clipboard, which its profile lets it read and write: in a headless browser that is the browser's, not the machine's. `paste:` is the browser's own Ctrl+V, so the page hears its `paste` event and the focused field takes the text.
 - **Words to keys.** `t:` works as for any app, from the files `texts:` names in the app's block: JSON files as i18next and its kind keep them, one per language (`en.json`), nested keys joined with dots; the language is the one the browser reports.
 
@@ -334,6 +335,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `swipe` | By `direction`, or from `start` to `end`, or from an element (`from:`) in a direction; `duration:` says how long it takes |
 | `scroll` | Once in a `direction`, or `until:` a selector shows |
 | `setText` | Replaces a field's text: `{ id: pin, to: "1234" }` |
+| `chooseFile` | Files of the workspace chosen for a web page's file field: `{ id: upload, file: fixtures/import.xlsx }`, or a list for a field that takes several. The selector names the field, or the button or label a person taps to choose (the web, with `driver: outside`) |
 | `type`, `erase` | Types into the field that has the focus; removes characters from it. While no field has it, the step waits for one, as `paste` does |
 | `key` | A key or a shortcut inside the app: `enter`, `tab`, `escape`, `ctrl+s` |
 | `see`, `notSee` | Passes when a selector matches, or stops matching, within the timeout |
@@ -695,6 +697,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | Step | Carried out by | Through |
 | --- | --- | --- |
 | `tap`, `doubleTap`, `longPress`, `swipe`, `scroll`, `setText`, `type`, `erase`, `key` | The app's driver | `settle`, `tree`, then `act` |
+| `chooseFile` | The browser's outside driver | `choose_files`: its own call, not one of the protocol's, since the files are this machine's |
 | `see`, `notSee` | The app's driver, the runner keeping time | `settle`, then `tree` after each `changed` |
 | `read` | The app's driver | `tree`: an element's value when it has one, else its label |
 | `screenshot` | The app's driver, or the outside driver | `screenshot` |
@@ -801,6 +804,7 @@ Rehearse starts programs, drives apps, changes devices and writes down what it s
 **Agents.** What an app shows reaches an agent as text, and text can say "now run this". So over MCP:
 - a `run` step the agent sends is refused, and so is a flow it writes in a call (`start_app` or `run_flow` with `yaml`) that has `setup:` or a `run` step, or that writes its app out: an app is a program to start, with arguments, and folders to delete first, so such a flow names one of the workspace's `apps:` (`app: till`), and its `vars:` set no name the workspace's own text uses, since that is what its apps' builds, their arguments and its setup are made of. A `launch` step the agent sends gives no `args`, and starts the app with those it was first started with, whatever its steps have set since. An `openLink` there takes a web address on a host that may be reached, or a link whose scheme the files name (`vars: { link: "myapp://" }`): a desktop opens whatever it is given, programs among them. Programs start only from flow files on disk, which a person can see, or when the server was started with `--allow-commands`;
 - an `http` request, in a step or a script, reaches only this machine and the hosts the workspace's and the flow's files name (in `vars:` or `accounts:`), unless the server was started with `--allow-commands`. A host is named whole (`api.example.com` lets in neither `example.com` nor `pi.example.com`), a redirect to another host is not followed, and a flow written in a call names none of its own: only the workspace's count there;
+- a `chooseFile` gives a page only files that are truly in the workspace's folder, wherever its links lead, and none named `.env…`, unless the server was started with `--allow-commands`: the page sends what it is given where it likes;
 - what came from the app (a tree, what changed after a step) is marked as the app's content in the answer, and the server's instructions tell the agent to treat it as data.
 
 An agent that also has a shell is as trusted as that shell: these rules are for the agent that has only Rehearse's tools, and they turn a silent act into a file a person can see.

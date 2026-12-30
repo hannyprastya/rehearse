@@ -211,6 +211,7 @@ pub trait Driver: Send + Sync + Debug {
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError>;   // a PNG
     async fn set_network(&self, online: bool) -> Result<(), DriverError>;
     async fn ping(&self) -> Result<(), DriverError>;
+    async fn choose_files(&self, node: NodeId, files: &[PathBuf]) -> Result<(), DriverError>;   // the browser's only
     fn events(&self) -> broadcast::Receiver<DriverEvent>;        // changed, log, error, lifecycle
     fn is_connected(&self) -> bool;
 }

@@ -357,6 +357,7 @@ pub fn fake_hello(platform: &str) -> Hello {
             "doubleTap",
             "longPress",
             "setText",
+            "chooseFile",
             "type",
             "erase",
             "scroll",
@@ -395,6 +396,8 @@ pub struct FakeDriver {
     actions: Mutex<Vec<Action>>,
     faults: Mutex<Faults>,
     connected: AtomicBool,
+    /// The files each `choose_files` was given.
+    chosen: Mutex<Vec<Vec<std::path::PathBuf>>>,
     /// The device's clipboard, as `setClipboard` left it.
     clipboard: Mutex<Option<String>>,
     /// The picture `screenshot` gives, when a test sets one; else a 1x1 PNG.
@@ -415,6 +418,7 @@ impl FakeDriver {
             actions: Mutex::new(Vec::new()),
             faults: Mutex::new(Faults::default()),
             connected: AtomicBool::new(true),
+            chosen: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
             screen: Mutex::new(None),
         })
@@ -428,6 +432,11 @@ impl FakeDriver {
     /// The actions done so far.
     pub fn actions(&self) -> Vec<Action> {
         lock(&self.actions).clone()
+    }
+
+    /// The files chosen so far, a list for each time.
+    pub fn chosen(&self) -> Vec<Vec<std::path::PathBuf>> {
+        lock(&self.chosen).clone()
     }
 
     pub fn set_faults(&self, faults: Faults) {
@@ -510,6 +519,16 @@ impl Driver for FakeDriver {
             return Ok(false);
         }
         Ok(true)
+    }
+
+    async fn choose_files(
+        &self,
+        _node: rehearse_protocol::NodeId,
+        files: &[std::path::PathBuf],
+    ) -> Result<(), DriverError> {
+        self.check().await?;
+        lock(&self.chosen).push(files.to_vec());
+        Ok(())
     }
 
     async fn screenshot(&self) -> Result<Vec<u8>, DriverError> {

@@ -11,6 +11,7 @@
 //! when the DOM and the network have both been quiet a moment.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -162,18 +163,19 @@ const TREE_FN: &str = r#"(...closed) => {
       const box = el.tagName === 'OPTION' && el.closest('select') || el;
       const r = rectOf(box);
       const field = role === 'textField' || role === 'comboBox';
+      const file = el.tagName === 'INPUT' && el.type === 'file';
       const secret = el.tagName === 'INPUT' && el.type === 'password';
       // A list's value is the words of what is chosen, as a person reads it.
       // A control that only looks like a field (a button with role=combobox, as a Radix Select's)
       // has an empty `value` of a button's own: its value is the words it shows.
       const typed = ['INPUT', 'TEXTAREA'].includes(el.tagName);
       const shown = el.tagName === 'SELECT' ? (el.selectedOptions[0] || {}).text
-        : typed ? el.value : textOf(el);
+        : file ? Array.from(el.files).map(f => f.name).join(', ') : typed ? el.value : textOf(el);
       const value = field ? (secret ? undefined : clean(shown))
         : role === 'slider' ? clean(el.value) : undefined;
       const tappable = TAPS.includes(role) || el.hasAttribute('onclick') || el.hasAttribute('tabindex');
       const actions = tappable ? ['tap', 'doubleTap', 'longPress'] : [];
-      if (role === 'textField') actions.push('setText');
+      if (role === 'textField') actions.push(file ? 'chooseFile' : 'setText');
       if (el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(s.overflowY)) actions.push('scroll');
       const ac = el.getAttribute('aria-checked'), as = el.getAttribute('aria-selected');
       nodes.push(el);
@@ -281,6 +283,9 @@ const UNCOVERED: Duration = Duration::from_secs(5);
 /// How long a field set as its picker sets it may show its old value before the page counts as
 /// having put it back: a page that controls its field draws the new one once its state has changed.
 const REDRAWN: Duration = Duration::from_secs(2);
+
+/// How long a tap may take to open a file chooser.
+const CHOOSER: Duration = Duration::from_secs(3);
 
 /// Scrolls a page by most of what shows of it: the element given, else the nearest of its
 /// containers that scrolls that way; with none, the page itself when it scrolls, else what scrolls
@@ -578,6 +583,7 @@ impl BrowserDriver {
                 "doubleTap",
                 "longPress",
                 "setText",
+                "chooseFile",
                 "type",
                 "erase",
                 "scroll",
@@ -1019,6 +1025,48 @@ impl BrowserDriver {
         self.cdp.input("Input.dispatchKeyEvent", up).await.map_err(failed)
     }
 
+    /// Taps a node and gives the field whose chooser that opens these files. The browser is told to say
+    /// that a chooser opens rather than to open it.
+    async fn give_files(&self, place: &Where, at: Point, files: &[PathBuf]) -> Result<(), DriverError> {
+        let opens = self.cdp.next_event(place, "Page.fileChooserOpened");
+        let chooser = self
+            .unless_dialog(async {
+                self.click(at, 1).await?;
+                match tokio::time::timeout(CHOOSER, opens).await {
+                    Ok(p) => p.map_err(failed),
+                    Err(_) => Err(DriverError::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "a tap on it opened no file chooser within {}s: name the file field, or the button or \
+                             label a person taps to choose a file",
+                            CHOOSER.as_secs()
+                        ),
+                    )),
+                }
+            })
+            .await?;
+        if files.len() > 1 && chooser.get("mode").and_then(Value::as_str) != Some("selectMultiple") {
+            return Err(DriverError::new(
+                ErrorCode::Unsupported,
+                format!("its field takes one file, and the step gives it {}", files.len()),
+            ));
+        }
+        let Some(field) = chooser.get("backendNodeId") else {
+            return Err(DriverError::new(
+                ErrorCode::Unsupported,
+                "the chooser it opened is not a file field's (`<input type=\"file\">`), and can't be given files",
+            ));
+        };
+        let params = json!({ "files": files, "backendNodeId": field });
+        let mut opened = self.dialog.subscribe();
+        tokio::select! {
+            biased;
+            r = self.cdp.call_where(place, "DOM.setFileInputFiles", params) => r.map(|_| ()).map_err(failed),
+            // The page heard of its files, and asks something: the flow's next step answers.
+            Ok(_) = opened.wait_for(Option::is_some) => Ok(()),
+        }
+    }
+
     async fn insert(&self, text: &str) -> Result<(), DriverError> {
         self.cdp.call("Input.insertText", json!({ "text": text })).await.map(|_| ()).map_err(failed)
     }
@@ -1142,6 +1190,7 @@ impl Driver for BrowserDriver {
                 let js = format!(
                     "(() => {{ const el = {el}; if (!el || !el.isConnected) return false; \
                      if (el.readOnly || el.getAttribute('aria-readonly') === 'true') return 'readOnly'; \
+                     if (el.tagName === 'INPUT' && el.type === 'file') return 'file'; \
                      if (el.tagName === 'INPUT' && ['date', 'month', 'week', 'time', 'datetime-local'].includes(el.type)) \
                        return 'parts:' + el.type; \
                      el.scrollIntoView({{ block: 'center', behavior: 'instant' }}); el.focus(); \
@@ -1181,6 +1230,13 @@ impl Driver for BrowserDriver {
                                 "a {kind} field takes its value as `{form}`, and `{text}` is not one: it keeps \
                                  \"{was}\""
                             ),
+                        ));
+                    }
+                    Value::String(s) if s == "file" => {
+                        return Err(DriverError::new(
+                            ErrorCode::Unsupported,
+                            "a file field takes no typing: `chooseFile: { id: …, file: … }` gives it a file of the \
+                             workspace",
                         ));
                     }
                     Value::String(s) if s == "readOnly" => {
@@ -1250,6 +1306,27 @@ impl Driver for BrowserDriver {
                 self.cdp.input("Input.dispatchKeyEvent", up).await.map_err(failed)
             }
         }
+    }
+
+    async fn choose_files(&self, node: NodeId, files: &[PathBuf]) -> Result<(), DriverError> {
+        if let Some(d) = self.open_dialog() {
+            return Err(Self::dialog_in_the_way(&d));
+        }
+        if dialog::is_dialog_node(node) {
+            return Err(DriverError::new(ErrorCode::StaleRef, "the dialog has been answered: it is no longer there"));
+        }
+        let (place, _, _) = self.place_of(node)?;
+        let at = self.centre(node).await?;
+        let say =
+            |on: bool| self.cdp.call_where(&place, "Page.setInterceptFileChooserDialog", json!({ "enabled": on }));
+        if let Where::Target(_) = place {
+            self.cdp.call_where(&place, "Page.enable", json!({})).await.map_err(failed)?;
+        }
+        say(true).await.map_err(failed)?;
+        let done = self.give_files(&place, at, files).await;
+        // Put back either way. The page may be gone, or held up by a dialog: then no answer comes.
+        let _ = tokio::time::timeout(Duration::from_secs(1), say(false)).await;
+        done
     }
 
     async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {

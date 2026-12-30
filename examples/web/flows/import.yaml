@@ -1,0 +1,21 @@
+# Files chosen for a page: through its file field, through the button or the
+# label in front of one that isn't drawn, and in a frame of another site.
+# The files are named from the workspace's folder.
+name: files chosen for an import
+app:
+  web: site
+  driver: outside
+steps:
+  - openLink: import.html
+  - chooseFile: { id: statement, file: fixtures/january.csv }
+  - see: { id: statement, value: january.csv }
+  - see: { id: heard, text: "input and change: 2026-01-05;1200" }
+  # The button is what a person taps; the field behind it takes several.
+  - chooseFile: { text: Choose bills, file: [fixtures/january.csv, fixtures/february.csv] }
+  - see: { id: dialog.message, text: Import january.csv and february.csv? }
+  - tap: { id: dialog.ok }
+  - see: { id: imported, text: Imported january.csv and february.csv }
+  - chooseFile: { id: photo, file: fixtures/february.csv }
+  - see: { id: added, text: Added february.csv }
+  - chooseFile: { id: proof, file: fixtures/january.csv }
+  - see: { id: sent, text: Sent january.csv }

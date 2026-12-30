@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Bank</title></head>
+<body>
+  <label for="proof">Proof</label>
+  <input id="proof" data-testid="proof" type="file">
+  <p data-testid="sent">Nothing sent</p>
+  <script>
+    document.getElementById('proof').addEventListener('change', (e) => {
+      document.querySelector('[data-testid=sent]').textContent = 'Sent ' + e.target.files[0].name;
+    });
+  </script>
+</body>
+</html>

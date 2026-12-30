@@ -1762,6 +1762,102 @@ async fn the_clipboard_is_set_and_read_and_the_keyboard_put_away() {
     assert!(actions.contains(&Action::HideKeyboard), "{actions:?}");
 }
 
+/// A flow whose app is a web page.
+fn on_the_web(steps: &str) -> String {
+    format!("name: F\napp: {{ web: site, driver: outside }}\nsteps:\n{steps}")
+}
+
+/// A browser, whose page is the contract's app, and a workspace with files to choose.
+fn browser_and_files() -> (Rig, tempfile::TempDir) {
+    let hub = FakeHub::new();
+    let drivers: Arc<Mutex<BTreeMap<String, Arc<FakeDriver>>>> = Default::default();
+    let d2 = drivers.clone();
+    let device = Arc::new(FakeDevice::new("web", hub.clone(), move |name| {
+        let d = FakeDriver::new(ContractApp::new());
+        d2.lock().unwrap().insert(name.into(), d.clone());
+        Some(d)
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("fixtures")).unwrap();
+    for f in ["fixtures/a.csv", "fixtures/b.csv", ".env", ".env.staging"] {
+        std::fs::write(dir.path().join(f), "x").unwrap();
+    }
+    (Rig { engine: Engine::new(hub, vec![device.clone()]), device, drivers }, dir)
+}
+
+#[tokio::test]
+async fn files_of_the_workspace_are_chosen_by_their_whole_path() {
+    let (r, dir) = browser_and_files();
+    let steps = "  - eval: \"${output.second = 'fixtures/b.csv'}\"\n  - chooseFile: { id: signIn, file: fixtures/a.csv }\n  - chooseFile: { id: signIn, file: [fixtures/a.csv, \"${output.second}\"] }\n";
+    let c = run(&r, &on_the_web(steps), &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let whole = |f: &str| std::path::absolute(dir.path().join("fixtures").join(f)).unwrap();
+    let chosen = r.drivers.lock().unwrap()["app"].chosen();
+    assert_eq!(chosen, [vec![whole("a.csv")], vec![whole("a.csv"), whole("b.csv")]]);
+}
+
+#[tokio::test]
+async fn a_file_outside_the_workspace_or_that_is_not_there_is_never_chosen() {
+    let (r, dir) = browser_and_files();
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    let whole = outside.path().to_string_lossy().replace('\\', "/");
+    for (named, why) in [
+        ("../secret.txt", "stays inside it"),
+        (whole.as_str(), "stays inside it"),
+        ("fixtures", "no file at"),
+        ("fixtures/c.csv", "no file at"),
+    ] {
+        let step = format!("  - chooseFile: {{ id: signIn, file: \"{named}\" }}\n");
+        let c = run(&r, &on_the_web(&step), &options_in(dir.path())).await;
+        let said = c.failure_message();
+        assert!(said.starts_with("bad_flow: `chooseFile`") && said.contains(why), "{named}: {said}");
+    }
+    assert!(r.drivers.lock().unwrap()["app"].chosen().is_empty());
+}
+
+#[tokio::test]
+async fn an_agents_session_gives_a_page_no_environment_and_nothing_a_link_leads_to() {
+    let (r, dir) = browser_and_files();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("key.txt"), "x").unwrap();
+    let mut refused = vec![".env", ".env.staging"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(elsewhere.path(), dir.path().join("linked")).unwrap();
+        refused.push("linked/key.txt");
+    }
+    // A junction, which needs no rights as a symbolic link does.
+    #[cfg(windows)]
+    if std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(dir.path().join("linked"))
+        .arg(elsewhere.path())
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        refused.push("linked/key.txt");
+    }
+    let mut o = options_in(dir.path());
+    o.allow_commands = false;
+    for named in refused {
+        let step = on_the_web(&format!("  - chooseFile: {{ id: signIn, file: {named} }}\n"));
+        let c = run(&r, &step, &o).await;
+        assert!(c.failure_message().starts_with("unsupported: this session may not give"), "{}", c.failure_message());
+        assert!(r.drivers.lock().unwrap()["app"].chosen().is_empty(), "{named}");
+        // A person's own flow may.
+        let c = run(&r, &step, &options_in(dir.path())).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    }
+    let c = run(&r, &on_the_web("  - chooseFile: { id: signIn, file: fixtures/a.csv }\n"), &o).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
+
+#[test]
+fn a_file_is_chosen_only_on_the_web() {
+    let e = Flow::from_yaml(&flow("  - chooseFile: { id: upload, file: a.csv }\n")).unwrap_err().to_string();
+    assert!(e.contains("`chooseFile` can't be done on") && e.contains("only on web"), "{e}");
+}
+
 #[tokio::test]
 async fn random_data_comes_again_from_the_runs_seed() {
     let r = rig();

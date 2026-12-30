@@ -149,13 +149,33 @@ impl Cdp {
         value_of(&r)
     }
 
-    /// A command where `place` says: a frame of another site's session, else the page's.
-    pub(crate) async fn call_where(&self, place: &Where, method: &str, params: Value) -> Result<Value, String> {
-        let session = match place {
+    /// The session of what `place` says: a frame of another site's, else the page's.
+    fn session_of<'a>(&'a self, place: &'a Where) -> &'a str {
+        match place {
             Where::Target(s) => s.as_str(),
             Where::Page | Where::World(_) => self.session.as_str(),
-        };
-        self.devtools.call(Some(session), method, params, CALL_LIMIT).await
+        }
+    }
+
+    /// A command where `place` says: a frame of another site's session, else the page's.
+    pub(crate) async fn call_where(&self, place: &Where, method: &str, params: Value) -> Result<Value, String> {
+        self.devtools.call(Some(self.session_of(place)), method, params, CALL_LIMIT).await
+    }
+
+    /// The next event of this name where `place` says, from when this was called.
+    pub(crate) fn next_event(&self, place: &Where, name: &'static str) -> impl Future<Output = Result<Value, String>> {
+        let (mut heard, ours) = (self.devtools.events(), self.session_of(place).to_string());
+        async move {
+            loop {
+                match heard.recv().await {
+                    Ok((Some(s), method, params)) if s == ours && method == name => return Ok(params),
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => {
+                        return Err("the browser closed its connection".into());
+                    }
+                }
+            }
+        }
     }
 
     /// A command to the browser itself, no page's.
