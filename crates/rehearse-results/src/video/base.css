@@ -8,7 +8,7 @@
   --font: "Segoe UI Variable Display", "SF Pro Display", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Read by the engine. */
   --theme: light;        /* when none is chosen */
-  --move: .9;            /* seconds the camera takes */
+  --move: .72;           /* seconds the camera takes */
   --zoom: 2;             /* the closest it goes by itself */
   --spring: 0;           /* how far it overshoots: 0 glides, 1.2 bounces */
   --tilt: 0;             /* degrees the device leans, seen whole */

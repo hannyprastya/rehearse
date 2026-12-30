@@ -44,11 +44,11 @@
     stage.classList.add('own-background');
     stage.style.background = L.background.startsWith('#') ? L.background : `center / cover url("${L.background}")`;
   }
-  const MOVE = number('--move', .9), ZOOM = number('--zoom', 2), SPRING = number('--spring', 0),
+  const MOVE = number('--move', .72), ZOOM = number('--zoom', 2), SPRING = number('--spring', 0),
     TILT = number('--tilt', 0), FLOAT = number('--float', 0), ROOM = number('--room', .2),
     SCREENS = word('--screens', 'fade'), WORDS_IN = word('--words-in', 'rise');
   const move = (x) => (SPRING > 0 ? bounce(x, SPRING) : smooth(x));
-  const [CHANGE, TOUCH] = [.45, .25]; // seconds a new screen takes to come in, and a change to a part of one
+  const [CHANGE, TOUCH] = [.36, .2]; // seconds a new screen takes to come in, and a change to a part of one
 
   // The device: which, and the room it has beside the words.
   const steps = S.steps;
@@ -303,7 +303,7 @@
 
     // The screen: the last one of the step before going over into this one's, then the one after it.
     const prev = i > 0 ? steps[i - 1].afterImg || steps[i - 1].beforeImg : null;
-    const came = prev ? span(p, 0, .25) : 1;
+    const came = prev ? span(p, 0, .2) : 1;
     if (prev && came < 1) prev.style.opacity = 1;
     if (s.beforeImg) s.beforeImg.style.opacity = came;
     else if (prev) prev.style.opacity = 1;
@@ -325,11 +325,11 @@
     // The caption: in, and out at the step's end.
     setCaption(i);
     const over = t >= endAt;
-    const gone = over ? smooth(span(t, endAt, endAt + .25)) : smooth(span(p, s.dur - .22, s.dur));
-    const come = out(span(p, .08, .5));
+    const gone = over ? smooth(span(t, endAt, endAt + .25)) : smooth(span(p, s.dur - .18, s.dur));
+    const come = out(span(p, .05, .4));
     caption.style.opacity = (captionWords.length ? span(p, .02, .1) : come) * (1 - gone);
     caption.style.transform = `${captionAt} translateY(${captionWords.length ? 0 : (1 - come) * 2.4 * U}px)`;
-    if (captionWords.length) oneByOne(captionWords, p, .06, .045);
+    if (captionWords.length) oneByOne(captionWords, p, .04, .035);
     const typedIn = caption.querySelector('.typed');
     if (typedIn) {
       const [from, to] = s.typing || [s.act, s.dur];
@@ -344,12 +344,13 @@
     const pressed = s.act;
     const at = s.point || last_(i);
     if (at) {
-      const lands = pressed - .08, leaves = Math.max(.1, lands - .85);
+      const lands = pressed - .08, leaves = Math.max(.1, lands - .68);
       const g = s.point ? smooth(span(p, leaves, lands)) : 1, from = s.from || at;
       const [vx, vy] = [at[0] - from[0], at[1] - from[1]], arc = Math.sin(Math.PI * g) * .08;
       const on = seen({ x: from[0] + vx * g - vy * arc, y: from[1] + vy * g + vx * arc, w: 0, h: 0 }, v);
-      // On the screen, also while what it leaves is out of the camera's view.
-      const px = clamp(on.x, sx, sx + sw), py = clamp(on.y, sy, sy + sh);
+      // What it leaves may be out of the camera's view: it waits inside the screen, clear of the edge.
+      const inside = (v, a, b) => { const o = Math.max(v - b, a - v, 0), in_ = Math.min(o, 5 * U); return clamp(v, a, b) + (v > b ? -in_ : in_); };
+      const px = inside(on.x, sx, sx + sw), py = inside(on.y, sy, sy + sh);
       const push = s.taps ? 1 - .2 * Math.sin(Math.PI * span(p, pressed, pressed + .26)) : 1;
       pointer.style.transform = `translate(${px}px, ${py}px) scale(${k * push})`;
       const begun = steps.findIndex((x) => x.point);

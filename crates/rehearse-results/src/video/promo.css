@@ -1,6 +1,6 @@
 /* `promo`: lively, for showing off. */
 #stage {
-  --accent: #7c5cff; --theme: dark; --zoom: 2.4; --spring: .75; --move: .85; --tilt: 9; --float: .7; --screens: push; --words-in: words;
+  --accent: #7c5cff; --theme: dark; --zoom: 2.4; --spring: .75; --move: .68; --tilt: 9; --float: .7; --screens: push; --words-in: words;
   --bg: color-mix(in oklab, var(--accent) 20%, #06070d); --ink: #fff; --muted: rgba(255,255,255,.74); --card: rgba(14,15,26,.72); --edge: rgba(255,255,255,.14);
   --warm: oklch(from var(--accent) .68 .19 calc(h + 62)); --cool: oklch(from var(--accent) .72 .15 calc(h - 66));
   background: var(--bg);

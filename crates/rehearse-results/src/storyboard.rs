@@ -25,16 +25,16 @@ const PROMO: &str = include_str!("video/promo.css");
 const OWN_STYLE: &str = "style";
 
 /// How long a title card holds at least, and at most; and an end card.
-const TITLE_CARD: (f64, f64) = (2.8, 6.0);
-const END_CARD: f64 = 2.4;
+const TITLE_CARD: (f64, f64) = (2.2, 4.5);
+const END_CARD: f64 = 2.0;
 /// The camera and the pointer on their way to the element.
-const ARRIVE: f64 = 1.15;
+const ARRIVE: f64 = 0.9;
 /// From the press to what it does.
-const PRESS: f64 = 0.3;
+const PRESS: f64 = 0.25;
 /// The screen after, coming in.
-const CHANGE: f64 = 0.45;
+const CHANGE: f64 = 0.36;
 /// The screen after, looked at.
-const SEE: f64 = 1.0;
+const SEE: f64 = 0.8;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,7 +154,7 @@ impl Storyboard {
             0.0
         } else {
             let read = chars(&self.title) + self.intro.as_deref().map_or(0.0, |i| chars(&plain(i)));
-            ms((1.4 + read * 0.045).clamp(TITLE_CARD.0, TITLE_CARD.1))
+            ms((1.2 + read * 0.035).clamp(TITLE_CARD.0, TITLE_CARD.1))
         };
         self.end_card = if self.look.end_card == Some(false) { 0.6 } else { END_CARD };
         let mut t = self.title_card;
@@ -244,16 +244,16 @@ impl Storyboard {
 impl Scene {
     /// Each part takes the time it needs, and no more for a scene that is longer.
     fn time(&mut self, pace: Option<f64>) {
-        let read = 0.8 + self.text.chars().count() as f64 * 0.05;
-        let arrive = if self.rect.is_some() { ARRIVE } else { 0.5 };
-        self.act = (read * 0.6).min(2.8).max(arrive);
+        let read = 0.6 + self.text.chars().count() as f64 * 0.04;
+        let arrive = if self.rect.is_some() { ARRIVE } else { 0.4 };
+        self.act = (read * 0.6).min(2.2).max(arrive);
         let mut then = self.act + PRESS;
         self.typing = self.typed.as_ref().map(|t| {
-            let long = (t.chars().count() as f64 * 0.07).clamp(0.5, 2.2);
+            let long = (t.chars().count() as f64 * 0.055).clamp(0.4, 1.7);
             (then, then + long)
         });
         if let Some((_, end)) = self.typing {
-            then = end + 0.15;
+            then = end + 0.1;
         }
         self.change = self.after.as_ref().map(|_| then);
         let shown = if self.after.is_some() { then + CHANGE } else { then };
@@ -389,6 +389,16 @@ mod tests {
         assert_eq!(press(long), press(short), "the same press");
         assert_eq!(long.start, ms(short.start + short.dur));
         assert_eq!(b.total, ms(long.start + long.dur + b.end_card));
+    }
+
+    #[test]
+    fn a_short_step_is_over_in_two_and_a_half_seconds() {
+        let long = "Tap each product the customer buys, such as Coffee beans 250 g.";
+        let b = board(vec![scene("Tap **Pay**."), scene(long)], serde_json::json!({}));
+        assert!(b.steps[0].dur <= 2.5, "{}", b.steps[0].dur);
+        // No quicker than people read: 25 characters a second.
+        assert!(b.steps[1].dur >= long.chars().count() as f64 / 25.0, "{}", b.steps[1].dur);
+        assert!(b.title_card <= 4.5);
     }
 
     #[test]
