@@ -223,6 +223,9 @@ impl Workspace {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(g) = &self.guide {
+            g.check()?;
+        }
         if let Some(ai) = &self.ai {
             ai.check()?;
         }

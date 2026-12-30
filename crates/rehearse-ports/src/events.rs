@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+pub use rehearse_flow::GuideLook;
 use rehearse_protocol::{ErrorCode, LogLevel};
 use serde::{Deserialize, Serialize};
 
@@ -156,7 +157,7 @@ pub enum Event {
         locale: String,
         /// How its video looks: the flow's `guide:`, over the workspace's.
         #[serde(default)]
-        look: rehearse_flow::GuideLook,
+        look: GuideLook,
     },
     /// A step of the guide: its words, and its picture (an artifact of kind
     /// `guide`), taken before the step acted, its element ringed.
@@ -187,9 +188,12 @@ pub enum Event {
         flow: usize,
         step: StepPath,
         picture: String,
-        /// How much of the screen the step changed, in percent of its pixels: a new screen, or a part of it.
+        /// The step led to another screen, and didn't change a part of the one it was on.
         #[serde(default)]
-        changed: f64,
+        new_screen: bool,
+        /// The part of the picture that changed, in its pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        area: Option<rehearse_protocol::Rect>,
     },
     SetupStarted {
         flow: usize,

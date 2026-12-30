@@ -7,8 +7,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rehearse_ports::events::{ArtifactKind, FlowStatus};
+use rehearse_ports::events::{ArtifactKind, FlowStatus, GuideLook};
 use rehearse_ports::{Event, Sink};
+use rehearse_protocol::Rect;
+
+use crate::storyboard::{Scene, Storyboard, VERSION, esc, inline, plain};
 
 /// Which pages: Markdown, or one HTML page per flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,8 +29,9 @@ struct Draft {
     title: String,
     intro: Option<String>,
     locale: String,
-    /// How its video looks, as the flow and workspace said: passed on to the page.
-    look: serde_json::Value,
+    /// How its video looks, as the flow and workspace said.
+    look: GuideLook,
+    platform: Option<String>,
     steps: Vec<Page>,
 }
 
@@ -38,10 +42,12 @@ struct Page {
     words: String,
     picture: Option<String>,
     note: Option<String>,
-    rect: Option<rehearse_protocol::Rect>,
+    rect: Option<Rect>,
     verb: String,
     typed: Option<String>,
     after: Option<String>,
+    new_screen: bool,
+    area: Option<Rect>,
 }
 
 /// Writes guides as their flows pass. Says what it wrote in `written`.
@@ -107,14 +113,11 @@ impl GuideSink {
     }
 }
 
-/// The animated page a video guide is drawn from.
-const VIDEO_PAGE: &str = include_str!("guide_video.html");
-
 impl GuideSink {
     /// `guide.html` (the page, playable), `storyboard.json`, and the pictures:
     /// `01.png` before step 1, `01-after.png` once it has acted.
     fn write_video(&mut self, d: &Draft, dir: &Path) -> std::io::Result<()> {
-        let mut files = Vec::new();
+        let mut steps = Vec::new();
         for (i, page) in d.steps.iter().enumerate() {
             let keep = |from: &Option<String>, name: String| -> std::io::Result<Option<Kept>> {
                 match from.as_ref().and_then(|p| self.pictures.get(p)) {
@@ -127,28 +130,39 @@ impl GuideSink {
             };
             let before = keep(&page.picture, format!("{:02}.png", i + 1))?;
             let after = keep(&page.after, format!("{:02}-after.png", i + 1))?;
-            files.push((before, after));
+            let words = inline(&page.words);
+            steps.push(Scene {
+                n: i + 1,
+                text: plain(&words),
+                words,
+                app: whose(&d.steps, i).map(esc),
+                note: page.note.as_deref().map(esc),
+                size: before.as_ref().and_then(|(_, s)| *s),
+                before: before.map(|(n, _)| n),
+                after: after.map(|(n, _)| n),
+                rect: page.rect,
+                verb: page.verb.clone(),
+                taps: presses(&page.verb),
+                // A secret typed shows as dots, as a person would see it.
+                typed: page.typed.as_ref().map(|t| if t.contains("***") { "••••".into() } else { t.clone() }),
+                new_screen: page.new_screen,
+                area: page.area,
+                ..Scene::default()
+            });
         }
-        let mut look = d.look.clone();
-        if let Some(logo) = look.get("logo").and_then(serde_json::Value::as_str).map(PathBuf::from) {
-            let name = format!("logo.{}", logo.extension().and_then(|e| e.to_str()).unwrap_or("png"));
-            if std::fs::copy(&logo, dir.join(&name)).is_ok() {
-                look["logo"] = serde_json::Value::String(name);
-            } else {
-                look["logo"] = serde_json::Value::Null;
-            }
-        }
-        let board = storyboard(d, &files, look);
-        std::fs::write(dir.join("storyboard.json"), serde_json::to_vec_pretty(&board).unwrap_or_default())?;
-        // Inlined, so the page needs nothing beside it but its pictures; `</` can't close the script.
-        let json = serde_json::to_string(&board).unwrap_or_default().replace("</", "<\\/");
-        let page = VIDEO_PAGE
-            .replace("__STORYBOARD__", &json)
-            .replace("__TITLE__", &esc(&d.title))
-            .replace("__LANG__", &esc(&d.locale));
-        let path = dir.join("guide.html");
-        std::fs::write(&path, page)?;
-        self.written.push(path);
+        let mut board = Storyboard {
+            version: VERSION.into(),
+            file: d.file.clone(),
+            title: d.title.clone(),
+            intro: d.intro.as_deref().map(inline),
+            locale: d.locale.clone(),
+            platform: d.platform.clone(),
+            steps,
+            ..Storyboard::default()
+        };
+        board.set_look(d.look.clone());
+        board.write(dir)?;
+        self.written.push(dir.join("guide.html"));
         Ok(())
     }
 }
@@ -163,90 +177,12 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-/// A video's size in pixels, by the look's `size`.
-pub fn video_size(size: Option<&str>) -> (u32, u32) {
-    match size {
-        Some("720p") => (1280, 720),
-        Some("square") => (1080, 1080),
-        Some("vertical") => (1080, 1920),
-        _ => (1920, 1080),
-    }
-}
-
-/// How long a title card, and an end card, hold.
 /// A picture written beside the guide: its file's name, and its size when known.
 type Kept = (String, Option<(u32, u32)>);
-
-const TITLE_CARD: f64 = 2.8;
-const END_CARD: f64 = 2.4;
-
-/// How long a step holds: `pace`, else long enough to read its words and see what it types.
-fn step_seconds(words: &str, typed: Option<&str>, pace: Option<f64>) -> f64 {
-    if let Some(p) = pace {
-        return p;
-    }
-    let reading = words.chars().count() as f64 * 0.035;
-    let typing = typed.map_or(0.0, |t| t.chars().count() as f64 * 0.09);
-    (2.6 + reading + typing).clamp(3.2, 7.5)
-}
 
 /// The steps a pointer presses: they get a press and a ripple.
 fn presses(verb: &str) -> bool {
     matches!(verb, "tap" | "doubleTap" | "longPress" | "setText" | "chooseFile" | "paste" | "system")
-}
-
-/// The storyboard: the page's every scene, its timing and its look.
-fn storyboard(d: &Draft, files: &[(Option<Kept>, Option<Kept>)], look: serde_json::Value) -> serde_json::Value {
-    let (width, height) = video_size(look.get("size").and_then(serde_json::Value::as_str));
-    let pace = look.get("pace").and_then(serde_json::Value::as_f64);
-    let title_card =
-        if look.get("titleCard").and_then(serde_json::Value::as_bool) == Some(false) { 0.0 } else { TITLE_CARD };
-    let mut t = title_card;
-    let mut steps = Vec::new();
-    for (i, page) in d.steps.iter().enumerate() {
-        let (before, after) = &files[i];
-        let size = before.as_ref().and_then(|(_, s)| *s);
-        // A secret typed shows as dots, as a person would see it.
-        let typed = page.typed.as_ref().map(|t| if t.contains("***") { "••••".to_string() } else { t.clone() });
-        let dur = step_seconds(&page.words, typed.as_deref(), pace);
-        let zoom = match (page.rect, size) {
-            (Some(r), Some((w, _))) if r.width > 0.0 => (0.4 * f64::from(w) / r.width).clamp(1.0, 1.5),
-            _ => 1.0,
-        };
-        let who = whose(&d.steps, i).map(esc);
-        steps.push(serde_json::json!({
-            "n": i + 1,
-            "words": inline(&page.words),
-            "app": who,
-            "note": page.note.as_deref().map(esc),
-            "before": before.as_ref().map(|(n, _)| n),
-            "after": after.as_ref().map(|(n, _)| n),
-            "size": size.map(|(w, h)| [w, h]),
-            "rect": page.rect.map(|r| serde_json::json!({ "x": r.x, "y": r.y, "width": r.width, "height": r.height })),
-            "verb": page.verb,
-            "taps": presses(&page.verb),
-            "typed": typed,
-            "start": t,
-            "dur": dur,
-            "zoom": zoom,
-        }));
-        t += dur;
-    }
-    let total = t + END_CARD;
-    serde_json::json!({
-        "width": width,
-        "height": height,
-        "fps": 30,
-        "title": d.title,
-        "intro": d.intro.as_deref().map(inline),
-        "locale": d.locale,
-        "done": "Done",
-        "look": look,
-        "titleCard": title_card,
-        "endCard": END_CARD,
-        "total": total,
-        "steps": steps,
-    })
 }
 
 /// "On **manager**:" before a step when the app changes from the step before's.
@@ -273,29 +209,6 @@ fn markdown(d: &Draft, pictures: &[Option<String>]) -> String {
         s.push('\n');
     }
     s
-}
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// The little Markdown a step's words use: `**bold**` and `*emphasis*`.
-fn inline(s: &str) -> String {
-    let mut out = String::new();
-    let e = esc(s);
-    let mut rest = e.as_str();
-    let mut bold = false;
-    while let Some(i) = rest.find("**") {
-        out.push_str(&rest[..i]);
-        out.push_str(if bold { "</strong>" } else { "<strong>" });
-        bold = !bold;
-        rest = &rest[i + 2..];
-    }
-    out.push_str(rest);
-    if bold {
-        out.push_str("</strong>");
-    }
-    out
 }
 
 fn html(d: &Draft, pictures: &[Option<String>]) -> String {
@@ -340,7 +253,12 @@ impl Sink for GuideSink {
                     d.title = title.clone();
                     d.intro = intro.clone();
                     d.locale = locale.clone();
-                    d.look = serde_json::to_value(look).unwrap_or_default();
+                    d.look = look.clone();
+                }
+            }
+            Event::AppConnected { flow, platform, .. } => {
+                if let Some(d) = self.drafts.get_mut(flow) {
+                    d.platform.get_or_insert_with(|| platform.clone());
                 }
             }
             Event::Artifact { artifact, .. } if artifact.kind == ArtifactKind::Guide => {
@@ -358,14 +276,17 @@ impl Sink for GuideSink {
                         verb: verb.clone(),
                         typed: typed.clone(),
                         after: None,
+                        new_screen: false,
+                        area: None,
                     });
                 }
             }
-            Event::GuideAfter { flow, step, picture, .. } => {
+            Event::GuideAfter { flow, step, picture, new_screen, area } => {
                 if let Some(p) =
                     self.drafts.get_mut(flow).and_then(|d| d.steps.iter_mut().rev().find(|p| &p.step == step))
                 {
                     p.after = Some(picture.clone());
+                    (p.new_screen, p.area) = (*new_screen, *area);
                 }
             }
             Event::FlowFinished { flow, status, .. } => {
@@ -532,7 +453,13 @@ mod tests {
                 typed: Some("***".into()),
             },
             shot("r/guide/01-after.png"),
-            Event::GuideAfter { flow: 1, step: vec![1], picture: "r/guide/01-after.png".into(), changed: 100.0 },
+            Event::GuideAfter {
+                flow: 1,
+                step: vec![1],
+                picture: "r/guide/01-after.png".into(),
+                new_screen: true,
+                area: None,
+            },
             Event::FlowFinished { flow: 1, status: FlowStatus::Passed, duration_ms: 1, failure: None },
         ] {
             sink.event(&e).unwrap();

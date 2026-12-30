@@ -14,7 +14,9 @@ use std::time::Duration;
 use base64::Engine as _;
 use muxide::api::{MuxerBuilder, VideoCodec};
 use openh264::OpenH264API;
-use openh264::encoder::{BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, UsageType, VuiConfig};
+use openh264::encoder::{
+    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, QpRange, RateControlMode, VuiConfig,
+};
 use openh264::formats::YUVBuffer;
 use rehearse_process::Devtools;
 use serde_json::{Value, json};
@@ -116,7 +118,12 @@ impl<W: std::io::Write> Mp4<W> {
             .max_frame_rate(FrameRate::from_hz(fps as f32))
             // Every frame given is kept, however hard it is to fit.
             .skip_frames(false)
-            .usage_type(UsageType::ScreenContentRealTime)
+            .rate_control_mode(RateControlMode::Bufferbased)
+            // Never coarser than a sharp picture needs. The encoder's mode for screens is no better at
+            // them: it goes no finer than 26, where small text is soft.
+            .qp(QpRange::new(12, 24))
+            .adaptive_quantization(false)
+            .background_detection(false)
             .complexity(Complexity::High)
             // Says how `i420` made the colours, so no player has to guess.
             .vui(VuiConfig::bt709());
@@ -463,6 +470,27 @@ mod tests {
         let y = i420(&two, 2, 2);
         assert_eq!(&y[..4], &[63, 32, 63, 32], "each its own light");
         assert_eq!((y[4], y[5]), (171, 179));
+    }
+
+    #[test]
+    fn small_text_stays_sharp() {
+        use openh264::formats::YUVSource;
+        let (w, h) = (640usize, 360usize);
+        // Strokes a pixel or two wide in rows, as small words are.
+        let ink = |x: usize, y: usize| y % 18 < 11 && (x * 7 + (x / 9) * 5 + (y / 4) * 3) % 11 < 4;
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| [if ink(i % w, i / w) { 30 } else { 250 }; 3]).collect();
+        let mut mp4 = Mp4::new(Vec::new(), w as u32, h as u32, 30).unwrap();
+        let mut decoder = openh264::decoder::Decoder::new().unwrap();
+        let yuv = i420(&rgb, w, h);
+        let mut off = f64::MAX;
+        for _ in 0..8 {
+            let bits = mp4.encoder.encode(&YUVBuffer::from_vec(yuv.clone(), w, h)).unwrap().to_vec();
+            let Some(seen) = decoder.decode(&bits).unwrap() else { continue };
+            let stride = seen.strides().0;
+            let rows = (0..h).flat_map(|y| seen.y()[y * stride..y * stride + w].iter().zip(&yuv[y * w..y * w + w]));
+            off = rows.map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2)).sum::<f64>() / (w * h) as f64;
+        }
+        assert!(off < 6.0, "a mean square of {off:.1} off, of 255");
     }
 
     #[test]

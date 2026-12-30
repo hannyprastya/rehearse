@@ -1,0 +1,54 @@
+/* `guide`: calm and clear, for showing how. */
+#stage { --bg: #eef0f7; --glow-1: color-mix(in oklab, var(--accent) 26%, var(--bg)); --glow-2: color-mix(in oklab, var(--accent) 13%, #ffe9d6); background: var(--bg); }
+#stage.dark { --bg: #0e1016; --ink: #f3f4f8; --muted: #a2a8ba; --card: #1b1e28; --edge: rgba(255,255,255,.1); --glow-2: color-mix(in oklab, var(--accent) 22%, var(--bg)); }
+#backdrop i { filter: blur(calc(var(--u) * 14)); }
+#backdrop i:nth-child(1) { width: 62%; height: 80%; left: -16%; top: -34%; background: var(--glow-1); }
+#backdrop i:nth-child(2) { width: 56%; height: 76%; right: -14%; bottom: -36%; background: var(--glow-2); }
+#backdrop i:nth-child(3) { display: none; }
+/* The device */
+#device { background: #fff; box-shadow: 0 0 0 1px var(--edge), 0 calc(var(--u) * 1) calc(var(--u) * 2.4) rgba(16,20,45,.10), 0 calc(var(--u) * 4) calc(var(--u) * 9) rgba(16,20,45,.20); }
+#device.phone { background: #0b0d12; box-shadow: 0 0 0 2px #2b2f3a, 0 calc(var(--u) * 4) calc(var(--u) * 9) rgba(16,20,45,.32); }
+.dark #device { box-shadow: 0 0 0 1px rgba(255,255,255,.13), 0 calc(var(--u) * 4) calc(var(--u) * 10) rgba(0,0,0,.55); }
+#chrome { gap: calc(var(--u) * .8); padding: 0 calc(var(--u) * 1.5); background: #f4f5f8; border-bottom: 1px solid rgba(20,22,28,.08); }
+.dark #chrome { background: #262a36; border-color: rgba(255,255,255,.08); }
+#chrome i { width: calc(var(--u) * 1.15); height: calc(var(--u) * 1.15); border-radius: 50%; flex: none; }
+#chrome .pill { height: 56%; flex: 1; max-width: 46%; margin: 0 auto; border-radius: 99px; background: rgba(20,22,28,.07); }
+.dark #chrome .pill { background: rgba(255,255,255,.09); }
+#chrome .name { flex: 1; font-size: calc(var(--u) * 1.35); color: var(--muted); font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#chrome svg { height: 38%; flex: none; color: var(--muted); }
+/* The words */
+#title, #end { display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; }
+#title { align-items: flex-start; gap: calc(var(--u) * 2.6); padding: 0 52% 0 7%; }
+.card h1 { font-size: calc(var(--u) * 6.6); line-height: 1.06; letter-spacing: -.028em; font-weight: 700; }
+.card p { font-size: calc(var(--u) * 2.5); line-height: 1.5; color: var(--muted); }
+#title .bar { width: calc(var(--u) * 6); height: calc(var(--u) * .7); border-radius: 99px; background: var(--accent); }
+#title img.logo { max-height: calc(var(--u) * 8); max-width: 60%; object-fit: contain; }
+#end { align-items: center; text-align: center; gap: calc(var(--u) * 2.4); padding: 0 12%; }
+.done { width: calc(var(--u) * 11); height: calc(var(--u) * 11); border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); box-shadow: 0 calc(var(--u) * 2) calc(var(--u) * 6) color-mix(in srgb, var(--accent) 45%, transparent); }
+.done svg { width: 52%; height: 52%; }
+.tall #title { justify-content: flex-start; padding: 9% 8% 0; }
+.tall .card h1 { font-size: calc(var(--u) * 8.6); }
+.tall .card p { font-size: calc(var(--u) * 3.6); }
+#caption { display: flex; align-items: center; gap: calc(var(--u) * 1.8); }
+#caption .n { flex: none; width: calc(var(--u) * 4.2); height: calc(var(--u) * 4.2); border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: calc(var(--u) * 2); font-variant-numeric: tabular-nums; }
+#caption .w { font-size: calc(var(--u) * 2.7); line-height: 1.36; font-weight: 500; letter-spacing: -.008em; text-wrap: pretty; }
+#caption strong { font-weight: 700; color: color-mix(in oklab, var(--accent) 88%, var(--ink)); }
+.dark #caption strong { color: color-mix(in oklab, var(--accent) 45%, #fff); }
+#caption .who { display: block; margin-bottom: .2em; font-size: .62em; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+#caption .note { display: block; margin-top: .35em; font-size: .68em; color: var(--muted); }
+#caption .typed { display: block; width: max-content; max-width: 100%; box-sizing: border-box; margin-top: .4em; overflow-wrap: anywhere; padding: .16em .6em; border-radius: .4em; background: var(--edge); font: 500 .86em/1.4 ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace; }
+.caret { display: inline-block; width: 2px; height: 1em; vertical-align: -.15em; margin-left: 2px; background: var(--accent); }
+.cap-bottom #caption, .cap-top #caption { left: 50%; width: max-content; max-width: 84%; padding: calc(var(--u) * 1.6) calc(var(--u) * 2.8) calc(var(--u) * 1.6) calc(var(--u) * 1.8); border-radius: calc(var(--u) * 2.4); background: var(--card); box-shadow: 0 0 0 1px var(--edge), 0 calc(var(--u) * 1.6) calc(var(--u) * 4.6) rgba(16,20,45,.17); }
+.cap-side #caption { left: 7%; width: 37%; top: 50%; flex-direction: column; align-items: flex-start; gap: calc(var(--u) * 2.6); }
+.cap-side #caption .n { width: calc(var(--u) * 5.4); height: calc(var(--u) * 5.4); font-size: calc(var(--u) * 2.5); }
+.cap-side #caption .w { font-size: calc(var(--u) * 4.5); line-height: 1.24; font-weight: 600; letter-spacing: -.02em; }
+.cap-side #caption .typed { font-size: .72em; }
+.tall #caption .w { font-size: calc(var(--u) * 4); }
+.tall #caption .n { width: calc(var(--u) * 6); height: calc(var(--u) * 6); font-size: calc(var(--u) * 2.9); }
+.tall #caption { gap: calc(var(--u) * 2.6); }
+#callout { padding: calc(var(--u) * .9) calc(var(--u) * 1.5); border-radius: calc(var(--u) * 1.2); background: #14161c; color: #fff; font-size: calc(var(--u) * 2.1); line-height: 1.35; font-weight: 550; box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 3) rgba(10,12,20,.35); }
+#callout::after { content: ""; position: absolute; left: var(--tip, 50%); width: calc(var(--u) * 1.3); height: calc(var(--u) * 1.3); margin-left: calc(var(--u) * -.65); background: inherit; transform: rotate(45deg); }
+#callout.above::after { bottom: calc(var(--u) * -.55); }
+#callout.below::after { top: calc(var(--u) * -.55); }
+#progress { left: 0; right: 0; bottom: 0; height: calc(var(--u) * .55); background: var(--edge); }
+#progress b { background: var(--accent); }

@@ -14,8 +14,10 @@ mod guide;
 mod history;
 mod html;
 mod junit;
+mod storyboard;
 
 pub use files::{ArtifactSink, JsonlSink, safe_relative};
 pub use fold::{FlowDoc, FlowTry, Report, ReportSink, RunDoc, StepDoc};
 pub use guide::{GuideFormat, GuideSink};
 pub use history::{FlakyStep, PastRun, flaky_steps, past_run, past_runs};
+pub use storyboard::{Scene, Storyboard};

@@ -644,3 +644,46 @@ fn a_step_no_build_of_its_app_can_do_is_refused_with_its_line() {
         read(passes).unwrap_or_else(|e| panic!("{e}\n{passes}"));
     }
 }
+
+fn guide(yaml: &str) -> Result<rehearse_flow::GuideSpec, String> {
+    let g: rehearse_flow::GuideSpec = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+    g.check().map(|()| g)
+}
+
+#[test]
+fn a_guides_look_and_what_makes_no_sense_in_one() {
+    let g = guide("{ style: promo, background: '#101426', captions: side, size: 1440p, fps: 60, endCard: false, done: { en: All set, de: Fertig } }").unwrap();
+    assert_eq!(g.done.unwrap().in_language("de-AT"), "Fertig");
+    for (yaml, says) in [
+        ("fps: 24", "`fps` is 30 or 60"),
+        ("captions: left", "`captions: left` is one of auto, bottom"),
+        ("size: 4k", "1440p"),
+        ("background: '#123'", "is a colour such as"),
+        ("style: ../elsewhere", "a folder inside the workspace"),
+        ("style: /etc", "a folder inside the workspace"),
+        ("done: [a]", "words per language"),
+        ("sparkle: true", "unknown field `sparkle`"),
+    ] {
+        let e = guide(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+    // The workspace's is looked at as a flow's is.
+    assert!(rehearse_flow::Workspace::from_yaml("guide: { fps: 24 }").unwrap_err().to_string().contains("30 or 60"));
+}
+
+#[test]
+fn a_flows_look_goes_over_the_workspaces_and_names_its_files_whole() {
+    let flow = guide("{ style: promo, background: '#101426', endCard: true }").unwrap().look();
+    let ours =
+        guide("{ style: styles/acme, logo: art/logo.svg, background: art/bg.jpg, endCard: false }").unwrap().look();
+    let base = std::path::Path::new("ws");
+    let look = flow.over(&ours).from_folder(base);
+    assert_eq!((look.style.as_deref(), look.background.as_deref()), (Some("promo"), Some("#101426")));
+    assert_eq!(
+        (look.end_card, look.logo),
+        (Some(true), Some(base.join("art/logo.svg").to_string_lossy().into_owned()))
+    );
+    let look = ours.from_folder(base);
+    assert_eq!(look.own_style().map(std::path::Path::new), Some(base.join("styles/acme").as_path()));
+    assert_eq!(look.background.as_deref().map(std::path::Path::new), Some(base.join("art/bg.jpg").as_path()));
+}

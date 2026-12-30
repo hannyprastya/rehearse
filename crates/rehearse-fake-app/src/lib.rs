@@ -131,7 +131,10 @@ pub async fn serve(
                 tx.send(Message::Binary(frame.into())).await.map_err(|e| e.to_string())?;
                 let scale = params.get("scale").and_then(Value::as_f64).filter(|_| options.finer);
                 let bytes = PNG_1X1.len();
-                RpcMessage::response(id, scale.map_or(json!({ "bytes": bytes }), |s| json!({ "bytes": bytes, "scale": s })))
+                RpcMessage::response(
+                    id,
+                    scale.map_or(json!({ "bytes": bytes }), |s| json!({ "bytes": bytes, "scale": s })),
+                )
             }
             method::ACT => match serde_json::from_value::<Action>(params) {
                 Err(e) => RpcMessage::error(id, RpcError { code: -32602, message: e.to_string(), data: None }),

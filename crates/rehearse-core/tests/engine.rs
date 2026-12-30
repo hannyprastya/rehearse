@@ -2095,15 +2095,19 @@ async fn a_video_guide_keeps_the_screen_as_it_is_and_the_screen_after() {
     assert_eq!(steps[0].2, "setText");
     assert_eq!(steps[0].3.as_deref(), Some("1234"), "what the step types");
     assert_eq!(steps[1].1.map(|r| (r.x, r.y)), Some((20.0, 180.0)), "the sign-in button's place");
-    let afters: Vec<Vec<usize>> = c
+    let afters: Vec<(Vec<usize>, bool)> = c
         .events()
         .into_iter()
         .filter_map(|e| match e {
-            Event::GuideAfter { step, .. } => Some(step),
+            Event::GuideAfter { step, new_screen, .. } => Some((step, new_screen)),
             _ => None,
         })
         .collect();
-    assert_eq!(afters, [vec![1], vec![2]], "a picture after each step");
+    assert_eq!(
+        afters,
+        [(vec![1], false), (vec![2], true)],
+        "a picture after each step, and whether it is another screen"
+    );
     // As it is: no ring drawn round the button.
     let (_, _, png) =
         c.artifacts().into_iter().find(|(p, k, _)| *k == ArtifactKind::Guide && p.ends_with("guide/02.png")).unwrap();
@@ -2131,17 +2135,26 @@ async fn a_video_guides_finer_pictures_cover_the_secret_the_step_has_just_typed(
         let (_, _, png) = c.artifacts().into_iter().find(|(p, _, _)| p.ends_with(name)).unwrap();
         rehearse_core::picture::Picture::from_png(&png).unwrap()
     };
-    let at = |p: &rehearse_core::picture::Picture, x: u32, y: u32| p.rgba[((y * p.width + x) * 4) as usize..][..4].to_vec();
+    let at =
+        |p: &rehearse_core::picture::Picture, x: u32, y: u32| p.rgba[((y * p.width + x) * 4) as usize..][..4].to_vec();
     let before = picture("guide/01.png");
     assert_eq!((before.width, before.height), (800, 1200), "drawn finer than the screen");
     assert_eq!(at(&before, 50, 210), [12, 26, 90, 255], "nothing typed yet, nothing covered");
     // The field is at (20, 100) on the screen, so at (40, 200) in the picture.
     assert_eq!(at(&picture("guide/01-after.png"), 50, 210), [40, 40, 40, 255], "the PIN just typed, covered");
-    assert_eq!(at(&picture("guide/02.png"), 25, 105), [6, 13, 90, 255], "where it would be on the screen, left as it was");
-    let rects: Vec<_> = c.events().into_iter().filter_map(|e| match e {
-        Event::GuideStep { rect, .. } => rect.map(|r| (r.x, r.y)),
-        _ => None,
-    }).collect();
+    assert_eq!(
+        at(&picture("guide/02.png"), 25, 105),
+        [6, 13, 90, 255],
+        "where it would be on the screen, left as it was"
+    );
+    let rects: Vec<_> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideStep { rect, .. } => rect.map(|r| (r.x, r.y)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(rects[1], (40.0, 360.0), "the button, in the picture's pixels");
 }
 

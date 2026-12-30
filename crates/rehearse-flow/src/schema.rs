@@ -551,20 +551,30 @@ pub fn environment() -> Value {
 
 /// A flow's `guide:`, or the workspace's: a title and an opening, and how its video looks.
 fn guide() -> Value {
+    let colour = "^#[0-9a-fA-F]{6}$";
     json!({
         "type": "object",
         "properties": {
             "title": text("The guide's heading; the flow's name when none"),
             "intro": text("Markdown before the first step"),
+            "style": text("The video's design: guide (calm, the default), promo (lively), or a folder of the workspace with a style.css"),
             "frame": { "enum": ["auto", "phone", "browser", "window", "none"], "description": "Around the screen in a video" },
             "pointer": { "enum": ["auto", "finger", "cursor", "none"], "description": "What touches, in a video" },
-            "theme": { "enum": ["light", "dark"] },
-            "accent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "The highlight's and the captions' colour" },
+            "theme": { "enum": ["light", "dark"], "description": "The style's own when none" },
+            "accent": { "type": "string", "pattern": colour, "description": "The highlight's and the captions' colour" },
+            "background": text("Behind the screen: a colour such as #101426, or a picture from the workspace's folder"),
             "font": text("A font family for the words"),
-            "size": { "enum": ["1080p", "720p", "square", "vertical"] },
+            "captions": { "enum": ["auto", "bottom", "top", "side", "none"], "description": "Where the words are: beside a phone and below the rest, when auto" },
+            "size": { "enum": ["1080p", "720p", "1440p", "square", "vertical"] },
+            "fps": { "enum": [30, 60], "description": "Frames a second; 30 when none" },
             "pace": { "type": "number", "minimum": 1, "maximum": 30, "description": "Seconds a step holds; by its words when none" },
             "titleCard": { "type": "boolean", "description": "The title card before the steps" },
-            "logo": text("A picture for the title and end cards, from the workspace's folder")
+            "endCard": { "type": "boolean", "description": "The end card after them" },
+            "done": { "oneOf": [
+                text("The end card's words; Done in English when none"),
+                { "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }
+            ] },
+            "logo": text("A picture for the title card, from the workspace's folder")
         },
         "additionalProperties": false
     })

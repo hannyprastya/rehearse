@@ -136,6 +136,17 @@ impl Picture {
         self.rgba.chunks(4).all(|p| p[0] < 8 && p[1] < 8 && p[2] < 8)
     }
 
+    /// The colour there is most of.
+    fn background(&self) -> [u8; 4] {
+        let shade = |p: &[u8]| (usize::from(p[0] >> 4) << 8) | (usize::from(p[1] >> 4) << 4) | usize::from(p[2] >> 4);
+        let mut seen = vec![0usize; 4096];
+        for p in self.rgba.chunks(4) {
+            seen[shade(p)] += 1;
+        }
+        let most = (0..seen.len()).max_by_key(|i| seen[*i]).unwrap_or_default();
+        self.rgba.chunks(4).find(|p| shade(p) == most).map_or([0; 4], |p| [p[0], p[1], p[2], p[3]])
+    }
+
     /// The area around the rectangle, `margin` pixels on each side, clipped to the picture.
     pub fn around(&self, rect: Rect, margin: f64) -> Result<Picture, String> {
         self.crop(Rect {
@@ -152,6 +163,8 @@ impl Picture {
 pub struct Difference {
     /// The share of pixels that differ, in percent.
     pub percent: f64,
+    /// The least rectangle around all of those; none when no pixel does.
+    pub area: Option<Rect>,
     /// The new picture, dimmed, with the pixels that differ in red.
     pub picture: Picture,
 }
@@ -165,13 +178,16 @@ pub fn compare(kept: &Picture, now: &Picture) -> Result<Difference, String> {
             kept.width, kept.height, now.width, now.height
         ));
     }
-    const NOISE: i32 = 24;
     let mut differing = 0usize;
+    // The least and the greatest column and row with a pixel that differs.
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    let width = now.width.max(1) as usize;
     let mut out = Vec::with_capacity(now.rgba.len());
-    for (a, b) in kept.rgba.chunks(4).zip(now.rgba.chunks(4)) {
-        let off = a.iter().zip(b).any(|(x, y)| (i32::from(*x) - i32::from(*y)).abs() > NOISE);
-        if off {
+    for (i, (a, b)) in kept.rgba.chunks(4).zip(now.rgba.chunks(4)).enumerate() {
+        if !same(a, b) {
             differing += 1;
+            let (x, y) = ((i % width) as u32, (i / width) as u32);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
             out.extend_from_slice(&[255, 0, 0, 255]);
         } else {
             out.extend(b[..3].iter().map(|c| 128 + c / 2));
@@ -181,8 +197,44 @@ pub fn compare(kept: &Picture, now: &Picture) -> Result<Difference, String> {
     let total = (now.width * now.height).max(1) as f64;
     Ok(Difference {
         percent: differing as f64 * 100.0 / total,
+        area: (differing > 0).then(|| Rect {
+            x: f64::from(x0),
+            y: f64::from(y0),
+            width: f64::from(x1 - x0 + 1),
+            height: f64::from(y1 - y0 + 1),
+        }),
         picture: Picture { width: now.width, height: now.height, rgba: out },
     })
+}
+
+/// A channel off by no more than this is the same: encoders' and antialiasing's noise.
+const NOISE: i32 = 24;
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (i32::from(*x) - i32::from(*y)).abs() <= NOISE)
+}
+
+/// Whether `dark` is `light` with a shade over it, as a dialog puts over the screen it opens on:
+/// much of what `light` shows is still there, darker by as much as its background.
+pub fn shaded(light: &Picture, dark: &Picture) -> bool {
+    let (plain, plain_dark) = (light.background(), dark.background());
+    let sum = |c: [u8; 4]| c[..3].iter().map(|v| f64::from(*v)).sum::<f64>();
+    let by = sum(plain_dark) / sum(plain).max(1.0);
+    let under = |p: &[u8]| [0, 1, 2].map(|i| (f64::from(p[i]) * by) as u8);
+    if (light.width, light.height) != (dark.width, dark.height)
+        || !(0.2..0.95).contains(&by)
+        || !same(&under(&plain), &plain_dark)
+    {
+        return false;
+    }
+    let (mut shown, mut still) = (0usize, 0usize);
+    for (a, b) in light.rgba.chunks(4).zip(dark.rgba.chunks(4)) {
+        if !same(a, &plain) {
+            shown += 1;
+            still += usize::from(same(&under(a), &b[..3]));
+        }
+    }
+    shown > 0 && still * 5 >= shown * 2
 }
 
 #[cfg(test)]
@@ -236,13 +288,32 @@ mod tests {
     }
 
     #[test]
+    fn a_dialogs_shade_is_told_from_a_darker_screen() {
+        let (white, ink) = ([255, 255, 255, 255], [20, 20, 20, 255]);
+        let line = |at: u32| picture(40, 40, move |_, y| if y == at { ink } else { white });
+        // The same line under the shade, and a white box over the rest.
+        let dialog = picture(40, 40, |x, y| match (x, y) {
+            (_, 3) => [9, 9, 9, 255],
+            (12..28, 15..25) => white,
+            _ => [117, 117, 117, 255],
+        });
+        assert!(shaded(&line(3), &dialog));
+        assert!(!shaded(&line(30), &dialog), "another screen, on a darker background");
+        assert!(!shaded(&dialog, &line(3)), "lighter, not darker");
+        assert!(!shaded(&line(3), &line(3)), "the same screen has no shade");
+    }
+
+    #[test]
     fn the_share_that_differs_ignoring_noise() {
         let a = picture(10, 10, |_, _| [100, 100, 100, 255]);
         let noisy = picture(10, 10, |_, _| [110, 95, 100, 255]);
         assert_eq!(compare(&a, &noisy).unwrap().percent, 0.0);
+        assert!(compare(&a, &noisy).unwrap().area.is_none());
         let changed = picture(10, 10, |x, y| if x < 2 && y < 5 { [0, 0, 0, 255] } else { [100, 100, 100, 255] });
         let d = compare(&a, &changed).unwrap();
         assert!((d.percent - 10.0).abs() < 1e-9, "{}", d.percent);
+        let area = d.area.unwrap();
+        assert_eq!((area.x, area.y, area.width, area.height), (0.0, 0.0, 2.0, 5.0), "around what differs");
         assert_eq!(&d.picture.rgba[..4], &[255, 0, 0, 255], "a differing pixel in red");
         assert!(compare(&a, &picture(5, 5, |_, _| [0; 4])).unwrap_err().contains("10x10"));
     }

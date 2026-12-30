@@ -19,7 +19,7 @@ pub use environment::{Chosen, Environment, TagFilter};
 pub use error::FlowError;
 pub use flow::{
     AndroidBuild, AppDriver, AppSpec, Command, DeviceSpec, Flow, GuideLook, GuideSpec, IosBuild, Permission, Ready,
-    SYSTEM, SetupCommand,
+    SYSTEM, SetupCommand, Words, pick_language,
 };
 pub use plan::Plan;
 pub use selector::{Selector, TextMatch};

@@ -252,7 +252,7 @@ final class _Driver with WidgetsBindingObserver {
         final budget = _param<num>(params, 'budgetMs');
         return p.Settled(await _surface.settle(Duration(milliseconds: budget.toInt()))).toJson();
       case p.Methods.screenshot:
-        final asked = params['scale'];
+        final asked = params is Map ? params['scale'] : null;
         final scale = asked is num ? asked.toDouble().clamp(1.0, 4.0) : 1.0;
         final png = await _surface.screenshot(scale);
         _connection?.picture(id, png);

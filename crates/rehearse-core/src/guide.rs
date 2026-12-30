@@ -2,6 +2,7 @@
 //! a picture of what the reader is about to touch, ringed, and the step's
 //! words. The results' guide writer makes the pages from them.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use rehearse_flow::steps::{Direction, System};
@@ -10,7 +11,7 @@ use rehearse_ports::Event;
 use rehearse_ports::events::{Artifact, ArtifactKind, Failure};
 use rehearse_protocol::{Element, ErrorCode, Rect};
 
-use crate::picture::Picture;
+use crate::picture::{Picture, compare, shaded};
 use crate::pipeline::{CALL_LIMIT, Want, needs_app};
 use crate::run::{FlowRun, fail, is_system};
 
@@ -28,16 +29,34 @@ const FINE: f64 = 2560.0;
 pub struct Before {
     app: String,
     path: Vec<usize>,
-    picture: Picture,
+    shown: Shown,
 }
 
 /// A picture for the guide, its secrets covered.
+#[derive(Debug)]
 struct Shown {
     picture: Picture,
     /// Its pixels for each of the screen's, which elements' rectangles are in.
     scale: f64,
     /// The system kept the screen out of it.
     blank: bool,
+    /// For a video, what is on the screen, by its elements' ids, else their words.
+    holds: HashSet<String>,
+}
+
+impl Shown {
+    /// Whether `next` is another screen, and not this one with a part changed: most of what is here is
+    /// gone. A dialog opened or closed over the same screen is no other, though its elements are.
+    fn left_for(&self, next: &Shown) -> bool {
+        let least = self.holds.len().min(next.holds.len());
+        let gone = if least == 0 {
+            // A screen with no elements to go by: by its picture.
+            compare(&self.picture, &next.picture).map_or(true, |d| d.percent > 50.0)
+        } else {
+            self.holds.intersection(&next.holds).count() * 2 < least
+        };
+        gone && !shaded(&self.picture, &next.picture) && !shaded(&next.picture, &self.picture)
+    }
 }
 
 /// A rectangle of the screen, in the pixels of a picture `scale` times as fine.
@@ -67,9 +86,8 @@ impl FlowRun<'_> {
         let intro = spec.intro.clone().and_then(|i| self.vars.resolve(&rehearse_flow::Text(i)).ok());
         let locale = self.guide_locale();
         let workspace = self.opts.workspace.guide.as_ref().map(rehearse_flow::GuideSpec::look).unwrap_or_default();
-        let mut look = spec.look().over(&workspace);
-        // A logo is named from the workspace's folder; the writer copies it beside the guide.
-        look.logo = look.logo.map(|l| self.opts.base.join(l).to_string_lossy().into_owned());
+        // The files a look names are from the workspace's folder; the writer copies them beside the guide.
+        let look = spec.look().over(&workspace).from_folder(&self.opts.base);
         self.bus.emit(Event::GuideStarted { flow: self.index, title, intro, locale, look });
     }
 
@@ -113,8 +131,7 @@ impl FlowRun<'_> {
                         note = Some("The system keeps this screen out of pictures, so it shows black here.".into());
                     }
                     if opts.video {
-                        self.guide_after =
-                            Some(Before { app: app.clone(), path: path.to_vec(), picture: shown.picture });
+                        self.guide_after = Some(Before { app: app.clone(), path: path.to_vec(), shown });
                     }
                 }
                 Err(e) => note = Some(format!("No picture: {}", e.message)),
@@ -145,11 +162,11 @@ impl FlowRun<'_> {
         }
         let _ = self.settle(&before.app, std::time::Duration::from_secs(3)).await;
         let Ok(shown) = self.guide_picture(&before.app).await else { return };
-        // A screen of another size (a phone turned, a window made larger) is another screen.
-        let changed = crate::picture::compare(&before.picture, &shown.picture).map_or(100.0, |d| d.percent);
+        let new_screen = before.shown.left_for(&shown);
+        let area = compare(&before.shown.picture, &shown.picture).ok().and_then(|d| d.area);
         let Ok(png) = shown.picture.to_png() else { return };
         let picture = self.guide_artifact(path, "-after", png);
-        self.bus.emit(Event::GuideAfter { flow: self.index, step: path.to_vec(), picture, changed });
+        self.bus.emit(Event::GuideAfter { flow: self.index, step: path.to_vec(), picture, new_screen, area });
     }
 
     /// Hands a step's picture to the results: its name there.
@@ -170,15 +187,7 @@ impl FlowRun<'_> {
         let locale = self.guide_locale();
         let raw = match &step.say {
             Some(Say::Words(w)) => w.clone(),
-            Some(Say::PerLanguage(by)) => {
-                let lang = locale.split(['-', '_']).next().unwrap_or(&locale).to_string();
-                by.get(&locale)
-                    .or_else(|| by.get(&lang))
-                    .or_else(|| by.get("en"))
-                    .or_else(|| by.values().next())
-                    .cloned()
-                    .unwrap_or_default()
-            }
+            Some(Say::PerLanguage(by)) => rehearse_flow::pick_language(by, &locale).unwrap_or_default().to_string(),
             Some(Say::Key(key)) => {
                 let texts = app.and_then(|a| self.match_cx(a).0);
                 texts.and_then(|t| t.words(key, Some(&locale)).map(String::from)).ok_or_else(|| {
@@ -221,18 +230,21 @@ impl FlowRun<'_> {
     async fn guide_picture(&mut self, app: &str) -> Result<Shown, Failure> {
         let video = self.opts.guide.is_some_and(|g| g.video);
         let secrets: Vec<String> = self.bus.secrets().to_vec();
-        // Where the secrets are now: the tree a step last read may be from before it acted. With no
-        // tree there is no telling what to cover, so there is no picture either.
-        let covers: Vec<Rect> = if secrets.is_empty() {
-            Vec::new()
-        } else {
-            let tree = self.tree(app).await?;
-            let shows = |e: &&Element| {
-                let text = [e.label.as_deref(), e.value.as_deref()];
-                text.iter().flatten().any(|t| secrets.iter().any(|s| t.contains(s.as_str())))
-            };
-            tree.elements.iter().filter(shows).map(|e| e.rect).collect()
+        // What is on the screen now: the tree a step last read may be from before it acted.
+        let tree = if video || !secrets.is_empty() { Some(self.tree(app).await) } else { None };
+        let elements = match tree {
+            Some(Ok(tree)) => tree.elements.clone(),
+            // With no tree there is no telling what to cover, so there is no picture either.
+            Some(Err(e)) if !secrets.is_empty() => return Err(e),
+            _ => Vec::new(),
         };
+        let shows = |e: &&Element| {
+            let text = [e.label.as_deref(), e.value.as_deref()];
+            text.iter().flatten().any(|t| secrets.iter().any(|s| t.contains(s.as_str())))
+        };
+        let covers: Vec<Rect> = elements.iter().filter(shows).map(|e| e.rect).collect();
+        let holds =
+            elements.iter().filter(|e| !e.hidden).filter_map(|e| e.id.clone().or_else(|| e.label.clone())).collect();
         let d = self.driver(app)?;
         let screen = d.hello().screen;
         let finer = (FINE / screen.width.max(screen.height).max(1.0)).round().clamp(1.0, 3.0);
@@ -242,7 +254,7 @@ impl FlowRun<'_> {
         for r in covers {
             picture.fill(scaled(r, shot.scale), [40, 40, 40, 255]);
         }
-        Ok(Shown { picture, scale: shot.scale, blank })
+        Ok(Shown { picture, scale: shot.scale, blank, holds })
     }
 
     /// The picture as its PNG: the element ringed, and with `crop` cut to it.
