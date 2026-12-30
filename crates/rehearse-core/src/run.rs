@@ -702,7 +702,7 @@ impl FlowRun<'_> {
         };
         // An app with its own driver, on a phone or in a browser: what its platform views show joins its tree.
         let driver: Arc<dyn Driver> = if !outside && matches!(device.platform(), "android" | "ios" | "web") {
-            Arc::new(crate::joined::Joined::new(driver, device.clone()))
+            Arc::new(crate::joined::Joined::new(driver, device.clone(), running.pid()))
         } else {
             driver
         };

@@ -1,0 +1,18 @@
+# Two apps, each with a platform view of its own: what is inside each is read
+# from its own page, and a press there reaches that page and not the other's.
+name: two apps, each with its own platform view
+apps:
+  ani: { web: build/web }
+  budi: { web: build/web }
+steps:
+  - { on: ani, flow: flows/shared/sign-in.yaml }
+  - { on: budi, flow: flows/shared/sign-in.yaml }
+  - { on: ani, tap: { id: openWeb } }
+  - { on: ani, see: { text: Inside the web view } }
+  - { on: budi, tap: { id: openWeb } }
+  - { on: budi, see: { text: Inside the web view } }
+  - { on: ani, tap: { text: Press inside, role: button } }
+  - { on: ani, see: { id: webSaid, text: "Web view said: clicked" } }
+  - { on: budi, notSee: { text: "Web view said: clicked" } }
+  - { on: budi, tap: { text: Press inside, role: button } }
+  - { on: budi, see: { id: webSaid, text: "Web view said: clicked" } }

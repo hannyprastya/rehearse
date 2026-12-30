@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Circle, PanelLeftClose, Play, RefreshCw, Search, Smartphone } from "lucide-react";
 import type { ElementView, Step } from "../api/types";
-import { verbOf } from "../flow/yaml";
+import { askedFirst, verbIn } from "../lib/fitting";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { forApp } from "./AddStep";
@@ -35,11 +35,6 @@ const SIZES = [
   { name: "Tablet", width: 820, height: 1180 },
   { name: "Phone", width: 390, height: 844 },
 ];
-
-const verbIn = (s: Step): string => {
-  const v = verbOf(s);
-  return v === "system" ? verbOf(s.system as Step) : v;
-};
 
 /** The size of an element's content, as it changes. */
 function useSize() {
@@ -95,8 +90,8 @@ export function LiveScreen({
     if (studio.busy) return;
     const fits = (v: string) => el.steps.find((f) => verbIn(f.step) === v)?.step;
     if (check && fits("see")) return studio.runAndAdd(fits("see") as Step);
-    // A field asks what to type; anything else is tapped.
-    const tap = fits("setText") ? undefined : fits("tap");
+    // A field asks what to type, or which file; anything else is tapped.
+    const tap = askedFirst(el.steps) ? undefined : fits("tap");
     if (tap) studio.runAndAdd(tap);
     else onSelect(el.ref);
   }
