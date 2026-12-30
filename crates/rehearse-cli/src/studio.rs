@@ -346,8 +346,15 @@ impl Bench for Desk {
         let asked_vars = prep::parse_vars(&lines(&choices.vars))?;
         let asked_platform = choices.platform.as_deref().map(str::trim).filter(|p| !p.is_empty());
         let platform = prep::platform(asked_platform.or(self.platform.as_deref()), &ws)?;
-        let found = prep::flows(&files, &ws, &self.base)?;
+        let mut found = prep::flows(&files, &ws, &self.base)?;
         let left_out = found.said();
+        let guides_root = self.guides();
+        let looks = match guide {
+            Some((guides::Kind::Video, _)) => {
+                guides::Looks::of(&mut found.flows, &guides::Asked::default(), &ws, &self.base, &guides_root)?
+            }
+            _ => guides::Looks::default(),
+        };
         if found.flows.is_empty() {
             return Err(std::iter::once("no flows to run".to_string()).chain(left_out).collect::<Vec<_>>().join("\n"));
         }
@@ -364,7 +371,6 @@ impl Bench for Desk {
         let engine = prep::engine(devices).await?;
         let (run, results) = prep::run_folder(&self.output())?;
         let mut sinks = prep::result_sinks(&results)?;
-        let guides_root = self.guides();
         if let Some((kind, _)) = guide {
             sinks.push(Box::new(rehearse_results::GuideSink::new(&guides_root, kind.pages())));
         }
@@ -390,7 +396,7 @@ impl Bench for Desk {
         }
         let (mut made, mut said) = (Vec::new(), Vec::new());
         if let Some((kind, _)) = guide {
-            made = guides::finish(&guides_root, started, kind, &mut |line, _| said.push(line)).await;
+            made = guides::finish(&guides_root, started, kind, &looks, &mut |line, _| said.push(line)).await.files;
             if made.is_empty() {
                 said.push(
                     "No guide written: a flow writes one when it passes and has steps with `say:` (or choose all steps)"

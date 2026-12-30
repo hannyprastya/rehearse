@@ -429,19 +429,24 @@
     ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>'
     : '<svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M7 5v14l12-7z"/></svg>';
   const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-  let playing = false, started = 0, from = 0;
+  let playing = false, ticked = 0;
+  const sound = S.audio ? new Audio(S.audio) : null;
   function show(t) { now = clamp(t, 0, S.total); seek(now); scrub.value = now; clock.textContent = `${fmt(now)} / ${fmt(S.total)}`; }
   function tick_(ms) {
     if (!playing) return;
-    const t = from + (ms - started) / 1000;
-    if (t >= S.total) { show(S.total); playing = false; icon(false); return; }
+    let t = now + (ms - ticked) / 1000;
+    ticked = ms;
+    // The sound keeps the time where there is any.
+    if (sound && !sound.paused && !sound.ended && Math.abs(sound.currentTime - t) > .05) t = sound.currentTime;
+    if (t >= S.total) { show(S.total); stop(); return; }
     show(t); requestAnimationFrame(tick_);
   }
-  function stop() { playing = false; icon(false); }
+  function stop() { playing = false; icon(false); if (sound) sound.pause(); }
   function toggle() {
     if (playing) { stop(); return; }
     if (now >= S.total) now = 0;
-    playing = true; icon(true); from = now; started = performance.now(); requestAnimationFrame(tick_);
+    playing = true; icon(true); ticked = performance.now(); requestAnimationFrame(tick_);
+    if (sound) { sound.currentTime = now; sound.play().catch(() => {}); }
   }
   const stops = [0, ...steps.map((s) => s.start), S.total - S.endCard];
   function jump(dir) {

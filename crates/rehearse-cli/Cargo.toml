@@ -23,6 +23,7 @@ rehearse-protocol.workspace = true
 rehearse-flow.workspace = true
 rehearse-platform-desktop.workspace = true
 rehearse-video.workspace = true
+rehearse-voice.workspace = true
 rehearse-platform-android.workspace = true
 rehearse-platform-ios.workspace = true
 rehearse-ports.workspace = true
@@ -33,6 +34,9 @@ serde_yaml_ng.workspace = true
 tempfile.workspace = true
 time.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
 
 [lints]
 workspace = true

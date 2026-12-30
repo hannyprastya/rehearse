@@ -137,7 +137,7 @@ impl FlowRun<'_> {
             }
         }
         self.guide = State { blur, ..State::default() };
-        self.bus.emit(Event::GuideStarted { flow: self.index, title, intro, locale, look });
+        self.bus.emit(Event::GuideStarted { flow: self.index, title, intro, locale, look: Box::new(look) });
     }
 
     /// Once the flow's steps have passed: what the guide was to cover and never did. A person who

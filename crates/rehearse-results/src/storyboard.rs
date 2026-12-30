@@ -35,6 +35,8 @@ const PRESS: f64 = 0.25;
 const CHANGE: f64 = 0.36;
 /// The screen after, looked at.
 const SEE: f64 = 0.8;
+/// A voice starts this long into its scene, and is done this long before its end.
+const SPEAK: (f64, f64) = (0.3, 0.5);
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,7 +66,26 @@ pub struct Storyboard {
     pub title_card: f64,
     pub end_card: f64,
     pub total: f64,
+    /// The sound's file beside the page, with a voice or music.
+    #[serde(default)]
+    pub audio: Option<String>,
+    /// The title card's words, spoken.
+    #[serde(default)]
+    pub title_speech: Option<Speech>,
     pub steps: Vec<Scene>,
+}
+
+/// When a voice says a scene's words, in seconds from the scene's start, and how long it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Speech {
+    pub at: f64,
+    pub seconds: f64,
+}
+
+impl Speech {
+    fn end(self) -> f64 {
+        self.at + self.seconds
+    }
 }
 
 /// A step of the guide. Its times are in seconds: `start` from the video's, the others from its own.
@@ -121,6 +142,8 @@ pub struct Scene {
     #[serde(default)]
     pub speak: Option<String>,
     #[serde(default)]
+    pub speech: Option<Speech>,
+    #[serde(default)]
     pub start: f64,
     #[serde(default)]
     pub dur: f64,
@@ -165,14 +188,81 @@ impl Storyboard {
         self.time();
     }
 
-    /// Times every scene: each long enough to read, to follow, and to see what it did.
+    /// What a voice says: the title card's words, then each step's. None where it says nothing.
+    pub fn lines(&self) -> Vec<Option<String>> {
+        let title = (self.title_card > 0.0).then(|| {
+            let end = if self.title.ends_with(['.', '?', '!']) { "" } else { "." };
+            let intro = self.intro.as_deref().map(plain).unwrap_or_default();
+            format!("{}{end} {intro}", self.title)
+        });
+        let steps = self.steps.iter().map(|s| s.speak.clone().unwrap_or_else(|| s.text.clone()));
+        std::iter::once(title).chain(steps.map(Some)).map(|l| l.as_deref().and_then(spoken)).collect()
+    }
+
+    /// Takes how long each of [`Self::lines`] takes to say, and times the scenes by it. With none, no voice.
+    pub fn set_speech(&mut self, seconds: &[Option<f64>]) {
+        let speech = |i: usize| seconds.get(i).copied().flatten().map(|s| Speech { at: SPEAK.0, seconds: ms(s) });
+        self.title_speech = speech(0);
+        for (i, s) in self.steps.iter_mut().enumerate() {
+            s.speech = speech(i + 1);
+        }
+        self.time();
+    }
+
+    /// When each of [`Self::lines`] starts in the video, for those that are spoken.
+    pub fn speech_starts(&self) -> Vec<Option<f64>> {
+        let steps = self.steps.iter().map(|s| s.speech.map(|v| ms(s.start + v.at)));
+        std::iter::once(self.title_speech.map(|v| v.at)).chain(steps).collect()
+    }
+
+    /// The words as subtitles (WebVTT): with a voice as it says them, else as they are shown.
+    fn subtitles(&self) -> String {
+        let at = |t: f64| {
+            let ms = (t * 1000.0).round() as u64;
+            format!("{:02}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+        };
+        let said = self.lines();
+        let title = self.title_speech.map(|v| (v.at, v.end(), said.first().cloned().flatten()));
+        let steps = self.steps.iter().enumerate().map(|(i, s)| match s.speech {
+            Some(v) => (s.start + v.at, s.start + v.end(), said.get(i + 1).cloned().flatten()),
+            None => (s.start, s.start + s.dur, Some(s.text.clone())),
+        });
+        let mut out = String::from("WEBVTT\n");
+        for (from, to, words) in title.into_iter().chain(steps) {
+            let words = words.unwrap_or_default();
+            let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !line.is_empty() {
+                let line = line.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                out.push_str(&format!("\n{} --> {}\n{line}\n", at(from), at(to)));
+            }
+        }
+        out
+    }
+
+    /// A line for each step and when it starts, as video sites take chapters.
+    fn chapters(&self) -> String {
+        let at = |t: f64| match t as u64 {
+            s if s >= 3600 => format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60),
+            s => format!("{}:{:02}", s / 60, s % 60),
+        };
+        let title = (self.title_card > 0.0).then(|| (0.0, self.title.clone()));
+        let steps = self.steps.iter().map(|s| (s.start, s.text.clone()));
+        title
+            .into_iter()
+            .chain(steps)
+            .map(|(t, words)| format!("{} {}\n", at(t), words.split_whitespace().collect::<Vec<_>>().join(" ")))
+            .collect()
+    }
+
+    /// Times every scene: each long enough to read, to follow, to see what it did, and to say its words.
     pub fn time(&mut self) {
         let chars = |s: &str| s.chars().count() as f64;
         self.title_card = if self.look.title_card == Some(false) {
             0.0
         } else {
             let read = chars(&self.title) + self.intro.as_deref().map_or(0.0, |i| chars(&plain(i)));
-            ms((1.2 + read * 0.035).clamp(TITLE_CARD.0, TITLE_CARD.1))
+            let spoken = self.title_speech.map_or(0.0, |v| v.end() + SPEAK.1);
+            ms((1.2 + read * 0.035).clamp(TITLE_CARD.0, TITLE_CARD.1).max(spoken))
         };
         self.end_card = if self.look.end_card == Some(false) { 0.6 } else { END_CARD };
         let mut t = self.title_card;
@@ -192,11 +282,13 @@ impl Storyboard {
             let from = Path::new(from);
             let name = format!("{name}.{}", from.extension().and_then(|e| e.to_str()).unwrap_or("png"));
             let to = dir.join(&name);
-            if from != to {
+            if !same_file(from, &to) {
                 std::fs::copy(from, &to).map_err(|e| missing(from, &e))?;
             }
             Ok(name)
         };
+        // What it sounds like is in its sound's file, and is chosen anew each time it is drawn.
+        (board.look.music, board.look.voice) = (None, None);
         if let Some(logo) = &self.look.logo {
             board.look.logo = Some(beside(logo, "logo")?);
         }
@@ -213,7 +305,9 @@ impl Storyboard {
                         own.display()
                     )));
                 }
-                copy_folder(own, &dir.join(OWN_STYLE))?;
+                if !same_file(own, &dir.join(OWN_STYLE)) {
+                    copy_folder(own, &dir.join(OWN_STYLE))?;
+                }
                 if own.join("style.css").is_file() {
                     // Linked, not inlined: the fonts and pictures it names are beside it.
                     style.push_str(&format!("\n<link rel=\"stylesheet\" href=\"{OWN_STYLE}/style.css\">"));
@@ -229,6 +323,8 @@ impl Storyboard {
             None => {}
         }
         std::fs::write(dir.join("storyboard.json"), serde_json::to_vec_pretty(&board)?)?;
+        std::fs::write(dir.join("guide.vtt"), self.subtitles())?;
+        std::fs::write(dir.join("chapters.txt"), self.chapters())?;
         // Inlined, so the page needs nothing beside it but its pictures; `</` can't close the script.
         let json = serde_json::to_string(&board)?.replace("</", "<\\/");
         let page = fill(
@@ -244,7 +340,7 @@ impl Storyboard {
         std::fs::write(dir.join("guide.html"), page)
     }
 
-    /// Reads the storyboard in a guide's folder.
+    /// Reads the storyboard in a guide's folder, the files its look names being those beside it.
     pub fn read(dir: &Path) -> Result<Storyboard, String> {
         let file = dir.join("storyboard.json");
         let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -255,8 +351,30 @@ impl Storyboard {
                 file.display()
             ));
         }
-        serde_json::from_value(v).map_err(|e| format!("{}: {e}", file.display()))
+        let mut board: Storyboard = serde_json::from_value(v).map_err(|e| format!("{}: {e}", file.display()))?;
+        board.look = board.look.from_folder(dir);
+        Ok(board)
     }
+}
+
+/// A line's words for a voice: what stands for a secret left out, and nothing when there is nothing to say.
+fn spoken(words: &str) -> Option<String> {
+    let mut line = String::new();
+    for word in words.replace(['•', '*'], "").split_whitespace() {
+        if !word.starts_with([',', '.', ';', ':', '!', '?']) {
+            line.push(' ');
+        } else if line.ends_with([',', ';', ':']) {
+            // `PIN, •••.` is `PIN.`
+            line.pop();
+        }
+        line.push_str(word);
+    }
+    let line = line.trim().to_string();
+    line.chars().any(char::is_alphanumeric).then_some(line)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 impl Scene {
@@ -265,6 +383,10 @@ impl Scene {
         let read = 0.6 + self.text.chars().count() as f64 * 0.04;
         let arrive = if self.rect.is_some() { ARRIVE } else { 0.4 };
         self.act = (read * 0.6).min(2.2).max(arrive);
+        if let Some(v) = self.speech {
+            // Heard what to do before it is done.
+            self.act = self.act.max(v.at + v.seconds * 0.6);
+        }
         self.focus = (self.act - 0.45).max(0.0);
         if let Some(callout) = &self.callout {
             // The step's words, then the callout's, then it acts.
@@ -292,6 +414,8 @@ impl Scene {
             // Its own `hold` is asked for: it holds beside any pace.
             self.dur = pace.max(shown * quick + self.hold.unwrap_or_default());
         }
+        // Whatever else, what is said is said to its end.
+        self.dur = self.dur.max(self.speech.map_or(0.0, |v| v.end() + SPEAK.1));
         (self.focus, self.act, self.dur) = (ms(self.focus), ms(self.act), ms(self.dur));
         self.typing = self.typing.map(|(a, b)| (ms(a), ms(b)));
         self.change = self.change.map(ms);
@@ -453,6 +577,83 @@ mod tests {
         assert_eq!(ms(held.dur - held.change.unwrap()), ms(CHANGE + 4.0));
         let b = board(vec![Scene { hold: Some(4.0), ..scene("Tap it.") }], serde_json::json!({ "pace": 2.0 }));
         assert!(b.steps[0].dur > 5.0, "asked for on the step, whatever the pace: {}", b.steps[0].dur);
+    }
+
+    #[test]
+    fn a_voice_is_never_cut_and_what_it_says_is_done_as_it_says_it() {
+        let mut b = board(
+            vec![
+                scene("Enter your PIN, ***."),
+                Scene { speak: Some("Now pay.".into()), ..scene("Tap **Pay**.") },
+                Scene { speak: Some(String::new()), ..scene("Tap OK.") },
+                scene("***"),
+            ],
+            serde_json::json!({ "pace": 2.0 }),
+        );
+        b.intro = Some(inline("You need a **PIN**."));
+        let lines = b.lines();
+        let says: Vec<Option<&str>> = lines.iter().map(Option::as_deref).collect();
+        assert_eq!(
+            says,
+            [Some("Signing in. You need a PIN."), Some("Enter your PIN."), Some("Now pay."), None, None],
+            "a secret's dots are not read out, and a line with nothing else is none"
+        );
+        b.set_speech(&[Some(9.0), Some(6.0), Some(0.8), None, None]);
+        assert_eq!(b.title_card, 9.8, "the title said whole");
+        let s = &b.steps[0];
+        assert!(s.dur >= 6.8 && s.dur == ms(s.speech.unwrap().end() + 0.5), "longer than the pace asks: {}", s.dur);
+        assert_eq!(b.steps[1].dur, 2.0, "said within the pace");
+        assert_eq!(b.speech_starts(), [Some(0.3), Some(10.1), Some(ms(b.steps[1].start + 0.3)), None, None]);
+        // Without a pace, it acts once most is said.
+        b.look.pace = None;
+        b.set_speech(&[None, Some(6.0)]);
+        assert!(b.steps[0].act >= 3.9 && b.steps[0].act < 6.3, "{}", b.steps[0].act);
+        b.set_speech(&[]);
+        assert!(b.steps[0].speech.is_none() && b.steps[0].dur < 4.0, "and with no voice, as before");
+    }
+
+    #[test]
+    fn subtitles_and_chapters_at_the_scenes_times() {
+        let mut b = board(vec![scene("Tap **A & B**."), scene("Tap OK.")], serde_json::json!({}));
+        b.title = "Signing in".into();
+        let (one, two) = (b.steps[0].clone(), b.steps[1].clone());
+        let first = format!("00:00:{:06.3} --> 00:00:{:06.3}\nTap A &amp; B.\n", one.start, two.start);
+        assert!(b.subtitles().starts_with(&format!("WEBVTT\n\n{first}\n")), "{}", b.subtitles());
+        assert_eq!(
+            b.chapters(),
+            format!("0:00 Signing in\n0:0{} Tap A & B.\n0:0{} Tap OK.\n", one.start as u32, two.start as u32)
+        );
+        // With a voice: its words, while it says them.
+        b.set_speech(&[Some(2.0), None, Some(1.0)]);
+        assert!(b.subtitles().contains("00:00:00.300 --> 00:00:02.300\nSigning in.\n"), "{}", b.subtitles());
+        b.steps[1].start = 3725.5;
+        assert!(b.chapters().ends_with("1:02:05 Tap OK.\n") && b.subtitles().contains("01:02:05.800 -->"));
+    }
+
+    #[test]
+    fn a_guide_drawn_again_keeps_the_files_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("styles/acme");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("style.css"), "#stage{--move:2}").unwrap();
+        std::fs::write(dir.path().join("our.svg"), "<svg/>").unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let look = serde_json::json!({ "style": "styles/acme", "logo": "our.svg", "music": { "file": "bed.mp3" }, "voice": { "voice": "abc" } });
+        let mut b = board(vec![scene("Tap it.")], look);
+        b.set_look(b.look.clone().from_folder(dir.path()));
+        b.write(&out).unwrap();
+        let read = Storyboard::read(&out).unwrap();
+        assert!(read.look.music.is_none() && read.look.voice.is_none(), "chosen anew each time");
+        read.write(&out).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(out.join("style/style.css")).unwrap(),
+            "#stage{--move:2}",
+            "not over itself"
+        );
+        assert_eq!(std::fs::read_to_string(out.join("logo.svg")).unwrap(), "<svg/>");
+        assert_eq!(Storyboard::read(&out).unwrap(), read);
+        assert!(out.join("guide.vtt").is_file() && out.join("chapters.txt").is_file());
     }
 
     #[test]

@@ -276,6 +276,10 @@ fn say_or(about: &str, more: Option<Value>) -> Value {
     json!({ "oneOf": of })
 }
 
+fn share(about: &str) -> Value {
+    json!({ "type": "number", "minimum": 0, "maximum": 1, "description": about })
+}
+
 fn say(about: &str) -> Value {
     say_or(about, None)
 }
@@ -311,7 +315,7 @@ fn step_schema() -> Value {
         "when": { "$ref": "#/$defs/condition" },
         "label": text("Its name in the report"),
         "say": say("What a guide says for the step: Markdown, ${label} the words of the element it touches"),
-        "show": show(),
+        "show": { "$ref": "#/$defs/show" },
         "optional": { "type": "boolean" }
     });
     let alternatives: Vec<Value> = StepKind::VERBS
@@ -420,7 +424,8 @@ fn defs() -> Value {
         "setup": setup,
         "account": account,
         "dur": dur(),
-        "guide": guide()
+        "guide": guide(),
+        "show": show()
     })
 }
 
@@ -609,8 +614,53 @@ fn guide() -> Value {
                 text("The end card's words; Done in English when none"),
                 { "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }
             ] },
-            "logo": text("A picture for the title card, from the workspace's folder")
+            "logo": text("A picture for the title card, from the workspace's folder"),
+            "music": music(),
+            "voice": voice()
         },
         "additionalProperties": false
     })
+}
+
+/// Music under a guide's video.
+fn music() -> Value {
+    json!({ "oneOf": [{ "const": false }, {
+        "type": "object",
+        "properties": {
+            "file": text("A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC"),
+            "volume": share("0.25 when none; lower by itself while a voice speaks")
+        },
+        "required": ["file"],
+        "additionalProperties": false
+    }], "description": "Music under the video" })
+}
+
+/// Who speaks a guide's words.
+fn voice() -> Value {
+    let settings = json!({
+        "type": "object",
+        "properties": {
+            "stability": share("0 (varied) to 1 (even)"),
+            "similarity": share("How close to the voice it was made from"),
+            "style": share("How much of the voice's own style"),
+            "speed": { "type": "number", "minimum": 0.7, "maximum": 1.2 }
+        },
+        "additionalProperties": false
+    });
+    json!({ "oneOf": [{ "const": false }, {
+        "type": "object",
+        "properties": {
+            "provider": { "const": crate::VoiceSpec::PROVIDER },
+            "voice": { "oneOf": [
+                text("The voice's id"),
+                { "type": "object", "additionalProperties": { "type": "string" }, "description": "A voice per language: { en: …, de: … }" }
+            ] },
+            "model": text("eleven_multilingual_v2 when none"),
+            "keyEnv": text("The environment variable the key is read from: ELEVENLABS_API_KEY when none"),
+            "url": text("The API's address, for one of the provider's regions"),
+            "settings": settings
+        },
+        "required": ["voice"],
+        "additionalProperties": false
+    }], "description": "Who speaks a video's words, which go to this provider" })
 }

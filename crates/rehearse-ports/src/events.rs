@@ -177,7 +177,7 @@ pub enum Event {
         locale: String,
         /// How its video looks: the flow's `guide:`, over the workspace's.
         #[serde(default)]
-        look: GuideLook,
+        look: Box<GuideLook>,
     },
     /// A step of the guide: its words, and its picture (an artifact of kind
     /// `guide`), taken before the step acted, its element ringed.

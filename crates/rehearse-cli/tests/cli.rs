@@ -638,3 +638,120 @@ fn a_session_writing_elsewhere_is_found_without_its_output() {
     let after = ws.rehearse_env(&["session", "list"], &env);
     assert!(text(&after).contains("No session is running"), "{}", text(&after));
 }
+
+const SPOKEN_SIGN_IN: &str = "  - setText: { id: pin, to: \"1234\" }\n    say: Enter your PIN.\n  - tap: { id: signIn }\n    say: \"Tap **${label}**.\"\n  - see: { text: Welcome back }\n";
+
+#[test]
+fn what_a_video_lacks_is_said_before_the_app_is_started() {
+    let ws = Ws::new("screenshots: none\nguide: { voice: { voice: abc, keyEnv: REHEARSE_TEST_NO_KEY } }\n");
+    ws.flow("sign-in", "", SPOKEN_SIGN_IN);
+    for (args, says) in [
+        (&["guide", "--format", "video"][..], "needs a key in REHEARSE_TEST_NO_KEY"),
+        (&["guide", "--format", "video", "--no-voice", "--style", "styles/gone"], "nor a folder with a style.css"),
+        (&["guide", "--style", "promo"], "add --format video"),
+        (&["guide", "--render", "guides"], "no video guide there"),
+        (&["guide", "--render", "guides", "--all-steps"], "cannot be used with"),
+    ] {
+        let o = ws.rehearse(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o));
+        assert!(text(&o).contains(says), "{args:?}: {}", text(&o));
+    }
+    assert!(!ws.path().join("rehearse-results").exists(), "nothing ran");
+}
+
+/// A second of silence, as a WAV.
+fn silence() -> Vec<u8> {
+    let mut out = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    out.extend(8000u32.to_le_bytes());
+    out.extend(16_000u32.to_le_bytes());
+    out.extend(b"\x02\0\x10\0data\x80\x3e\0\0");
+    out.extend([0; 16_000]);
+    out
+}
+
+/// Answers as ElevenLabs does, for as long as the test runs: every line takes `seconds`. What was asked is kept.
+fn voices(seconds: f64) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use base64::Engine as _;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let all = asked.clone();
+    let sound = base64::engine::general_purpose::STANDARD.encode(silence());
+    let reply = serde_json::json!({ "audio_base64": sound, "alignment": { "character_end_times_seconds": [seconds] } });
+    let reply = reply.to_string();
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let (mut socket, mut got) = (socket.unwrap(), Vec::new());
+            let body = loop {
+                let mut part = [0; 4096];
+                let n = socket.read(&mut part).unwrap();
+                got.extend_from_slice(&part[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                let long =
+                    head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").map(String::from));
+                if body.len() >= long.unwrap().parse().unwrap() {
+                    break body.to_string();
+                }
+            };
+            all.lock().unwrap().push(body);
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", reply.len());
+            let _ = socket.write_all((head + &reply).as_bytes());
+        }
+    });
+    (url, asked)
+}
+
+#[test]
+#[ignore = "needs Chrome or Edge on this machine"]
+fn a_video_with_a_voice_and_drawn_again_without_the_app() {
+    let (url, asked) = voices(3.0);
+    let look = |more: &str| {
+        format!(
+            "screenshots: none\nguide: {{ size: 720p, music: {{ file: bed.wav }}, voice: {{ voice: abc, url: \"{url}\" }}{more} }}\n"
+        )
+    };
+    let ws = Ws::new(&look(""));
+    std::fs::write(ws.path().join("bed.wav"), silence()).unwrap();
+    ws.flow("sign-in", "", SPOKEN_SIGN_IN);
+    let key = [("ELEVENLABS_API_KEY", "sk-hidden")];
+    let o = ws.rehearse_env(&["guide", "--format", "video", "--locale", "en"], &key);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    // The title and both steps, whose words alone are sent.
+    let mut lines = asked.lock().unwrap().clone();
+    lines.sort();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("\"Tap Sign in.\"")), "{lines:?}");
+    assert!(text(&o).contains("characters sent to ElevenLabs"), "{}", text(&o));
+    let dir = ws.path().join("guides/sign-in/en");
+    let read = |f: &str| std::fs::read(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+    let video = read("guide.mp4");
+    let has = |name: &[u8]| video.windows(4).any(|w| w == name);
+    assert!(has(b"avc1") && (has(b"mp4a") || has(b"Opus")), "a picture and a sound");
+    assert!(!read("guide.m4a").is_empty());
+    assert!(String::from_utf8(read("guide.vtt")).unwrap().contains("Tap Sign in."));
+    assert!(String::from_utf8(read("chapters.txt")).unwrap().starts_with("0:00 "));
+    let page = String::from_utf8(read("guide.html")).unwrap();
+    assert!(!page.contains("#123456") && !page.contains("sk-hidden"));
+
+    // Drawn again: the look as it is written now, the lines kept, so with no key; and no app to be had.
+    std::fs::write(ws.path().join("rehearse.yaml"), look(", accent: \"#123456\"")).unwrap();
+    let flow = ws.path().join("flows/sign-in.yaml");
+    let yaml = std::fs::read_to_string(&flow).unwrap().replace("rehearse-fake-app", "gone");
+    std::fs::write(&flow, yaml).unwrap();
+    let runs = walk(&ws.path().join("rehearse-results")).len();
+    let o = ws.rehearse_env(&["guide", "--render", "guides/sign-in"], &[("ELEVENLABS_API_KEY", "")]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("nothing sent"), "{}", text(&o));
+    assert_eq!(asked.lock().unwrap().len(), 3);
+    assert!(String::from_utf8(read("guide.html")).unwrap().contains("#123456"));
+    assert_eq!(walk(&ws.path().join("rehearse-results")).len(), runs, "nothing ran");
+    assert_ne!(read("guide.mp4"), video);
+
+    // Another look, with no voice: no sound is left from before.
+    std::fs::write(ws.path().join("rehearse.yaml"), "guide: { size: 720p }\n").unwrap();
+    let o = ws.rehearse(&["guide", "--render", "guides", "--style", "promo", "--no-voice"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(!dir.join("guide.m4a").exists());
+}

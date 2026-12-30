@@ -80,8 +80,11 @@ impl GuideSink {
         // What an earlier, longer guide left goes: only this guide's files stay.
         for e in std::fs::read_dir(&dir)?.flatten() {
             let p = e.path();
-            if p.extension()
-                .is_some_and(|x| x == "png" || x == "md" || x == "html" || x == "mp4" || x == "json" || x == "pdf")
+            let kinds = ["png", "md", "html", "mp4", "json", "pdf", "m4a", "vtt"];
+            let ours = |of: Option<&std::ffi::OsStr>, names: &[&str]| names.iter().any(|n| of == Some(n.as_ref()));
+            if ours(p.extension(), &kinds)
+                || ours(p.file_stem(), &["logo", "background"])
+                || ours(p.file_name(), &["chapters.txt"])
             {
                 std::fs::remove_file(p)?;
             }
@@ -259,7 +262,7 @@ impl Sink for GuideSink {
                     d.title = title.clone();
                     d.intro = intro.clone();
                     d.locale = locale.clone();
-                    d.look = look.clone();
+                    d.look = (**look).clone();
                 }
             }
             Event::AppConnected { flow, platform, .. } => {
@@ -368,7 +371,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut sink = GuideSink::new(dir.path(), GuideFormat::Markdown);
         std::fs::create_dir_all(dir.path().join("sign-in/en")).unwrap();
-        std::fs::write(dir.path().join("sign-in/en/09.png"), "stale").unwrap();
+        for stale in ["09.png", "background.jpg", "chapters.txt", "guide.m4a", "notes.txt"] {
+            std::fs::write(dir.path().join("sign-in/en").join(stale), "stale").unwrap();
+        }
         for e in events(FlowStatus::Passed) {
             sink.event(&e).unwrap();
         }
@@ -378,7 +383,10 @@ mod tests {
         assert!(page.contains("2. Read the code <b>.\n"), "the same app is not said again: {page}");
         assert!(page.contains("3. On **staff**: Enter it.\n"), "{page}");
         assert!(dir.path().join("sign-in/en/02.png").is_file());
-        assert!(!dir.path().join("sign-in/en/09.png").exists(), "an older guide's picture is gone");
+        for stale in ["09.png", "background.jpg", "chapters.txt", "guide.m4a"] {
+            assert!(!dir.path().join("sign-in/en").join(stale).exists(), "an older guide's {stale} is gone");
+        }
+        assert!(dir.path().join("sign-in/en/notes.txt").is_file(), "a file of the reader's own is not");
     }
 
     #[test]
@@ -447,7 +455,13 @@ mod tests {
                 properties: Default::default(),
                 attempt: 1,
             },
-            Event::GuideStarted { flow: 1, title: "Signing in".into(), intro: None, locale: "en".into(), look },
+            Event::GuideStarted {
+                flow: 1,
+                title: "Signing in".into(),
+                intro: None,
+                locale: "en".into(),
+                look: Box::new(look),
+            },
             shot("r/guide/01.png"),
             Event::GuideStep {
                 flow: 1,

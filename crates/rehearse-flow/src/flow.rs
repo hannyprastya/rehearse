@@ -5,7 +5,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
-use crate::{Dur, FlowError, Step, StepKind, Text};
+use crate::{Dur, FlowError, Music, OrOff, Step, StepKind, Text, VoiceSpec};
 
 /// A program and its arguments, with no shell between them. Where the
 /// operating systems must differ: `{ windows: […], unix: […] }`.
@@ -861,6 +861,10 @@ look! {
     done: Words,
     /// A picture for the title card, from the workspace's folder.
     logo: String,
+    /// Music under it all.
+    music: OrOff<Music>,
+    /// Who speaks the words.
+    voice: OrOff<VoiceSpec>,
 }
 
 impl GuideSpec {
@@ -896,6 +900,8 @@ impl GuideSpec {
         if self.pace.is_some_and(|p| !(1.0..=30.0).contains(&p)) {
             return Err("guide: `pace` is seconds a step, 1 to 30".into());
         }
+        self.music.as_ref().and_then(OrOff::on).map_or(Ok(()), Music::check)?;
+        self.voice.as_ref().and_then(OrOff::on).map_or(Ok(()), VoiceSpec::check)?;
         crate::show::check_blur(&self.blur).map_err(|e| format!("guide: {e}"))
     }
 }
@@ -926,6 +932,9 @@ impl GuideLook {
         }
         self.background = self.background.map(|b| if b.starts_with('#') { b } else { whole(b) });
         self.logo = self.logo.map(whole);
+        if let Some(OrOff::On(m)) = &mut self.music {
+            m.file = whole(std::mem::take(&mut m.file));
+        }
         self
     }
 }

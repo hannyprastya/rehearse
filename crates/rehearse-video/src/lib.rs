@@ -21,6 +21,10 @@ use openh264::formats::YUVBuffer;
 use rehearse_process::Devtools;
 use serde_json::{Value, json};
 
+mod sound;
+
+pub use sound::{Mix, Music, Sound, Speech, mix};
+
 /// How the video is made.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Render {
@@ -41,6 +45,9 @@ pub struct Rendered {
 
 /// The longest a browser may take to start, or a page to get ready.
 const LIMIT: Duration = Duration::from_secs(60);
+
+/// How long a page that is loaded may take to set `__ready` and `__seek`.
+const LOADED: Duration = Duration::from_secs(5);
 
 /// The longest one frame's picture may take.
 const SHOT_LIMIT: Duration = Duration::from_secs(10);
@@ -73,6 +80,8 @@ impl Page {
 
 /// A file's address for the browser: `file:///D:/x/guide.html`.
 pub fn file_url(path: &Path) -> String {
+    // One from this folder is whole: the browser has no folder to read it from.
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let p = path.to_string_lossy().replace('\\', "/");
     let p = p.trim_start_matches("//?/");
     let encoded: String = p
@@ -95,6 +104,8 @@ pub struct Mp4<W: std::io::Write> {
     encoder: Encoder,
     muxer: muxide::api::Muxer<W>,
     frames: u32,
+    /// The sound still to write, each packet by its time, the next one last.
+    sound: Vec<(f64, Vec<u8>)>,
 }
 
 impl<W: std::io::Write> std::fmt::Debug for Mp4<W> {
@@ -110,6 +121,11 @@ impl<W: std::io::Write> std::fmt::Debug for Mp4<W> {
 impl<W: std::io::Write> Mp4<W> {
     /// A video `width` by `height` (both even), about `fps` frames a second, written to `out`.
     pub fn new(out: W, width: u32, height: u32, fps: u32) -> Result<Self, String> {
+        Self::with_sound(out, width, height, fps, None)
+    }
+
+    /// The same, with a sound beside the picture.
+    pub fn with_sound(out: W, width: u32, height: u32, fps: u32, sound: Option<&Sound>) -> Result<Self, String> {
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) || width == 0 || height == 0 || fps == 0 {
             return Err("a video's width and height are even, and its frame rate more than 0".into());
         }
@@ -128,11 +144,14 @@ impl<W: std::io::Write> Mp4<W> {
             // Says how `i420` made the colours, so no player has to guess.
             .vui(VuiConfig::bt709());
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
-        let muxer = MuxerBuilder::new(out)
-            .video(VideoCodec::H264, width, height, f64::from(fps))
-            .build()
-            .map_err(|e| format!("{e:?}"))?;
-        Ok(Self { width, height, encoder, muxer, frames: 0 })
+        let mut builder = MuxerBuilder::new(out).video(VideoCodec::H264, width, height, f64::from(fps));
+        if let Some(s) = sound {
+            let (codec, rate, channels) = s.codec();
+            builder = builder.audio(codec, rate, channels);
+        }
+        let muxer = builder.build().map_err(|e| format!("{e:?}"))?;
+        let sound = sound.map(|s| s.packets().iter().rev().cloned().collect()).unwrap_or_default();
+        Ok(Self { width, height, encoder, muxer, frames: 0, sound })
     }
 
     /// The frame shown from `seconds` on: `width * height * 3` bytes of RGB, row by row.
@@ -150,6 +169,14 @@ impl<W: std::io::Write> Mp4<W> {
         }
         self.muxer.write_video(seconds, &annexb, key).map_err(|e| format!("{e:?}"))?;
         self.frames += 1;
+        self.sound_until(seconds)
+    }
+
+    /// Writes the sound up to a time: beside the picture it goes with, so a player reads both at once.
+    fn sound_until(&mut self, seconds: f64) -> Result<(), String> {
+        while let Some((at, packet)) = self.sound.pop_if(|(at, _)| *at <= seconds) {
+            self.muxer.write_audio(at, &packet).map_err(|e| format!("{e:?}"))?;
+        }
         Ok(())
     }
 
@@ -159,7 +186,8 @@ impl<W: std::io::Write> Mp4<W> {
     }
 
     /// Ends the file: how many bytes it is.
-    pub fn finish(self) -> Result<u64, String> {
+    pub fn finish(mut self) -> Result<u64, String> {
+        self.sound_until(f64::INFINITY)?;
         Ok(self.muxer.finish_with_stats().map_err(|e| format!("{e:?}"))?.bytes_written)
     }
 }
@@ -168,17 +196,25 @@ impl<W: std::io::Write> Mp4<W> {
 /// about a sixth of a second, so frames are taken side by side and encoded in order.
 const PAGES: usize = 6;
 
-/// Renders the page at `page` into an MP4 at `out`, with the browser at `browser`.
-pub async fn render(browser: &Path, page: &Path, out: &Path, r: Render) -> Result<Rendered, String> {
+/// Renders the page at `page` into an MP4 at `out`, with the browser at `browser`, and `sound` if there is any.
+/// `out` is written once the video is whole: when it can't be made, what was there stays.
+pub async fn render(
+    browser: &Path,
+    page: &Path,
+    out: &Path,
+    r: Render,
+    sound: Option<&Sound>,
+) -> Result<Rendered, String> {
     if !r.width.is_multiple_of(2) || !r.height.is_multiple_of(2) || r.fps == 0 {
         return Err("a video's width and height are even, and its frame rate more than 0".into());
     }
     let total = (r.seconds * f64::from(r.fps)).ceil().max(1.0) as u32;
     let times: Vec<f64> = (0..total).map(|i| f64::from(i) / f64::from(r.fps)).collect();
-    let out = out.to_path_buf();
-    with_browser(browser, r, move |devtools| async move {
-        let file = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-        let mut mp4 = Mp4::new(std::io::BufWriter::new(file), r.width, r.height, r.fps)?;
+    let part = out.with_extension("mp4.part");
+    let to = part.clone();
+    let rendered = with_browser(browser, r, move |devtools| async move {
+        let file = std::fs::File::create(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let mut mp4 = Mp4::with_sound(std::io::BufWriter::new(file), r.width, r.height, r.fps, sound)?;
         let mut frames = taken(&devtools, page, r, &times).await?;
         while let Some((i, rgb)) = frames.next_in_order().await? {
             mp4.push(&rgb, times[i])?;
@@ -187,6 +223,11 @@ pub async fn render(browser: &Path, page: &Path, out: &Path, r: Render) -> Resul
         Ok(Rendered { frames: written, bytes: mp4.finish()? })
     })
     .await
+    .and_then(|r| std::fs::rename(&part, out).map(|()| r).map_err(|e| format!("{}: {e}", out.display())));
+    if rendered.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    rendered
 }
 
 /// The frames at these times, as RGB pixels: what `render` would encode.
@@ -350,16 +391,32 @@ async fn open(devtools: &Arc<Devtools>, page: &Path, r: Render) -> Result<Page, 
     // Each page treated as the one in front, and kept awake, though only one can be.
     p.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })).await?;
     p.call("Page.setWebLifecycleState", json!({ "state": "active" })).await?;
+    // What its scripts fail with, for whoever writes a page of their own.
+    let hear = "addEventListener('error', (e) => { window.__failed ??= `${e.message} (line ${e.lineno})`; }, true);";
+    p.call("Page.enable", json!({})).await?;
+    p.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": hear })).await?;
     // `#render`: the page leaves its player's controls out.
     p.call("Page.navigate", json!({ "url": format!("{}#render", file_url(page)) })).await?;
     let deadline = tokio::time::Instant::now() + LIMIT;
+    let mut loaded = None;
     loop {
-        let ready = p.eval("typeof window.__ready !== 'undefined' && typeof window.__seek === 'function'").await;
-        if ready == Ok(Value::Bool(true)) {
+        let ready = p
+            .eval(
+                "typeof window.__ready !== 'undefined' && typeof window.__seek === 'function' ? 'ready' \
+                 : document.readyState === 'complete' && location.protocol !== 'about:' ? 'loaded' : ''",
+            )
+            .await
+            .unwrap_or_default();
+        if ready == "ready" {
             break;
         }
-        if tokio::time::Instant::now() > deadline {
-            return Err("the page did not get ready: it sets window.__ready and window.__seek".into());
+        let now = tokio::time::Instant::now();
+        if ready == "loaded" && now > *loaded.get_or_insert(now) + LOADED || now > deadline {
+            let failed = p.eval("window.__failed || ''").await.unwrap_or_default();
+            let failed = failed.as_str().filter(|f| !f.is_empty()).map(|f| format!(": {f}")).unwrap_or_default();
+            return Err(format!(
+                "the page did not get ready, which it says by window.__ready and window.__seek{failed}"
+            ));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -408,13 +465,13 @@ fn i420(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
     let (light, colour) = out.split_at_mut(w * h);
     let (us, vs) = colour.split_at_mut(w * h / 4);
     for (row, line) in rgb.chunks_exact(w * 3).zip(light.chunks_exact_mut(w)) {
-        for (p, y) in row.chunks_exact(3).zip(line) {
+        for (p, y) in row.as_chunks::<3>().0.iter().zip(line) {
             *y = (((of(Y, p[0].into(), p[1].into(), p[2].into()) + 32768) >> 16) + 16) as u8;
         }
     }
     for (n, two) in rgb.chunks_exact(w * 6).enumerate() {
         let (top, under) = two.split_at(w * 3);
-        for (x, (a, b)) in top.chunks_exact(6).zip(under.chunks_exact(6)).enumerate() {
+        for (x, (a, b)) in top.as_chunks::<6>().0.iter().zip(under.as_chunks::<6>().0).enumerate() {
             let sum = |c: usize| i32::from(a[c]) + i32::from(a[c + 3]) + i32::from(b[c]) + i32::from(b[c + 3]);
             let (r, g, b) = (sum(0), sum(1), sum(2));
             us[n * w / 2 + x] = (((of(U, r, g, b) + (1 << 17)) >> 18) + 128) as u8;
@@ -446,8 +503,14 @@ mod tests {
 
     #[test]
     fn a_files_address() {
-        assert_eq!(file_url(Path::new("D:\\a b\\guide.html")), "file:///D:/a%20b/guide.html");
-        assert_eq!(file_url(Path::new("/home/me/guide.html")), "file:///home/me/guide.html");
+        let (path, url) = if cfg!(windows) {
+            ("D:\\a b\\guide.html", "file:///D:/a%20b/guide.html")
+        } else {
+            ("/home/a b/guide.html", "file:///home/a%20b/guide.html")
+        };
+        assert_eq!(file_url(Path::new(path)), url);
+        let here = file_url(&std::env::current_dir().unwrap());
+        assert_eq!(file_url(Path::new("guides/x.html")), format!("{here}/guides/x.html"), "from this folder");
     }
 
     #[test]

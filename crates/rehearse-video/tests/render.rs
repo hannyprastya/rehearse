@@ -38,7 +38,8 @@ async fn a_page_drawn_by_time_becomes_an_mp4() {
     std::fs::write(&page, PAGE).unwrap();
     let out = dir.path().join("out.mp4");
     let started = std::time::Instant::now();
-    let r = render(&browser, &page, &out, Render { width: 640, height: 360, fps: 30, seconds: 4.0 }).await.unwrap();
+    let r =
+        render(&browser, &page, &out, Render { width: 640, height: 360, fps: 30, seconds: 4.0 }, None).await.unwrap();
     eprintln!("{r:?} in {:?}", started.elapsed());
     assert_eq!(r.frames, 120);
     let mp4 = std::fs::read(&out).unwrap();
@@ -107,6 +108,97 @@ window.__ready = new Promise((ok) => { v.onseeked = () => requestAnimationFrame(
     let frame = rehearse_video::frames_at(&browser, &page, r, &[0.0]).await.unwrap().remove(0);
     let shown = &frame[(180 * 640 + 320) * 3..][..3];
     assert!(shown.iter().zip(red).all(|(a, b)| a.abs_diff(b) <= 4), "{shown:?}, not {red:?}");
+}
+
+/// A tone as a WAV: `hz`, for `seconds`, as loud as `volume`.
+fn wav(hz: f64, seconds: f64, volume: f64) -> Vec<u8> {
+    let rate = 44_100u32;
+    let samples: Vec<u8> = (0..(seconds * f64::from(rate)) as u32)
+        .flat_map(|i| {
+            let v = (f64::from(i) / f64::from(rate) * hz * std::f64::consts::TAU).sin() * volume;
+            ((v * 32_767.0) as i16).to_le_bytes()
+        })
+        .collect();
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + samples.len() as u32).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    for v in [1u16, 1] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 2).to_le_bytes());
+    for v in [2u16, 16] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend(b"data");
+    out.extend((samples.len() as u32).to_le_bytes());
+    out.extend(samples);
+    out
+}
+
+/// Draws how loud two tones are at a time, in the sound of a file: 220 Hz on the left, 880 on the right.
+const HEARS: &str = r#"<!doctype html><body style="margin:0;display:flex;height:100vh"><i style="flex:1"></i><i style="flex:1"></i><script>
+let side, rate;
+const loud = (hz, t) => { let a = 0, b = 0; const n = rate / 10, from = Math.round(t * rate);
+  for (let i = 0; i < n; i++) { const v = side[from + i] || 0, w = 2 * Math.PI * hz * i / rate; a += v * Math.cos(w); b += v * Math.sin(w); }
+  return Math.round(Math.hypot(a, b) * 2 / n * 255); };
+window.__seek = (t) => [220, 880].forEach((hz, i) => { const v = loud(hz, t); document.querySelectorAll('i')[i].style.background = `rgb(${v},${v},${v})`; });
+window.__ready = (async () => { const ctx = new OfflineAudioContext(2, 48000, 48000);
+  const all = await ctx.decodeAudioData(await (await fetch('FILE')).arrayBuffer()); side = all.getChannelData(1); rate = all.sampleRate; })();
+</script>"#;
+
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_video_sounds_as_it_was_mixed_the_music_lower_under_speech() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    // Music shorter than the video, a folder's name with a space and an accent.
+    std::fs::create_dir(at("the café's")).unwrap();
+    std::fs::write(at("the café's/bed.wav"), wav(220.0, 1.0, 1.0)).unwrap();
+    std::fs::write(at("line.wav"), wav(880.0, 1.0, 0.5)).unwrap();
+    let what = rehearse_video::Mix {
+        seconds: 6.0,
+        music: Some(rehearse_video::Music { file: at("the café's/bed.wav"), volume: 0.4 }),
+        speech: vec![rehearse_video::Speech { file: at("line.wav"), at: 2.0, seconds: 1.0 }],
+    };
+    let sound = rehearse_video::mix(&browser, &what).await.unwrap();
+    std::fs::write(at("page.html"), PAGE).unwrap();
+    let r = Render { width: 320, height: 180, fps: 10, seconds: 6.0 };
+    render(&browser, &at("page.html"), &at("out.mp4"), r, Some(&sound)).await.unwrap();
+    sound.write_m4a(&at("out.m4a")).unwrap();
+    for file in ["out.mp4", "out.m4a"] {
+        std::fs::write(at("hears.html"), HEARS.replace("FILE", file)).unwrap();
+        let times = [0.0, 1.3, 2.4, 4.0, 5.85];
+        let frames = rehearse_video::frames_at(&browser, &at("hears.html"), r, &times).await.unwrap();
+        let heard: Vec<(u8, u8)> = frames.iter().map(|f| (f[(90 * 320 + 80) * 3], f[(90 * 320 + 240) * 3])).collect();
+        let [start, before, during, after, end] = heard[..] else { panic!() };
+        let near = |a: u8, b: u8| a.abs_diff(b) <= 12;
+        assert!(near(before.0, 102) && near(after.0, 102), "the music at 0.4 and played again: {file} {heard:?}");
+        assert!(
+            near(during.0, 31) && near(during.1, 127),
+            "lower under the line, which is as it was: {file} {heard:?}"
+        );
+        assert!(before.1 < 8 && after.1 < 8, "the line at its time alone: {file} {heard:?}");
+        assert!(start.0 < 30 && end.0 < 30, "in and out softly: {file} {heard:?}");
+    }
+    // A page that can't be drawn leaves the video there was, and no half of one.
+    std::fs::write(at("broken.html"), "<script>let a; let a;</script>").unwrap();
+    let was = std::fs::read(at("out.mp4")).unwrap();
+    let e = render(&browser, &at("broken.html"), &at("out.mp4"), r, None).await.unwrap_err();
+    assert!(e.contains("Identifier 'a' has already been declared"), "the page's own error is told: {e}");
+    assert_eq!(std::fs::read(at("out.mp4")).unwrap(), was);
+    assert!(!at("out.mp4.part").exists());
+    // What is no sound is said by its name.
+    std::fs::write(at("line.wav"), "no sound").unwrap();
+    let what = rehearse_video::Mix {
+        music: what.music.map(|m| rehearse_video::Music { file: at("line.wav"), ..m }),
+        speech: vec![],
+        ..what
+    };
+    let e = rehearse_video::mix(&browser, &what).await.unwrap_err();
+    assert!(e.ends_with("line.wav is not a sound the browser can play"), "{e}");
 }
 
 #[tokio::test]

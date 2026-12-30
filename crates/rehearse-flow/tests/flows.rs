@@ -719,6 +719,40 @@ fn a_step_writes_its_show_as_it_was_given() {
 }
 
 #[test]
+fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
+    let ours = guide(
+        "{ music: { file: audio/bed.mp3, volume: 0.4 }, voice: { voice: { en: abc123, de: def456 }, settings: { speed: 1.1 } } }",
+    )
+    .unwrap()
+    .look();
+    let base = std::path::Path::new("ws");
+    let look = guide("{ style: promo }").unwrap().look().over(&ours).from_folder(base);
+    let music = look.music.as_ref().unwrap().on().unwrap();
+    assert_eq!(std::path::Path::new(&music.file), base.join("audio/bed.mp3"));
+    let voice = look.voice.as_ref().unwrap().on().unwrap();
+    assert_eq!((voice.voice.in_language("de-AT"), voice.key_var()), ("def456", "ELEVENLABS_API_KEY"));
+    // Turned off in a flow, where the workspace has them.
+    let quiet = guide("{ music: false, voice: false }").unwrap().look().over(&ours);
+    assert!(quiet.music.unwrap().on().is_none() && quiet.voice.unwrap().on().is_none());
+    for (yaml, says) in [
+        ("{ music: { file: a.mp3, volume: 25 } }", "`volume` is 0 to 1"),
+        ("{ music: { flie: a.mp3 } }", "unknown field `flie`"),
+        ("{ music: a.mp3 }", "a map, or false for none, not text"),
+        ("{ music: true }", "a map, or false for none"),
+        ("{ voice: { provider: other, voice: a } }", "elevenlabs"),
+        ("{ voice: { voice: a/../b } }", "is the voice's id"),
+        ("{ voice: { voice: {} } }", "is the voice's id"),
+        ("{ voice: { voice: a, settings: { speed: 2 } } }", "`speed` is 0.7 to 1.2"),
+        ("{ voice: { voice: a, url: http://localhost.example.com } }", "must be https://"),
+        ("{ voice: { voice: a, key: secret } }", "unknown field `key`"),
+    ] {
+        let e = guide(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+    guide("{ voice: { voice: a, url: http://localhost:8080 } }").unwrap();
+}
+
+#[test]
 fn a_guides_blur_is_the_workspaces_and_the_flows_together() {
     let g = guide("{ blur: [{ id: customerName }] }").unwrap();
     assert_eq!(g.blur[0].describe(), "id=customerName");

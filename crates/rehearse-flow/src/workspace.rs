@@ -355,6 +355,12 @@ impl std::fmt::Debug for Key {
     }
 }
 
+/// Where a key may be sent: over TLS, or to this machine.
+pub(crate) fn is_safe_address(url: &str) -> bool {
+    let here = |host: &str| url.strip_prefix(host).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']));
+    url.starts_with("https://") || here("http://127.0.0.1") || here("http://localhost")
+}
+
 /// Whose model `ai:` steps ask, and how to reach it. There is no Rehearse
 /// service: the picture and the tree go to this provider, and nobody else.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -409,7 +415,7 @@ impl AiSpec {
             }
         }
         if let Some(u) = &self.url {
-            if !(u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost")) {
+            if !is_safe_address(u) {
                 return Err(format!("`ai: {{ url: {u} }}` must be https://, or http:// on this machine"));
             }
         }
