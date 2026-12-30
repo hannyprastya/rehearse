@@ -38,8 +38,9 @@ async fn a_page_drawn_by_time_becomes_an_mp4() {
     std::fs::write(&page, PAGE).unwrap();
     let out = dir.path().join("out.mp4");
     let started = std::time::Instant::now();
-    let r =
-        render(&browser, &page, &out, Render { width: 640, height: 360, fps: 30, seconds: 4.0 }, None).await.unwrap();
+    let r = render(&browser, &page, &out, Render { width: 640, height: 360, fps: 30, seconds: 4.0 }, None, &[])
+        .await
+        .unwrap();
     eprintln!("{r:?} in {:?}", started.elapsed());
     assert_eq!(r.frames, 120);
     let mp4 = std::fs::read(&out).unwrap();
@@ -166,7 +167,11 @@ async fn a_video_sounds_as_it_was_mixed_the_music_lower_under_speech() {
     let sound = rehearse_video::mix(&browser, &what).await.unwrap();
     std::fs::write(at("page.html"), PAGE).unwrap();
     let r = Render { width: 320, height: 180, fps: 10, seconds: 6.0 };
-    render(&browser, &at("page.html"), &at("out.mp4"), r, Some(&sound)).await.unwrap();
+    // With chapters in it, a browser still finds its picture and its sound.
+    let chapters = [(0.0, "Start"), (2.0, "The line"), (3.5, "After it")]
+        .map(|(at, title)| rehearse_video::Chapter { at, title: title.into() });
+    let made = render(&browser, &at("page.html"), &at("out.mp4"), r, Some(&sound), &chapters).await.unwrap();
+    assert_eq!(made.bytes, std::fs::metadata(at("out.mp4")).unwrap().len());
     sound.write_m4a(&at("out.m4a")).unwrap();
     for file in ["out.mp4", "out.m4a"] {
         std::fs::write(at("hears.html"), HEARS.replace("FILE", file)).unwrap();
@@ -186,7 +191,7 @@ async fn a_video_sounds_as_it_was_mixed_the_music_lower_under_speech() {
     // A page that can't be drawn leaves the video there was, and no half of one.
     std::fs::write(at("broken.html"), "<script>let a; let a;</script>").unwrap();
     let was = std::fs::read(at("out.mp4")).unwrap();
-    let e = render(&browser, &at("broken.html"), &at("out.mp4"), r, None).await.unwrap_err();
+    let e = render(&browser, &at("broken.html"), &at("out.mp4"), r, None, &[]).await.unwrap_err();
     assert!(e.contains("Identifier 'a' has already been declared"), "the page's own error is told: {e}");
     assert_eq!(std::fs::read(at("out.mp4")).unwrap(), was);
     assert!(!at("out.mp4.part").exists());

@@ -246,19 +246,21 @@ impl Storyboard {
         out
     }
 
-    /// A line for each step and when it starts, as video sites take chapters.
-    fn chapters(&self) -> String {
+    /// The title card and each step: when it starts, and its words in a line.
+    pub fn chapters(&self) -> Vec<(f64, String)> {
+        let title = (self.title_card > 0.0).then_some((0.0, &self.title));
+        let steps = self.steps.iter().map(|s| (s.start, &s.text));
+        let line = |words: &str| words.split_whitespace().collect::<Vec<_>>().join(" ");
+        title.into_iter().chain(steps).map(|(t, words)| (t, line(words))).collect()
+    }
+
+    /// [`Self::chapters`] as video sites take them, a line each.
+    fn chapter_lines(&self) -> String {
         let at = |t: f64| match t as u64 {
             s if s >= 3600 => format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60),
             s => format!("{}:{:02}", s / 60, s % 60),
         };
-        let title = (self.title_card > 0.0).then(|| (0.0, self.title.clone()));
-        let steps = self.steps.iter().map(|s| (s.start, s.text.clone()));
-        title
-            .into_iter()
-            .chain(steps)
-            .map(|(t, words)| format!("{} {}\n", at(t), words.split_whitespace().collect::<Vec<_>>().join(" ")))
-            .collect()
+        self.chapters().into_iter().map(|(t, words)| format!("{} {words}\n", at(t))).collect()
     }
 
     /// Times every scene: each long enough to read, to follow, to see what it did, and to say its words.
@@ -335,7 +337,7 @@ impl Storyboard {
         }
         std::fs::write(dir.join("storyboard.json"), serde_json::to_vec_pretty(&board)?)?;
         std::fs::write(dir.join("guide.vtt"), self.subtitles())?;
-        std::fs::write(dir.join("chapters.txt"), self.chapters())?;
+        std::fs::write(dir.join("chapters.txt"), self.chapter_lines())?;
         // Inlined, so the page needs nothing beside it but its pictures; `</` can't close the script.
         let json = serde_json::to_string(&board)?.replace("</", "<\\/");
         let page = fill(
@@ -670,14 +672,14 @@ mod tests {
         let first = format!("00:00:{:06.3} --> 00:00:{:06.3}\nTap A &amp; B.\n", one.start, two.start);
         assert!(b.subtitles().starts_with(&format!("WEBVTT\n\n{first}\n")), "{}", b.subtitles());
         assert_eq!(
-            b.chapters(),
+            b.chapter_lines(),
             format!("0:00 Signing in\n0:0{} Tap A & B.\n0:0{} Tap OK.\n", one.start as u32, two.start as u32)
         );
         // With a voice: its words, while it says them.
         b.set_speech(&[Some(2.0), None, Some(1.0)]);
         assert!(b.subtitles().contains("00:00:00.300 --> 00:00:02.300\nSigning in.\n"), "{}", b.subtitles());
         b.steps[1].start = 3725.5;
-        assert!(b.chapters().ends_with("1:02:05 Tap OK.\n") && b.subtitles().contains("01:02:05.800 -->"));
+        assert!(b.chapter_lines().ends_with("1:02:05 Tap OK.\n") && b.subtitles().contains("01:02:05.800 -->"));
     }
 
     #[test]
