@@ -46,6 +46,9 @@ pub fn find_browser() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// The longest a browser may take to start, and then to show the app's page.
+const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A browser, for web apps.
 #[derive(Debug)]
 pub struct Web {
@@ -76,7 +79,7 @@ impl Inside {
         let devtools = crate::lock(&self.devtools)
             .take()
             .ok_or_else(|| DeviceError("the browser's connection was lost".into()))?;
-        let cdp = crate::cdp::Cdp::attach(devtools, std::time::Duration::from_secs(30)).await.map_err(DeviceError)?;
+        let cdp = crate::cdp::Cdp::attach(devtools, START_LIMIT).await.map_err(DeviceError)?;
         let d = Arc::new(crate::browser::BrowserDriver::new(cdp).await.map_err(DeviceError)?.in_screen_pixels());
         *driver = Some(d.clone());
         Ok(d)
@@ -479,8 +482,10 @@ impl Device for Web {
         };
         if let Some(devtools) = devtools {
             let connected = async {
-                let cdp = crate::cdp::Cdp::attach(devtools, std::time::Duration::from_secs(30)).await?;
-                crate::browser::BrowserDriver::new(cdp).await
+                let cdp = crate::cdp::Cdp::attach(devtools, START_LIMIT).await?;
+                let driver = crate::browser::BrowserDriver::new(cdp).await?;
+                driver.page_shows(START_LIMIT).await;
+                Ok::<_, String>(driver)
             }
             .await;
             match connected {
@@ -563,6 +568,54 @@ mod tests {
         }
         // A second launch in a kept profile writes it anew.
         opening_page(profile.path(), "http://127.0.0.1:1/").unwrap();
+    }
+
+    /// A server that gives each request a page with a button, after `wait`; its address.
+    fn slow_server(wait: std::time::Duration) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                std::thread::spawn(move || {
+                    let mut stream = stream.unwrap();
+                    let _ = stream.read(&mut [0; 4096]);
+                    std::thread::sleep(wait);
+                    let page = "<!doctype html><button data-testid=\"here\">Here</button>";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                        page.len()
+                    );
+                });
+            }
+        });
+        address
+    }
+
+    /// The browser starts on an empty page: an app counts as launched once the browser shows its page, so
+    /// that a flow's first step looks at the app, with its whole time before it (#213).
+    #[tokio::test]
+    #[ignore = "needs Chrome or Edge: cargo xtask driver"]
+    async fn browser_a_page_is_launched_once_it_shows() {
+        let Some(browser) = find_browser() else {
+            eprintln!("note: no Chrome, Edge or Chromium here, so a slow page was not opened");
+            return;
+        };
+        let web = Some(slow_server(std::time::Duration::from_millis(1500)));
+        let app = AppSpec { web, driver: rehearse_flow::AppDriver::Outside, ..AppSpec::default() };
+        let l = Launch {
+            name: "slow".into(),
+            endpoint: rehearse_ports::Endpoint { url: "ws://127.0.0.1:1".into(), token: "none".into() },
+            args: vec![],
+            base: std::env::temp_dir(),
+            locale: None,
+            link: None,
+        };
+        let running = Web::new(browser).launch(&app, &l).await.unwrap();
+        let tree = running.driver().unwrap().tree().await.unwrap();
+        running.stop().await.unwrap();
+        assert!(tree.elements.iter().any(|e| e.id.as_deref() == Some("here")), "{tree:?}");
     }
 
     #[test]

@@ -776,6 +776,31 @@ impl BrowserDriver {
         *lock(&self.home) = Some(address.to_string());
     }
 
+    /// Waits, for `limit` at the most, until the browser shows the page it was started with. It starts on an
+    /// empty one, and while it changes from the one to the other what it is asked waits for an answer.
+    pub(crate) async fn page_shows(&self, limit: Duration) {
+        let mut heard = self.cdp.events();
+        let shows = async {
+            loop {
+                // The browser's own answer: it comes while the page has none.
+                let tree = self.cdp.call("Page.getFrameTree", json!({})).await?;
+                let at = tree.pointer("/frameTree/frame/url").and_then(Value::as_str).unwrap_or_default();
+                if !matches!(at, "" | ":" | "about:blank") {
+                    return Ok::<_, String>(());
+                }
+                loop {
+                    match heard.recv().await {
+                        Ok((method, _)) if method != "Page.frameNavigated" => {}
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                    }
+                }
+            }
+        };
+        // One that has not come is left to the steps, which say what is missing.
+        let _ = tokio::time::timeout(limit, shows).await;
+    }
+
     /// Goes to a link: an address, or one relative to the page's (`/orders/42`, `#settings`).
     pub(crate) async fn navigate(&self, link: &str) -> Result<(), String> {
         if let Some(d) = self.open_dialog() {
@@ -1633,6 +1658,34 @@ mod tests {
         let own = "[HTMLElement.prototype.click, HTMLInputElement.prototype.showPicker, \
                    EventTarget.prototype.dispatchEvent].every(f => String(f).includes('[native code]'))";
         assert_eq!(page.cdp.eval(own).await.unwrap(), json!(true), "the page's own functions are its own again");
+        child.kill().await.unwrap();
+    }
+
+    /// A server that never answers holds a launch up no longer than it is told to wait.
+    #[tokio::test]
+    #[ignore = "needs Chrome or Edge: cargo xtask driver"]
+    async fn browser_a_page_that_never_comes_is_not_waited_for_without_end() {
+        let Some(browser) = crate::web::find_browser() else {
+            eprintln!("note: no Chrome, Edge or Chromium here, so a page that never comes was not tried");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let args = [
+            format!("--user-data-dir={}", dir.path().join("profile").display()),
+            "--no-first-run".into(),
+            "--headless=new".into(),
+            format!("--app=http://{}/", silent.local_addr().unwrap()),
+        ];
+        let mut command = rehearse_process::command(&browser, &args, dir.path());
+        let (mut child, devtools) = rehearse_process::spawn_browser(&mut command).unwrap();
+        let cdp = Cdp::attach(devtools, Duration::from_secs(30)).await.unwrap();
+        let page = BrowserDriver::new(cdp).await.unwrap();
+        let since = Instant::now();
+        page.page_shows(Duration::from_millis(300)).await;
+        let waited = since.elapsed();
+        assert!(waited >= Duration::from_millis(300) && waited < Duration::from_secs(5), "{waited:?}");
+        assert!(page.tree().await.unwrap().elements.is_empty());
         child.kill().await.unwrap();
     }
 
