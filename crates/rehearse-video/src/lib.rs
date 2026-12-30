@@ -52,11 +52,16 @@ const LOADED: Duration = Duration::from_secs(5);
 /// The longest one frame's picture may take.
 const SHOT_LIMIT: Duration = Duration::from_secs(10);
 
+/// How many new pages a frame is asked of when the one it was asked of gives none.
+const NEW_PAGES: usize = 2;
+
 /// A page in a headless browser, spoken to over its debugging protocol: a
 /// session of its own on the one connection the browser has.
 struct Page {
     devtools: Arc<Devtools>,
     session: String,
+    /// Its own name in the browser, to close it by.
+    target: String,
 }
 
 impl Page {
@@ -280,10 +285,28 @@ async fn taken(devtools: &Arc<Devtools>, page: &Path, r: Render, times: &[f64]) 
     for w in 0..workers {
         let mut p = open(devtools, page, r).await?;
         let mine: Vec<(usize, f64)> = times.iter().copied().enumerate().skip(w).step_by(workers).collect();
-        let tx = tx.clone();
+        let (tx, devtools, page) = (tx.clone(), devtools.clone(), page.to_path_buf());
         tokio::spawn(async move {
             for (i, t) in mine {
-                let frame = grab(&mut p, r, t).await.map(|rgb| (i, rgb));
+                let mut frame = grab(&mut p, r, t).await;
+                for _ in 0..NEW_PAGES {
+                    if !matches!(frame, Ok(None)) {
+                        break;
+                    }
+                    // One that has stopped gives no picture however often it is asked: another does.
+                    let _ =
+                        devtools.call(None, "Target.closeTarget", json!({ "targetId": p.target }), SHOT_LIMIT).await;
+                    frame = match open(&devtools, &page, r).await {
+                        Ok(new) => {
+                            p = new;
+                            grab(&mut p, r, t).await
+                        }
+                        Err(e) => Err(e),
+                    };
+                }
+                let frame = frame
+                    .and_then(|f| f.ok_or_else(|| format!("the browser gave no picture of the frame at {t:.2}s")))
+                    .map(|rgb| (i, rgb));
                 let failed = frame.is_err();
                 if tx.send(frame).await.is_err() || failed {
                     return;
@@ -377,7 +400,7 @@ async fn attach(devtools: &Arc<Devtools>) -> Result<Page, String> {
     let attached =
         devtools.call(None, "Target.attachToTarget", json!({ "targetId": target_id, "flatten": true }), LIMIT).await?;
     let session = attached.get("sessionId").and_then(Value::as_str).ok_or("no session")?.to_string();
-    Ok(Page { devtools: devtools.clone(), session })
+    Ok(Page { devtools: devtools.clone(), session, target: target_id })
 }
 
 /// A page of our own in the browser, sized, loaded and ready.
@@ -424,25 +447,20 @@ async fn open(devtools: &Arc<Devtools>, page: &Path, r: Render) -> Result<Page, 
     Ok(p)
 }
 
-/// The frame at `t`: seeked, then taken.
-async fn grab(p: &mut Page, r: Render, t: f64) -> Result<Vec<u8>, String> {
-    p.eval(&format!("window.__seek({t}), true")).await?;
+/// The frame at `t`: seeked, then taken. None when the page gives no picture in good time.
+async fn grab(p: &mut Page, r: Render, t: f64) -> Result<Option<Vec<u8>>, String> {
     // JPEG at its best quality: a fraction of a PNG's bytes to make, send and read,
     // and the video's encoding is lossy after it anyway.
     let params = json!({ "format": "jpeg", "quality": 100, "optimizeForSpeed": true });
-    // A picture that doesn't come in a few seconds is asked for again, once.
-    let shot = match tokio::time::timeout(SHOT_LIMIT, p.call("Page.captureScreenshot", params.clone())).await {
-        Ok(r) => r?,
-        Err(_) => {
-            p.eval(&format!("window.__seek({t}), true")).await?;
-            tokio::time::timeout(SHOT_LIMIT, p.call("Page.captureScreenshot", params))
-                .await
-                .map_err(|_| format!("the browser gave no picture of the frame at {t:.2}s"))??
-        }
+    let shot = async {
+        p.eval(&format!("window.__seek({t}), true")).await?;
+        p.call("Page.captureScreenshot", params).await
     };
+    let Ok(shot) = tokio::time::timeout(SHOT_LIMIT, shot).await else { return Ok(None) };
+    let shot = shot?;
     let data = shot.get("data").and_then(Value::as_str).ok_or("no picture")?;
     let jpeg = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
-    rgb_of_jpeg(&jpeg, r.width, r.height)
+    rgb_of_jpeg(&jpeg, r.width, r.height).map(Some)
 }
 
 /// Bits a second for a clean picture at this size: about 0.16 a pixel at 30 fps, and half as much

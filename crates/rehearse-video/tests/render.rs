@@ -219,3 +219,24 @@ async fn a_page_with_its_picture_prints_to_a_pdf() {
     assert_eq!(&pdf[..5], b"%PDF-");
     assert_eq!(bytes as usize, pdf.len());
 }
+
+/// A page that hangs gives no more pictures however often it is asked: its frames are another's.
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_page_that_hangs_is_put_in_for() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("page.html");
+    // The first page to come to 0.5 s never draws again; the browser's storage tells it from the next.
+    let hangs =
+        "if (t === 0.5 && !localStorage.hung) { localStorage.hung = 1; requestAnimationFrame(() => { for (;;); }); }";
+    std::fs::write(&page, PAGE.replace("window.__seek = (t) => {", &format!("window.__seek = (t) => {{ {hangs}")))
+        .unwrap();
+    let r = Render { width: 640, height: 360, fps: 30, seconds: 1.0 };
+    let times: Vec<f64> = (0..=10).map(|i| f64::from(i) / 10.0).collect();
+    let frames = rehearse_video::frames_at(&browser, &page, r, &times).await.unwrap();
+    assert_eq!(frames.len(), 11);
+    let whole = dir.path().join("whole.html");
+    std::fs::write(&whole, PAGE).unwrap();
+    assert!(frames == rehearse_video::frames_at(&browser, &whole, r, &times).await.unwrap(), "each its own time's");
+}
