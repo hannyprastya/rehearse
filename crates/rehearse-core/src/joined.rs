@@ -33,6 +33,8 @@ const PLATFORM_VIEW: &str = "platformView";
 pub(crate) struct Joined {
     app: Arc<dyn Driver>,
     device: Arc<dyn Device>,
+    /// The app's process, by which the device knows whose platform views these are.
+    pid: Option<u32>,
     outside: Arc<std::sync::Mutex<Option<Arc<dyn Driver>>>>,
     /// The outside driver is being started.
     starting: Arc<AtomicBool>,
@@ -54,10 +56,11 @@ fn contains(r: &Rect, x: f64, y: f64) -> bool {
 }
 
 impl Joined {
-    pub(crate) fn new(app: Arc<dyn Driver>, device: Arc<dyn Device>) -> Self {
+    pub(crate) fn new(app: Arc<dyn Driver>, device: Arc<dyn Device>, pid: Option<u32>) -> Self {
         Self {
             app,
             device,
+            pid,
             outside: Arc::default(),
             starting: Arc::default(),
             inside: AtomicBool::new(false),
@@ -69,10 +72,11 @@ impl Joined {
     fn outside(&self) -> Option<Arc<dyn Driver>> {
         let o = self.outside.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if o.is_none() && !self.starting.swap(true, Ordering::SeqCst) {
-            let (device, outside, starting) = (self.device.clone(), self.outside.clone(), self.starting.clone());
+            let (device, pid) = (self.device.clone(), self.pid);
+            let (outside, starting) = (self.outside.clone(), self.starting.clone());
             tokio::spawn(async move {
                 // One that fails is asked for again by the next tree.
-                let d = device.system_driver().await.ok();
+                let d = device.outside_of(pid).await.ok();
                 *outside.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = d;
                 starting.store(false, Ordering::SeqCst);
             });

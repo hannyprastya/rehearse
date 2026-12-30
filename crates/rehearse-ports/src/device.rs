@@ -149,6 +149,13 @@ pub trait Device: Send + Sync + fmt::Debug {
         Err(DeviceError(format!("`system:` steps on {} come later; today they run on Android", self.platform())))
     }
 
+    /// The outside driver that sees into an app's platform views, the app being the one whose
+    /// process this is ([`Running::pid`]). The device's own, where its apps share a screen; not so
+    /// on the web, where each app has a browser to itself.
+    async fn outside_of(&self, _pid: Option<u32>) -> Result<Arc<dyn Driver>, DeviceError> {
+        self.system_driver().await
+    }
+
     /// Types a PIN into the system's prompt for one, waking the device and
     /// bringing up the lock screen's PIN pad first if it is locked.
     async fn enter_pin(&self, _pin: &str) -> Result<(), DeviceError> {
