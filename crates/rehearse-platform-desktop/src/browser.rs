@@ -294,6 +294,28 @@ const UNCOVERED: Duration = Duration::from_secs(5);
 /// having put it back: a page that controls its field draws the new one once its state has changed.
 const REDRAWN: Duration = Duration::from_secs(2);
 
+/// Has the page keep the file field whose chooser a script opens, until `LET_GO_JS`. A browser that shows the
+/// chooser holds the field itself; with the chooser held back nothing may, and one that is not on the page is
+/// thrown away before it can be asked for.
+const KEEP_FIELD_JS: &str = r#"(() => {
+  if (window.__rehearseLetGo) return;
+  let field = null;
+  const own = [[HTMLElement.prototype, 'click'], [HTMLInputElement.prototype, 'showPicker'],
+    [EventTarget.prototype, 'dispatchEvent']].filter(([of, name]) => of[name]).map(([of, name]) => {
+    const theirs = of[name];
+    const ours = function (...a) {
+      if (this instanceof HTMLInputElement && this.type === 'file') field = this;
+      return theirs.apply(this, a);
+    };
+    of[name] = ours;
+    return () => { if (of[name] === ours) of[name] = theirs; };
+  });
+  window.__rehearseLetGo = () => { own.forEach(back => back()); delete window.__rehearseLetGo; return field; };
+})()"#;
+
+/// The page's functions are its own again, and the field no longer kept.
+const LET_GO_JS: &str = "void (window.__rehearseLetGo && window.__rehearseLetGo())";
+
 /// Scrolls a page by most of what shows of it: the element given, else the nearest of its
 /// containers that scrolls that way; with none, the page itself when it scrolls, else what scrolls
 /// under the middle of the window, else the largest thing on the page that scrolls (a console
@@ -1066,8 +1088,7 @@ impl BrowserDriver {
             _ = dialog.wait_for(Option::is_some) => return Ok(None),
             () = tokio::time::sleep(wait) => return Ok(None),
         };
-        // The field is taken hold of: one that is not on the page is the browser's to throw away, as nothing
-        // else may hold it once the chooser is not the browser's own.
+        // The field is taken hold of, until its files are given: the page keeps it only until now.
         let field = match said.get("backendNodeId") {
             Some(node) => {
                 let r = self.cdp.call_where(place, "DOM.resolveNode", json!({ "backendNodeId": node })).await;
@@ -1365,7 +1386,14 @@ impl Driver for BrowserDriver {
         if let Where::Target(_) = place {
             self.cdp.call_where(&place, "Page.enable", json!({})).await.map_err(failed)?;
         }
+        // A frame read from a world of ours has its scripts in another, where nothing of ours can be put.
+        let page_script = |js: &'static str| async {
+            if !matches!(place, Where::World(_)) {
+                let _ = self.cdp.eval_where(&place, js, false).await;
+            }
+        };
         say(true).await.map_err(failed)?;
+        page_script(KEEP_FIELD_JS).await;
         let opened = if at.is_some() {
             self.chooser_opened(&place, wait, opening).await
         } else {
@@ -1373,7 +1401,8 @@ impl Driver for BrowserDriver {
             self.chooser_opened(&place, wait, self.unless_dialog(opening)).await
         };
         // Put back either way. The page may be gone, or held up by a dialog: then no answer comes.
-        let _ = tokio::time::timeout(Duration::from_secs(1), say(false)).await;
+        let back = async { tokio::join!(say(false), page_script(LET_GO_JS)) };
+        let _ = tokio::time::timeout(Duration::from_secs(1), back).await;
         let opened = opened?;
         let any = opened.is_some();
         *lock(&self.chooser) = opened;
@@ -1562,6 +1591,49 @@ mod tests {
         assert!(key_of("lock").is_none());
         assert_eq!(modifier("ctrl"), Some(2));
         assert_eq!(modifier("x"), None);
+    }
+
+    /// A chooser's field that is not on the page is the browser's to throw away once the chooser is held
+    /// back: here it is told to clean up before it is even asked for the field.
+    #[tokio::test]
+    #[ignore = "needs Chrome or Edge: cargo xtask driver"]
+    async fn browser_a_field_that_is_not_on_the_page_is_there_for_its_files() {
+        let Some(browser) = crate::web::find_browser() else {
+            eprintln!("note: no Chrome, Edge or Chromium here, so a loose file field was not tried");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.csv");
+        std::fs::write(&file, "x").unwrap();
+        let args = [
+            format!("--user-data-dir={}", dir.path().join("profile").display()),
+            "--no-first-run".into(),
+            "--headless=new".into(),
+            "--app=data:text/html,<p>page".into(),
+        ];
+        let mut command = rehearse_process::command(&browser, &args, dir.path());
+        let (mut child, devtools) = rehearse_process::spawn_browser(&mut command).unwrap();
+        let cdp = Cdp::attach(devtools, Duration::from_secs(30)).await.unwrap();
+        let page = BrowserDriver::new(cdp).await.unwrap();
+        for way in ["i.click()", "i.showPicker()", "i.dispatchEvent(new MouseEvent('click'))"] {
+            let opens = format!(
+                "(() => {{ window.got = null; const i = document.createElement('input'); i.type = 'file'; \
+                 i.onchange = () => {{ window.got = i.files.length }}; {way}; }})()"
+            );
+            let opening = async {
+                page.cdp.eval_as_person(&opens).await.map_err(failed)?;
+                page.cdp.call("HeapProfiler.collectGarbage", json!({})).await.map(|_| ()).map_err(failed)
+            };
+            let opened = page.hold_chooser(None, Duration::from_secs(1), Box::pin(opening)).await;
+            assert_eq!(opened, Ok(true), "{way}");
+            page.cdp.call("HeapProfiler.collectGarbage", json!({})).await.unwrap();
+            page.answer_chooser(std::slice::from_ref(&file)).await.unwrap();
+            assert_eq!(page.cdp.eval("window.got").await.unwrap(), json!(1), "{way}");
+        }
+        let own = "[HTMLElement.prototype.click, HTMLInputElement.prototype.showPicker, \
+                   EventTarget.prototype.dispatchEvent].every(f => String(f).includes('[native code]'))";
+        assert_eq!(page.cdp.eval(own).await.unwrap(), json!(true), "the page's own functions are its own again");
+        child.kill().await.unwrap();
     }
 
     #[test]
