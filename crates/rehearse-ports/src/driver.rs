@@ -21,6 +21,18 @@ impl DriverError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self { code, message: message.into() }
     }
+
+    /// What a `chooseFile` step's tap opened no chooser says.
+    pub fn no_chooser() -> Self {
+        Self::new(
+            ErrorCode::Unsupported,
+            format!(
+                "a tap on it opened no file chooser within {}s: name the file field, or the button or label a \
+                 person taps to choose a file",
+                CHOOSER.as_secs()
+            ),
+        )
+    }
 }
 
 /// A picture of the screen, and how many of its pixels go to one of the screen's, each way: the
@@ -32,7 +44,10 @@ pub struct Shot {
     pub scale: f64,
 }
 
-/// A touch that opens a file chooser, by a driver that can't answer the chooser itself.
+/// How long after its tap a `chooseFile` step waits for a chooser to open.
+pub const CHOOSER: Duration = Duration::from_secs(3);
+
+/// A tap that may open a file chooser.
 pub type Opening<'a> = Pin<Box<dyn Future<Output = Result<(), DriverError>> + Send + 'a>>;
 
 /// What touches an app: one per connected app.
@@ -70,10 +85,26 @@ pub trait Driver: Send + Sync + fmt::Debug {
     async fn choose_files(&self, _node: NodeId, _files: &[PathBuf]) -> Result<(), DriverError> {
         Err(DriverError::new(rehearse_protocol::ErrorCode::Unsupported, "this driver can't choose files"))
     }
-    /// Gives files to the chooser that `opening` opens: an app's own driver taps what only it can see,
-    /// and this one, which sees the app from outside, holds the chooser back and answers it.
-    async fn answer_chooser(&self, _files: &[PathBuf], _opening: Opening<'_>) -> Result<(), DriverError> {
+    /// Does `opening`, a tap on `at`, and holds back a file chooser that opens within `wait` of it: whether
+    /// one did. It stays open, as it would for a person, until `answer_chooser`. With no `at`, another
+    /// driver makes the tap: an app's own taps what only it can see, and this one sees the app from outside.
+    /// One that can't tell does it, and says that none opened.
+    async fn hold_chooser(
+        &self,
+        _at: Option<NodeId>,
+        _wait: Duration,
+        opening: Opening<'_>,
+    ) -> Result<bool, DriverError> {
+        opening.await.map(|()| false)
+    }
+    /// Gives the chooser held back its files; with none, closes it as a person who cancels does.
+    async fn answer_chooser(&self, _files: &[PathBuf]) -> Result<(), DriverError> {
         Err(DriverError::new(rehearse_protocol::ErrorCode::Unsupported, "this driver can't choose files"))
+    }
+    /// Another driver is about to act inside the app, for a person: what shows the app allows some things
+    /// only just after one did (a browser: a new tab, a file, the full screen), and is told so.
+    async fn person_acts(&self) -> Result<(), DriverError> {
+        Ok(())
     }
     /// What the driver says without being asked: tree changes, logs, errors.
     fn events(&self) -> broadcast::Receiver<DriverEvent>;

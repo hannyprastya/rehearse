@@ -71,6 +71,8 @@ pub(crate) struct FlowRun<'r> {
     pub moving: bool,
     /// Ports of this machine opened to each device, to close at the end.
     pub opened: Vec<(Arc<dyn Device>, Vec<u16>)>,
+    /// In a session: its file choosers.
+    pub choosers: crate::pipeline::Choosers,
     /// Variables a client keeps as secrets, beside the workspace's `secrets:`.
     pub kept: std::collections::BTreeSet<String>,
     /// The flow's apps, with the variables in where their builds are put in.
@@ -279,6 +281,7 @@ impl<'r> FlowRun<'r> {
             step_logs: Vec::new(),
             app_error: None,
             moving: false,
+            choosers: crate::pipeline::Choosers::default(),
             refs: crate::view::Refs::default(),
             captured: Vec::new(),
             calling: Vec::new(),

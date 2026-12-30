@@ -192,6 +192,30 @@ async fn an_agent_explores_and_gets_a_flow_that_runs() {
     assert!(device.log().iter().filter(|l| l.starts_with("stop")).count() >= 2);
 }
 
+/// An agent is told what to do about a chooser in Rehearse's own words, before any of the app's.
+#[tokio::test]
+async fn a_tap_that_opens_a_file_chooser_says_how_to_give_it_a_file() {
+    let hub = FakeHub::new();
+    let device = FakeDevice::new("web", hub.clone(), |_| {
+        let page = FakeDriver::new(ContractApp::new());
+        page.set_opens_chooser(true);
+        Some(page)
+    });
+    let ws = Workspace::from_yaml("apps: { app: { web: site, driver: outside } }\n").unwrap();
+    let (mut c, _device, dir) = start_on(false, ws, hub, device);
+    std::fs::write(dir.path().join("a.csv"), "x").unwrap();
+    let (failed, out, _) =
+        c.tool("start_app", json!({ "yaml": format!("{APP}steps:\n  - wait: 1ms\n"), "platform": "web" })).await;
+    assert!(!failed, "{out}");
+    let (failed, out, _) = c.tool("step", json!({ "step": "tap: { id: signIn }" })).await;
+    assert!(!failed && out.contains("give it one with `chooseFile`"), "{out}");
+    assert!(out.find("chooseFile") < out.find("came from the app"), "{out}");
+    let (failed, out, _) = c.tool("step", json!({ "step": "chooseFile: { id: signIn, file: a.csv }" })).await;
+    assert!(!failed && !out.contains("chooser"), "{out}");
+    let (_, flow, _) = c.tool("steps_so_far", json!({})).await;
+    assert!(flow.contains("chooseFile:") && !flow.contains("tap:"), "{flow}");
+}
+
 #[tokio::test]
 async fn programs_are_refused_unless_the_server_allows_them() {
     let (mut c, _device, dir) = start(false);

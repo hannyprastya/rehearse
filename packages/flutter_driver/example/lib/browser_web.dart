@@ -14,3 +14,6 @@ Future<List<(String name, String text)>> chooseFromLooseField() async {
   final files = field.files!;
   return [for (var i = 0; i < files.length; i++) (files.item(i)!.name, (await files.item(i)!.text().toDart).toDart)];
 }
+
+/// Whether the browser opened one: it does only just after a person did something on the page.
+bool openTab() => web.window.open('about:blank', '_blank') != null;

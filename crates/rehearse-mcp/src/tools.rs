@@ -282,6 +282,9 @@ impl Server {
             Err(f) => failed(f.message),
             Ok(r) => {
                 let mut out = format!("step {}: {:?}", r.step, r.status).to_lowercase();
+                if r.instead.is_some() {
+                    out.push_str(&format!("\n{}", rehearse_core::CHOOSER_WAITS));
+                }
                 let mut its: Vec<String> = r.element.iter().map(|e| format!("on: {e}")).collect();
                 if let Some(f) = &r.failure {
                     out.push_str(&format!("\n{}", failed_with(f)));

@@ -17,7 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'backend.dart';
-import 'loose_field.dart';
+import 'browser.dart';
 import 'page_view.dart';
 
 /// The PIN that signs in.
@@ -182,6 +182,13 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => picked = 'Chose ${files.map((f) => '${f.$1}: ${f.$2.trim()}').join(', ')}');
   }
 
+  String? tab;
+
+  void newTab() {
+    final opened = openTab();
+    setState(() => tab = opened ? 'New tab: opened' : 'New tab: blocked');
+  }
+
   void say(String s) {
     debugPrint(s);
     setState(() => status = s);
@@ -337,6 +344,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: OutlinedButton(onPressed: chooseFile, child: const Text('Choose a file')),
                       ),
                       OutlinedButton(onPressed: chooseLoose, child: const Text('Choose files')),
+                      // A menu's item: gone once it is tapped, before the chooser it opens is answered.
+                      Semantics(
+                        identifier: 'more',
+                        child: PopupMenuButton<void>(
+                          tooltip: 'More',
+                          itemBuilder: (_) => [PopupMenuItem(onTap: chooseFile, child: const Text('Import'))],
+                        ),
+                      ),
+                      Semantics(
+                        identifier: 'newTab',
+                        child: OutlinedButton(onPressed: newTab, child: const Text('New tab')),
+                      ),
+                      if (tab != null) Semantics(identifier: 'tab', child: Text(tab!)),
                       if (picked != null) Semantics(identifier: 'picked', child: Text(picked!)),
                     ],
                   ),

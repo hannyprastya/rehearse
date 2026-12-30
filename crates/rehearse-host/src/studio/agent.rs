@@ -138,11 +138,16 @@ fn told(
     why: &str,
     took: Result<StepReport, rehearse_ports::events::Failure>,
 ) -> (String, Value) {
-    let (status, failure, written) = match took {
-        Ok(r) => (r.status, r.failure, r.written),
-        Err(f) => (StepStatus::Failed, Some(f), None),
+    let (status, failure, written, asks) = match took {
+        Ok(r) => (r.status, r.failure, r.written, r.instead.is_some()),
+        Err(f) => (StepStatus::Failed, Some(f), None, false),
     };
     let how = match &failure {
+        // A model gives an app no file by itself, so its next step closes the chooser.
+        None if asks => format!(
+            "{}: it opened a file chooser, and only a person can give it a file",
+            format!("{status:?}").to_lowercase()
+        ),
         None => format!("{status:?}").to_lowercase(),
         Some(f) => format!("{}: {}: {}", format!("{status:?}").to_lowercase(), f.code, f.message),
     };

@@ -300,6 +300,58 @@ fn web_a_flutter_app_that_cannot_be_given_a_file_says_why() {
     }
 }
 
+/// As a person does in Studio, and an agent in its shell: the menu's item is tapped, the file asked for is
+/// given, and the flow gets the one step that does both. The item is gone by then, so it is not tapped again.
+#[test]
+#[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
+fn web_a_sessions_tap_that_opens_a_file_chooser_is_given_the_file_next() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so a session's file chooser was not tried");
+        return;
+    }
+    let site = example().join("build/web");
+    assert!(site.join("index.html").is_file(), "the web build is missing: run `cargo xtask driver`");
+    let ws = plain_page("", &[]);
+    let dir = ws.path();
+    std::fs::write(dir.join("a.csv"), "x").unwrap();
+    let web = site.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        dir.join("flows/start.yaml"),
+        format!("name: start\napp: {{ web: \"{web}\" }}\nsteps:\n  - wait: 1ms\n"),
+    )
+    .unwrap();
+    let o = rehearse(dir, &["session", "start", "flows/start.yaml", "--platform", "web"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let does = |step: &str| {
+        let o = rehearse(dir, &["do", step]);
+        assert_eq!(o.status.code(), Some(0), "{step}: {}", text(&o));
+        text(&o)
+    };
+    does("setText: { id: pin, to: \"1234\" }");
+    let plain = does("tap: { id: signIn }");
+    assert!(!plain.contains("file chooser"), "{plain}");
+    does("tap: { id: more }");
+    let item = ref_of(&text(&rehearse(dir, &["tree"])), "\"Import\"");
+    let tapped = does(&format!("tap: {{ ref: {item} }}"));
+    assert!(tapped.contains("it opened a file chooser, which waits for its file"), "{tapped}");
+    does("chooseFile: { text: Import, file: a.csv }");
+    does("see: { id: picked, text: \"Chose a.csv: x\" }");
+    // One that is not wanted is closed by going on, and the app hears so.
+    assert!(does("tap: { id: chooseFile }").contains("file chooser"));
+    does("see: { id: picked, text: Nothing chosen }");
+
+    let o = rehearse(dir, &["steps", "--out", "flows/recorded.yaml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let recorded = std::fs::read_to_string(dir.join("flows/recorded.yaml")).unwrap();
+    assert!(recorded.contains("chooseFile") && !recorded.contains("ref:"), "{recorded}");
+    assert_eq!(recorded.matches("Import").count(), 1, "the tap is the step's own: {recorded}");
+    std::fs::remove_file(dir.join("flows/start.yaml")).unwrap();
+    let o = rehearse(dir, &["test", "flows/recorded.yaml", "--platform", "web"]);
+    assert_eq!(o.status.code(), Some(0), "{}\n{recorded}", text(&o));
+}
+
 #[test]
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_of_each_of_two_apps_goes_to_its_own_link() {

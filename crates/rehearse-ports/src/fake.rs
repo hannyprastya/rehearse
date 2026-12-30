@@ -2,7 +2,7 @@
 //! contract app: a small app that every driver's tests can stand up.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -398,6 +398,12 @@ pub struct FakeDriver {
     connected: AtomicBool,
     /// The files each `choose_files` and `answer_chooser` was given.
     chosen: Mutex<Vec<Vec<std::path::PathBuf>>>,
+    /// Every tap it is asked to watch opens a file chooser.
+    opens_chooser: AtomicBool,
+    /// How many taps it was asked to watch for one.
+    watched: AtomicUsize,
+    /// How often it was told of a person.
+    persons: AtomicUsize,
     /// The device's clipboard, as `setClipboard` left it.
     clipboard: Mutex<Option<String>>,
     /// The picture `screenshot` gives, when a test sets one; else a 1x1 PNG.
@@ -422,6 +428,9 @@ impl FakeDriver {
             faults: Mutex::new(Faults::default()),
             connected: AtomicBool::new(true),
             chosen: Mutex::new(Vec::new()),
+            opens_chooser: AtomicBool::new(false),
+            watched: AtomicUsize::new(0),
+            persons: AtomicUsize::new(0),
             clipboard: Mutex::new(None),
             screen: Mutex::new(None),
             finer: Mutex::new(None),
@@ -449,7 +458,22 @@ impl FakeDriver {
         *lock(&self.below) = by;
     }
 
-    /// The files chosen so far, a list for each time.
+    /// Whether the taps it watches open a file chooser from now on.
+    pub fn set_opens_chooser(&self, opens: bool) {
+        self.opens_chooser.store(opens, Ordering::SeqCst);
+    }
+
+    /// How many taps it was asked to watch for a chooser.
+    pub fn watched(&self) -> usize {
+        self.watched.load(Ordering::SeqCst)
+    }
+
+    /// How often it was told that a person acts in the app.
+    pub fn persons(&self) -> usize {
+        self.persons.load(Ordering::SeqCst)
+    }
+
+    /// The files chosen so far, a list for each time; an empty one for a chooser closed with none.
     pub fn chosen(&self) -> Vec<Vec<std::path::PathBuf>> {
         lock(&self.chosen).clone()
     }
@@ -553,14 +577,25 @@ impl Driver for FakeDriver {
         Ok(())
     }
 
-    async fn answer_chooser(
+    async fn hold_chooser(
         &self,
-        files: &[std::path::PathBuf],
+        _at: Option<rehearse_protocol::NodeId>,
+        _wait: Duration,
         opening: crate::Opening<'_>,
-    ) -> Result<(), DriverError> {
-        self.check().await?;
+    ) -> Result<bool, DriverError> {
+        self.watched.fetch_add(1, Ordering::SeqCst);
         opening.await?;
+        Ok(self.opens_chooser.load(Ordering::SeqCst))
+    }
+
+    async fn answer_chooser(&self, files: &[std::path::PathBuf]) -> Result<(), DriverError> {
+        self.check().await?;
         lock(&self.chosen).push(files.to_vec());
+        Ok(())
+    }
+
+    async fn person_acts(&self) -> Result<(), DriverError> {
+        self.persons.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -657,6 +692,9 @@ pub struct FakeDevice {
     pub running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Its outside driver, when a test gives it one.
     system: Option<Arc<FakeDriver>>,
+    /// How long that driver takes to start, and how often it did.
+    system_takes: Duration,
+    system_starts: Arc<AtomicUsize>,
     /// The device steps it does, when a test gives them.
     steps: Vec<DeviceStep>,
     /// Whether it records its screen, when a test says so.
@@ -702,6 +740,8 @@ impl FakeDevice {
             log: Default::default(),
             running: Default::default(),
             system: None,
+            system_takes: Duration::ZERO,
+            system_starts: Arc::default(),
             serial: None,
             chosen: None,
             dialog: Default::default(),
@@ -770,6 +810,17 @@ impl FakeDevice {
     pub fn with_system(mut self, driver: Arc<FakeDriver>) -> Self {
         self.system = Some(driver);
         self
+    }
+
+    /// Its outside driver takes this long to start.
+    pub fn with_slow_system(mut self, takes: Duration) -> Self {
+        self.system_takes = takes;
+        self
+    }
+
+    /// How often its outside driver has started, counted as it does.
+    pub fn system_starts(&self) -> Arc<AtomicUsize> {
+        self.system_starts.clone()
     }
 
     pub fn log(&self) -> Vec<String> {
@@ -921,6 +972,10 @@ impl Device for FakeDevice {
     }
 
     async fn system_driver(&self) -> Result<Arc<dyn Driver>, DeviceError> {
+        if !self.system_takes.is_zero() {
+            tokio::time::sleep(self.system_takes).await;
+        }
+        self.system_starts.fetch_add(1, Ordering::SeqCst);
         match &self.system {
             Some(d) => Ok(d.clone()),
             None => Err(DeviceError("this fake device has no outside driver".into())),

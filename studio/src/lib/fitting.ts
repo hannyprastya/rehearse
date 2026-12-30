@@ -1,5 +1,5 @@
 /** The steps that fit an element: what each is called, and what it asks a person for. */
-import type { FittingStep, Step } from "../api/types";
+import type { FittingStep, Step, StepReport } from "../api/types";
 import { verbOf } from "../flow/yaml";
 
 export const WORDS: Record<string, string> = {
@@ -23,6 +23,20 @@ export function verbIn(s: Step): string {
 /** The step a click means before any other, which asks for something first: a field's text, a file field's file. */
 export function askedFirst(steps: FittingStep[]): FittingStep | null {
   return steps.find((f) => ["setText", "chooseFile"].includes(verbIn(f.step))) ?? null;
+}
+
+/**
+ * The step that gives a file to the chooser the app has open, once `step` was taken. A tap opens one, and the
+ * next step closes it, but for its own that failed: a file that isn't there can be named anew.
+ */
+export function chooserAfter(
+  open: FittingStep | null,
+  step: Step,
+  r: Pick<StepReport, "status" | "instead"> | null,
+): FittingStep | null {
+  if (!r) return open;
+  if (r.instead) return r.instead;
+  return r.status === "failed" && verbIn(step) === "chooseFile" ? open : null;
 }
 
 /** What the box says while it is empty. */

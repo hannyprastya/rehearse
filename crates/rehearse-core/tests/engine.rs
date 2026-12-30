@@ -1813,6 +1813,7 @@ async fn an_app_with_its_own_driver_on_the_web_is_given_files_through_its_browse
     let (app, outside) = (FakeDriver::with_hello(ContractApp::new(), hello), FakeDriver::new(ContractApp::new()));
     let (hub, page) = (FakeHub::new(), app.clone());
     let device = FakeDevice::new("web", hub.clone(), move |_| Some(page.clone())).with_system(outside.clone());
+    outside.set_opens_chooser(true);
     let engine = Engine::new(hub, vec![Arc::new(device)]);
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.csv"), "x").unwrap();
@@ -1821,6 +1822,139 @@ async fn an_app_with_its_own_driver_on_the_web_is_given_files_through_its_browse
     assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
     assert_eq!(outside.chosen(), [vec![std::path::absolute(dir.path().join("a.csv")).unwrap()]]);
     assert!(matches!(app.actions()[..], [Action::Tap { node: Some(_), .. }]), "{:?}", app.actions());
+}
+
+/// A session on a page whose taps open file choosers, its driver, and the folder of its files.
+async fn a_session_of_choosers() -> (rehearse_core::Session, Arc<FakeDriver>, tempfile::TempDir) {
+    let (r, dir) = browser_and_files();
+    let s = r
+        .engine
+        .start_session(session_source(&on_the_web("  - wait: 1ms\n")), options_in(dir.path()), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let page = r.drivers.lock().unwrap()["app"].clone();
+    page.set_opens_chooser(true);
+    (s, page, dir)
+}
+
+/// The tap's answer names the step that gives the chooser its files. Taken next, it answers the one that
+/// is open: a menu's item is gone once it was tapped, and could not be tapped again.
+#[tokio::test]
+async fn a_sessions_tap_that_opens_a_file_chooser_names_the_step_to_take_in_its_place() {
+    let (s, page, dir) = a_session_of_choosers().await;
+    let tapped = s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert_eq!(tapped.status, StepStatus::Passed, "{tapped:?}");
+    let answer = serde_json::to_value(&tapped).unwrap();
+    assert_eq!(
+        answer["instead"],
+        serde_json::json!({ "step": { "chooseFile": { "id": "signIn", "file": "" } }, "needs": "file" })
+    );
+    let taps = page.actions().len();
+
+    // A file that isn't there leaves the chooser open, for the one that is.
+    let missing = s.step(step("chooseFile: { id: signIn, file: fixtures/none.csv }")).await.unwrap();
+    assert_eq!(missing.status, StepStatus::Failed);
+    let given = s.step(step("chooseFile: { id: signIn, file: fixtures/a.csv }")).await.unwrap();
+    assert_eq!(given.status, StepStatus::Passed, "{given:?}");
+    assert!(given.instead.is_none() && given.element == tapped.element, "{given:?}");
+    assert_eq!(page.actions().len(), taps, "nothing was tapped again");
+    assert_eq!(page.chosen(), [vec![std::path::absolute(dir.path().join("fixtures/a.csv")).unwrap()]]);
+
+    // The flow gets the one step, which does both.
+    let flow = Flow::from_yaml(&s.steps().await.unwrap()).unwrap();
+    let verbs: Vec<&str> = flow.steps.iter().map(|s| s.kind.verb()).collect();
+    assert_eq!(verbs, ["chooseFile"]);
+    s.stop().await;
+}
+
+/// As the tap named its element: by its ref, which nothing on screen has any more, or by what a flow writes.
+#[tokio::test]
+async fn an_open_chooser_is_answered_by_the_ref_that_was_tapped_too() {
+    let (s, page, _dir) = a_session_of_choosers().await;
+    // With its PIN typed, the button goes as it is tapped.
+    s.step(step("setText: { id: pin, to: \"1234\" }")).await.unwrap();
+    let lines = s.tree(None).await.unwrap();
+    let e = lines.iter().find(|l| l.contains("id=signIn")).unwrap().split_whitespace().next().unwrap().to_string();
+    s.step(step(&format!("tap: {{ ref: {e} }}"))).await.unwrap();
+    assert!(!s.tree(None).await.unwrap().iter().any(|l| l.contains("id=signIn")));
+    let taps = page.actions().len();
+    let given = s.step(step(&format!("chooseFile: {{ ref: {e}, file: fixtures/a.csv }}"))).await.unwrap();
+    assert_eq!(given.status, StepStatus::Passed, "{given:?}");
+    assert_eq!((page.actions().len(), page.chosen().len()), (taps, 1));
+    let flow = s.steps().await.unwrap();
+    assert!(flow.contains("id: signIn") && !flow.contains("ref:"), "{flow}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_step_that_is_not_the_choosers_closes_it_as_a_person_who_cancels() {
+    let (s, page, dir) = a_session_of_choosers().await;
+    s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert!(s.tree(None).await.is_ok() && page.chosen().is_empty(), "a look leaves it open");
+    let other = s.step(step("see: { id: pin }")).await.unwrap();
+    assert_eq!(other.status, StepStatus::Passed, "{other:?}");
+    assert_eq!(page.chosen(), [Vec::<std::path::PathBuf>::new()], "closed, with no file");
+    // From then on the step taps, as it does in a flow.
+    let taps = page.actions().len();
+    s.step(step("chooseFile: { id: signIn, file: fixtures/a.csv }")).await.unwrap();
+    assert_eq!(page.chosen()[1], [std::path::absolute(dir.path().join("fixtures/a.csv")).unwrap()]);
+    assert_eq!(page.actions().len(), taps, "by the fake's own way of choosing");
+    let verbs: Vec<String> =
+        Flow::from_yaml(&s.steps().await.unwrap()).unwrap().steps.iter().map(|s| s.kind.verb().to_string()).collect();
+    assert_eq!(verbs, ["tap", "see", "chooseFile"], "what was tapped and cancelled is what was done");
+    s.stop().await;
+}
+
+/// A step that gave its file to nothing is not in the tap's place, though it may fail and be passed over.
+#[tokio::test]
+async fn a_tap_stays_in_the_flow_until_its_chooser_was_answered() {
+    let (s, page, _dir) = a_session_of_choosers().await;
+    s.step(step("tap: { id: signIn }")).await.unwrap();
+    let missing = "chooseFile: { id: signIn, file: fixtures/none.csv }\noptional: true";
+    let passed_over = s.step(step(missing)).await.unwrap();
+    assert_eq!(passed_over.status, StepStatus::Warned, "{passed_over:?}");
+    let verbs = |yaml: String| -> Vec<String> {
+        Flow::from_yaml(&yaml).unwrap().steps.iter().map(|s| s.kind.verb().to_string()).collect()
+    };
+    assert_eq!(verbs(s.steps().await.unwrap()), ["tap", "chooseFile"]);
+    assert!(page.chosen().is_empty(), "still open");
+    s.stop().await;
+}
+
+/// A tap that failed is not the flow's, and nor is a step in its place.
+#[tokio::test]
+async fn a_tap_that_failed_names_no_step_for_the_chooser_it_opened() {
+    let (r, dir) = browser_and_files();
+    let mut o = options_in(dir.path());
+    o.workspace.fail_on_app_error = true;
+    let s =
+        r.engine.start_session(session_source(&on_the_web("  - wait: 1ms\n")), o, Bus::new(Vec::new())).await.unwrap();
+    let page = r.drivers.lock().unwrap()["app"].clone();
+    page.set_opens_chooser(true);
+    page.error("Bad state");
+    let tapped = s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert_eq!(tapped.status, StepStatus::Failed, "{tapped:?}");
+    assert!(tapped.instead.is_none(), "{tapped:?}");
+    assert_eq!(page.chosen(), [Vec::<std::path::PathBuf>::new()], "its chooser is closed");
+    s.stop().await;
+}
+
+/// A run's taps open what they open: only a session has someone to ask for the file.
+#[tokio::test]
+async fn a_flows_tap_holds_no_chooser_back_and_a_sessions_other_taps_say_nothing_of_one() {
+    let (r, dir) = browser_and_files();
+    let c = run(&r, &on_the_web("  - tap: { id: signIn }\n"), &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(r.drivers.lock().unwrap()["app"].watched(), 0);
+
+    let (s, page, _dir) = a_session_of_choosers().await;
+    page.set_opens_chooser(false);
+    let tapped = s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert!(tapped.instead.is_none() && page.watched() == 1, "{tapped:?}");
+    assert!(!serde_json::to_string(&tapped).unwrap().contains("instead"));
+    s.step(step("see: { id: pin }")).await.unwrap();
+    assert!(page.chosen().is_empty(), "there was none to close");
+    s.stop().await;
 }
 
 #[tokio::test]
