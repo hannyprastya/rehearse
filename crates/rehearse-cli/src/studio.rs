@@ -14,7 +14,8 @@ use rehearse_core::Bus;
 use rehearse_flow::steps::StepsFile;
 use rehearse_flow::{AiSpec, Environment, Flow, Step, Workspace};
 use rehearse_host::studio::{
-    Bench, Choice, Choices, Devices, Environments, Found, Opened, PlanChoice, Problem, Ran, Server, StartOptions, ToRun,
+    Bench, Choice, Choices, Devices, Environments, FinishedGuide, Found, LookAsked, Looked, Opened, PlanChoice,
+    Problem, Ran, Server, StartOptions, ToRun,
 };
 use rehearse_ports::Sink;
 use rehearse_ports::events::Failure;
@@ -22,6 +23,7 @@ use rehearse_protocol::ErrorCode;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use crate::look::{Draft, finished};
 use crate::{bad, exit, find, guides, prep};
 
 #[derive(Debug, Args)]
@@ -67,6 +69,8 @@ struct Desk {
     vars: BTreeMap<String, String>,
     /// Secrets typed in the page, by their variables' names: here and nowhere on the disk.
     kept: Mutex<BTreeMap<String, String>>,
+    /// The guide's page last drawn for the page to show, and how many there were.
+    draft: Mutex<(usize, Option<Draft>)>,
 }
 
 /// A flow file's place, from its path in the workspace: a `.yaml` inside its
@@ -239,6 +243,14 @@ impl Desk {
     /// A past run's folder.
     fn run_folder(&self, run: &str) -> Option<PathBuf> {
         within(&self.output(), run).filter(|p| p.is_dir())
+    }
+
+    /// A finished video guide's folder, by its path in the guides folder.
+    fn guide(&self, path: &str) -> Result<PathBuf, String> {
+        let root = self.guides();
+        let there = within(&root, path).is_some_and(|p| p.join("storyboard.json").is_file());
+        // As it is written, and not as Windows spells it out: what is drawn there is told of by its path.
+        there.then(|| root.join(path)).ok_or_else(|| format!("{path}: no video guide there"))
     }
 
     /// What `show` may open: a past run's folder, a file it wrote, or a guide's, of the kinds in SHOWN.
@@ -641,6 +653,49 @@ impl Bench for Desk {
         command.spawn().map(drop).map_err(|e| format!("{path} could not be opened: {e}"))
     }
 
+    fn guides(&self) -> Vec<FinishedGuide> {
+        finished(&self.guides())
+    }
+
+    fn look(&self, asked: &LookAsked) -> Result<Looked, String> {
+        let dir = self.guide(&asked.guide)?;
+        let mut ws = self.written()?;
+        if let Some(text) = &asked.workspace {
+            let name = file_name(&self.file);
+            ws.guide = Workspace::from_yaml(text).map_err(|e| format!("{name}: {e}"))?.guide;
+        }
+        let n = {
+            let mut draft = lock(&self.draft);
+            draft.0 += 1;
+            draft.0
+        };
+        let (made, looked) = Draft::of(n, &dir, asked.flow.as_deref(), &ws, &self.base, &self.guides())?;
+        let mut draft = lock(&self.draft);
+        // One asked for later may be done sooner: the page shows that one.
+        if draft.1.as_ref().is_none_or(|d| d.n < n) {
+            draft.1 = Some(made);
+        }
+        Ok(looked)
+    }
+
+    fn look_file(&self, n: usize, path: &str) -> Option<PathBuf> {
+        lock(&self.draft).1.as_ref().filter(|d| d.n == n)?.file(path)
+    }
+
+    async fn draw(&self, guide: &str, mut say: Box<dyn FnMut(String, bool) + Send>) -> Result<(), String> {
+        let dir = self.guide(guide)?;
+        let ws = self.written()?;
+        let mut wrong = None;
+        let mut said = |line: String, problem: bool| {
+            if problem {
+                wrong = Some(line.clone());
+            }
+            say(line, problem);
+        };
+        let all = guides::render(&dir, &guides::Asked::default(), &ws, &self.base, &self.guides(), &mut said).await?;
+        if all { Ok(()) } else { Err(wrong.unwrap_or_else(|| "no video was made".into())) }
+    }
+
     async fn report_pdf(&self, run: &str) -> Result<String, String> {
         let page = self.result(run, "report.html").ok_or("that run has no report")?;
         let out = page.with_extension("pdf");
@@ -696,7 +751,7 @@ fn opener() -> std::process::Command {
 }
 
 /// A file or folder under `root`, links followed, and nothing outside it.
-fn within(root: &Path, path: &str) -> Option<PathBuf> {
+pub(crate) fn within(root: &Path, path: &str) -> Option<PathBuf> {
     let root = root.canonicalize().ok()?;
     let place = rehearse_results::safe_relative(&root, path)?.canonicalize().ok()?;
     place.starts_with(&root).then_some(place)
@@ -754,6 +809,7 @@ fn desk(a: &StudioArgs) -> Result<Desk, String> {
         platform,
         vars,
         kept: Mutex::default(),
+        draft: Mutex::default(),
     })
 }
 
@@ -876,6 +932,7 @@ mod tests {
             platform: None,
             vars: BTreeMap::new(),
             kept: Mutex::default(),
+            draft: Mutex::default(),
         }
     }
 

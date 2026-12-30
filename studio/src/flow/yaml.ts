@@ -255,6 +255,80 @@ export function addSetting(text: string, name: string, written: string): { text:
   return { text: all, line: lineAt(all, before ? before.length + 1 : 0) };
 }
 
+/** Where the line a place is on ends. */
+function lineEnd(text: string, pos: number): number {
+  const at = text.indexOf("\n", pos);
+  return at === -1 ? text.length : at;
+}
+
+/** Where a node's text ends: a block's node goes on to the next one. */
+function endOf(text: string, node: { from: number; to: number }): number {
+  return node.from + text.slice(node.from, node.to).trimEnd().length;
+}
+
+/** The text with the lines from one place to another taken out. */
+function withoutLines(text: string, from: number, to: number): string {
+  const start = from - column(text, from);
+  const end = lineEnd(text, to);
+  // Its last lines go with the line break before them.
+  if (end === text.length) return text.slice(0, Math.max(0, start - 1));
+  return text.slice(0, start) + text.slice(end + 1);
+}
+
+/**
+ * The text with `name` set in the map that `key` holds (`guide: { theme: dark }`), or taken out of it
+ * when there is no value; a map left with nothing goes too. Nothing else moves. Where the key is not there
+ * yet, a flow gets it before its steps, any other text at its end: in lines of its own, or in `one`.
+ */
+export function setUnder(text: string, key: string, name: string, v: Json | undefined, one = false): string {
+  const at = section(text, key);
+  const written = v === undefined ? null : `${scalar(name)}: ${value(v, false)}`;
+  if (!at) {
+    if (written === null) return text;
+    const fresh = one ? `${key}: { ${written} }` : `${key}:\n  ${written}`;
+    const steps = section(text, "steps");
+    if (!steps) return addSetting(text, key, fresh).text.replace(/\n$/, text.endsWith("\n") || !text ? "\n" : "");
+    // After what is before the steps, so that a comment over them stays theirs.
+    const before = text.slice(0, steps.from).split("\n");
+    while (before.length > 0 && /^(#|\s*$)/.test(before[before.length - 1])) before.pop();
+    const lines = before.join("\n");
+    return `${lines}${lines ? "\n" : ""}${fresh}\n${text.slice(lines ? lines.length + 1 : 0)}`;
+  }
+  const map = at.value;
+  if (map?.name !== "BlockMapping" && map?.name !== "FlowMapping") {
+    if (map && text.slice(map.from, map.to).trim() !== "null" && text.slice(map.from, map.to).trim() !== "~") {
+      throw new Error(`\`${key}\` is written in a way that can't be changed here: change it in the YAML.`);
+    }
+    if (written === null) return text;
+    const colon = text.indexOf(":", at.from) + 1;
+    return `${text.slice(0, colon)} { ${written} }${text.slice(map ? map.to : colon)}`;
+  }
+  const pairs = childrenOf(map, "Pair");
+  const nameOf = (p: SyntaxNode) => {
+    const k = p.getChild("Key");
+    return k ? text.slice(k.from, k.to).trim().replace(/^["']|["']$/g, "") : "";
+  };
+  const index = pairs.findIndex((p) => nameOf(p) === name);
+  const own = pairs[index];
+  const flow = map.name === "FlowMapping";
+  if (own) {
+    if (written === null) {
+      if (pairs.length === 1) return withoutLines(text, at.from, endOf(text, at));
+      if (!flow) return withoutLines(text, own.from, endOf(text, own));
+      const [from, to] = index > 0 ? [endOf(text, pairs[index - 1]), endOf(text, own)] : [own.from, pairs[1].from];
+      return text.slice(0, from) + text.slice(to);
+    }
+    const colon = text.indexOf(":", own.getChild("Key")?.to ?? own.from) + 1;
+    return `${text.slice(0, colon)} ${value(v as Json, false)}${text.slice(Math.max(colon, endOf(text, own)))}`;
+  }
+  if (written === null) return text;
+  const last = pairs.at(-1);
+  if (!last) return `${text.slice(0, map.from)}{ ${written} }${text.slice(map.to)}`;
+  if (flow) return `${text.slice(0, endOf(text, last))}, ${written}${text.slice(endOf(text, last))}`;
+  const end = lineEnd(text, endOf(text, last));
+  return `${text.slice(0, end)}\n${" ".repeat(column(text, last.from))}${written}${text.slice(end)}`;
+}
+
 /** Whether the text has this key at its top. */
 export function hasKey(text: string, name: string): boolean {
   return section(text, name) !== null;

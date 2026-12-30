@@ -243,7 +243,7 @@ export function LiveScreen({
       )}
       {pointing !== null && (
         <div className="enter-strip flex shrink-0 items-center justify-between gap-2 border-b border-border bg-indigo-500/10 px-3 py-1.5 text-xs">
-          Click the element step {pointing + 1} is for.
+          {pointing.cover ? `Click what the pictures of step ${pointing.step + 1} are to cover.` : `Click the element step ${pointing.step + 1} is for.`}
           <Button size="xs" variant="outline" onClick={() => studio.setPointing(null)}>
             Cancel
           </Button>

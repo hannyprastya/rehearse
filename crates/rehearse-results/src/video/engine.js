@@ -501,7 +501,12 @@
   const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   let playing = false, ticked = 0;
   const sound = S.audio ? new Audio(S.audio) : null;
-  function show(t) { now = clamp(t, 0, S.total); seek(now); scrub.value = now; clock.textContent = `${fmt(now)} / ${fmt(S.total)}`; }
+  // In a page around it (Studio's, where a look is chosen) it says which moment it shows, and shows the one asked for.
+  const around = parent !== window ? parent : null;
+  function show(t) {
+    now = clamp(t, 0, S.total); seek(now); scrub.value = now; clock.textContent = `${fmt(now)} / ${fmt(S.total)}`;
+    if (around) around.postMessage({ guide: 'shows', at: now }, '*');
+  }
   function tick_(ms) {
     if (!playing) return;
     let t = now + (ms - ticked) / 1000;
@@ -531,5 +536,10 @@
     if (e.key === 'ArrowLeft') { e.preventDefault(); jump(-1); }
   });
   icon(false);
-  window.__ready.then(() => show(0));
+  if (around) addEventListener('message', (e) => {
+    if (e.source === around && e.data && typeof e.data.at === 'number') { stop(); show(e.data.at); }
+  });
+  // `#at=12.5`: from that moment.
+  const from = /^#at=([\d.]+)$/.exec(location.hash);
+  window.__ready.then(() => show(from ? Number(from[1]) || 0 : 0));
 })();

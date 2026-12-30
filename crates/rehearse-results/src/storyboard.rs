@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rehearse_ports::events::GuideLook;
+use rehearse_ports::events::{GuideLook, GuideShow};
 use rehearse_protocol::Rect;
 use serde::{Deserialize, Serialize};
 
@@ -96,6 +96,9 @@ impl Speech {
 #[serde(rename_all = "camelCase")]
 pub struct Scene {
     pub n: usize,
+    /// Its place in the flow: `[3]` is the flow's third step, `[3, 2]` the second inside that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step: Vec<usize>,
     /// HTML.
     pub words: String,
     /// The same words with no marks.
@@ -303,6 +306,11 @@ impl Storyboard {
     /// Writes `storyboard.json` and `guide.html` into `dir`, with the files the look names copied
     /// beside them. The look given to [`Self::set_look`] names those files whole.
     pub fn write(&self, dir: &Path) -> std::io::Result<()> {
+        self.write_with(dir, dir)
+    }
+
+    /// As [`Self::write`], for a guide whose pictures stay in `pictures`.
+    pub fn write_with(&self, dir: &Path, pictures: &Path) -> std::io::Result<()> {
         let mut board = self.clone();
         let beside = |from: &str, name: &str| -> std::io::Result<String> {
             let from = Path::new(from);
@@ -322,7 +330,7 @@ impl Storyboard {
             board.look.background = Some(beside(b, "background")?);
         }
         for s in &mut board.steps {
-            let picture = s.callout.as_ref().and(s.before.as_ref()).and_then(|p| std::fs::read(dir.join(p)).ok());
+            let picture = s.callout.as_ref().and(s.before.as_ref()).and_then(|p| std::fs::read(pictures.join(p)).ok());
             s.busy = picture.and_then(|p| busy(&p));
         }
         let mut page = PAGE.to_string();
@@ -408,6 +416,16 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 impl Scene {
+    /// Takes what the step's `show:` says.
+    pub fn set_show(&mut self, show: &GuideShow) {
+        self.zoom = show.zoom;
+        self.hold = show.hold;
+        self.callout = show.callout.as_deref().map(inline);
+        self.dim = show.dim;
+        self.speak = show.speak.as_deref().map(|s| plain(&inline(s)));
+        self.recording = show.recording.clone();
+    }
+
     /// Each part takes the time it needs, and no more for a scene that is longer.
     fn time(&mut self, pace: Option<f64>) {
         let read = 0.6 + self.text.chars().count() as f64 * 0.04;

@@ -48,6 +48,46 @@ async fn a_page_drawn_by_time_becomes_an_mp4() {
     assert!(r.bytes > 1000);
 }
 
+/// Where a browser keeps its things while it draws.
+fn profiles() -> Vec<PathBuf> {
+    let all = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.path());
+    all.filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("rehearse-render-")).collect()
+}
+
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_video_given_up_midway_leaves_the_one_there_was_and_nothing_else() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("page.html");
+    std::fs::write(&page, PAGE).unwrap();
+    let out = dir.path().join("out.mp4");
+    std::fs::write(&out, "the last one").unwrap();
+    let before = profiles();
+    let long = Render { width: 640, height: 360, fps: 30, seconds: 600.0 };
+    let drawing = tokio::spawn(async move { render(&browser, &page, &out, long, None, &[]).await });
+    let part = dir.path().join("out.mp4.part");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !part.exists() {
+        assert!(std::time::Instant::now() < deadline && !drawing.is_finished(), "nothing was drawn");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let mut during = profiles();
+    during.retain(|p| !before.contains(p));
+    assert!(!during.is_empty());
+    drawing.abort();
+    assert!(drawing.await.unwrap_err().is_cancelled());
+    let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+    left.sort();
+    assert_eq!(left, ["out.mp4", "page.html"]);
+    assert_eq!(std::fs::read(dir.path().join("out.mp4")).unwrap(), b"the last one");
+    // Other tests' go when they are done.
+    while during.iter().any(|p| p.exists()) {
+        assert!(std::time::Instant::now() < deadline, "{during:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// The largest size a guide's video has, at the most frames a second: a browser plays it at that size.
 #[tokio::test]
 #[ignore = "needs Chrome or Edge on this machine"]

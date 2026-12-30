@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use rehearse_core::FlowSource;
 use rehearse_flow::steps::{StepsFile, files_called};
-use rehearse_flow::{Flow, GuideLook, Music, OrOff, Speak, VoiceSpec, Workspace, recordings};
+use rehearse_flow::{Flow, GuideLook, Music, OrOff, Speak, Step, VoiceSpec, Workspace, recordings};
 use rehearse_results::{GuideFormat, Storyboard};
 use rehearse_voice::{Line, Provider, Service};
 
@@ -70,6 +70,8 @@ pub struct Looks {
     spoken: PathBuf,
     /// The workspace's folder, which recordings are named from.
     base: PathBuf,
+    /// The flows' steps, for a finished guide drawn again: its `show:` is as they have it now.
+    steps: BTreeMap<String, Vec<Step>>,
 }
 
 impl Looks {
@@ -104,6 +106,11 @@ impl Looks {
             looks.by_flow.insert(f.file.clone(), look);
         }
         Ok(looks)
+    }
+
+    /// How a flow's video looks, by the flow's file.
+    pub fn of_flow(&self, file: &str) -> Option<&GuideLook> {
+        self.by_flow.get(file)
     }
 
     /// That what a look names is there.
@@ -168,7 +175,7 @@ fn has_lines(folder: &Path) -> bool {
 
 /// The recordings a flow's guide may play: its steps', and those of the steps files it calls.
 fn recorded_files(flow: &Flow, base: &Path) -> BTreeSet<String> {
-    let of = |steps: &[rehearse_flow::Step]| -> Vec<String> {
+    let of = |steps: &[Step]| -> Vec<String> {
         recordings(steps).iter().flat_map(|r| r.files()).map(String::from).collect()
     };
     let mut files = BTreeSet::from_iter(of(&flow.steps));
@@ -283,7 +290,10 @@ async fn drawn(
     say: Say<'_>,
 ) -> Result<Option<Vec<PathBuf>>, String> {
     let mut board = Storyboard::read(dir)?;
-    match looks.by_flow.get(&board.file) {
+    if let Some(steps) = looks.steps.get(&board.file) {
+        crate::look::show_as_now(&mut board, steps);
+    }
+    match looks.of_flow(&board.file) {
         Some(look) => board.set_look(look.clone()),
         // A secret in its file's name, which is masked in all that is written of a run.
         None => return Err(format!("{}: how its flow, {}, looks is not known", dir.display(), board.file)),
@@ -438,7 +448,7 @@ fn voice(spec: &VoiceSpec, locale: &str, looks: &Looks) -> rehearse_voice::Voice
 }
 
 /// Draws the video guides in `folder` again from what they were written with, no app run: their
-/// flows' `guide:` as it is now, and their steps, words and pictures as they were.
+/// flows' `guide:` and their steps' `show:` as they are now, and their words and pictures as they were.
 pub async fn render(
     folder: &Path,
     asked: &Asked,
@@ -469,7 +479,8 @@ pub async fn render(
         }
     }
     let mut flows = crate::prep::all_flows(&paths, ws, base)?;
-    let looks = Looks::of(&mut flows, asked, ws, base, root)?;
+    let mut looks = Looks::of(&mut flows, asked, ws, base, root)?;
+    looks.steps = flows.into_iter().map(|f| (f.file, f.flow.steps)).collect();
     let mut all = true;
     for dir in &guides {
         all &= matches!(draw(dir, &looks, say).await, Drawn::Video(_));

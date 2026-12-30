@@ -16,6 +16,7 @@ mod console;
 mod dotenv;
 mod find;
 mod guides;
+mod look;
 mod prep;
 mod recorded;
 mod sessions;
