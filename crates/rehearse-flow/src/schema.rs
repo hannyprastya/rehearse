@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use crate::{StepKind, Workspace};
+use crate::{Captions, StepKind, Workspace};
 
 const DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
@@ -604,7 +604,7 @@ fn guide() -> Value {
             "accent": { "type": "string", "pattern": colour, "description": "The highlight's and the captions' colour" },
             "background": text("Behind the screen: a colour such as #101426, or a picture from the workspace's folder"),
             "font": text("A font family for the words"),
-            "captions": { "enum": ["auto", "bottom", "top", "side", "none"], "description": "Where the words are: beside a phone and below the rest, when auto" },
+            "captions": captions(),
             "size": { "enum": ["1080p", "720p", "1440p", "square", "vertical"] },
             "fps": { "enum": [30, 60], "description": "Frames a second; 30 when none" },
             "pace": { "type": "number", "minimum": 1, "maximum": 30, "description": "Seconds a step holds; by its words when none" },
@@ -620,6 +620,22 @@ fn guide() -> Value {
         },
         "additionalProperties": false
     })
+}
+
+/// Where a guide video's words are, and how they are set.
+fn captions() -> Value {
+    let (least, most) = Captions::SIZES;
+    let at = json!({ "enum": Captions::PLACES, "description": "Where the words are: beside a phone and below the rest, when auto" });
+    json!({ "oneOf": [at.clone(), {
+        "type": "object",
+        "properties": {
+            "at": at,
+            "style": { "enum": Captions::STYLES, "description": "bar (a dark bar), title (no box), lower (to the left, under the app's edge) or card (a light card); the video's style has its own when none" },
+            "size": { "type": "number", "minimum": least, "maximum": most, "description": "1 is the style's own" },
+            "count": { "type": "boolean", "description": "The step's number, of how many" }
+        },
+        "additionalProperties": false
+    }] })
 }
 
 /// Music under a guide's video.

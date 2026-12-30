@@ -5,7 +5,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
-use crate::{Dur, FlowError, Music, OrOff, Step, StepKind, Text, VoiceSpec};
+use crate::{Captions, Dur, FlowError, Music, OrOff, Step, StepKind, Text, VoiceSpec};
 
 /// A program and its arguments, with no shell between them. Where the
 /// operating systems must differ: `{ windows: […], unix: […] }`.
@@ -824,7 +824,11 @@ macro_rules! look {
         impl GuideLook {
             /// This look, with what it leaves unsaid taken from `under`.
             pub fn over(&self, under: &GuideLook) -> GuideLook {
-                GuideLook { $($name: self.$name.clone().or_else(|| under.$name.clone()),)* }
+                let mut look = GuideLook { $($name: self.$name.clone().or_else(|| under.$name.clone()),)* };
+                if let (Some(ours), Some(theirs)) = (&self.captions, &under.captions) {
+                    look.captions = Some(ours.over(theirs));
+                }
+                look
             }
         }
     };
@@ -845,8 +849,8 @@ look! {
     background: String,
     /// A font family for the words.
     font: String,
-    /// Where the words are: `bottom`, `top`, `side`, `none`, or `auto` (beside a phone, else below).
-    captions: String,
+    /// Where the words are, and how they are set.
+    captions: Captions,
     /// `1080p` (the default), `720p`, `1440p`, `square` or `vertical`.
     size: String,
     /// Frames a second: 30 (the default) or 60.
@@ -877,7 +881,7 @@ impl GuideSpec {
         one_of(&self.frame, "frame", &["auto", "phone", "browser", "window", "none"])?;
         one_of(&self.pointer, "pointer", &["auto", "finger", "cursor", "none"])?;
         one_of(&self.theme, "theme", &["light", "dark"])?;
-        one_of(&self.captions, "captions", &["auto", "bottom", "top", "side", "none"])?;
+        self.captions.as_ref().map_or(Ok(()), Captions::check)?;
         one_of(&self.size, "size", &["1080p", "720p", "1440p", "square", "vertical"])?;
         if let Some(a) = self.accent.as_ref().filter(|a| !is_colour(a)) {
             return Err(format!("guide: `accent: {a}` is a colour such as \"#4f46e5\""));

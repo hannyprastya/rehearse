@@ -16,6 +16,10 @@
   --screens: fade;       /* a new screen: fade, push or zoom */
   --words-in: rise;      /* a caption: rise, or words (one by one) */
   --room: .2;            /* the caption's share of the height, above or below */
+  --captions: own;       /* how the words are set: bar, title, lower or card (captions.css), or own: as the style's rules say */
+  /* Set by the engine. */
+  --words: 1;            /* how large the YAML wants the captions, 1 being the style's own */
+  --device: 60%;         /* how wide the device is */
 }
 html, body { margin: 0; height: 100%; background: #0b0c10; overflow: hidden; }
 body { display: flex; align-items: center; justify-content: center; }
@@ -29,7 +33,7 @@ body { display: flex; align-items: center; justify-content: center; }
 :where(.own-picture) #title { background: linear-gradient(90deg, var(--veil) 36%, transparent 60%); }
 :where(.own-picture.tall) #title { background: linear-gradient(180deg, var(--veil) 26%, transparent 46%); }
 :where(.own-picture) #end { background: radial-gradient(closest-side, var(--veil) 30%, transparent); }
-:where(.own-picture.cap-side) #caption::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--u) * -4); background: var(--veil); border-radius: calc(var(--u) * 6); filter: blur(calc(var(--u) * 2.5)); }
+:where(.own-picture:not(.set-bar, .set-card)) #caption::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--u) * -2.5) calc(var(--u) * -3); background: var(--veil); border-radius: calc(var(--u) * 6); filter: blur(calc(var(--u) * 2.5)); }
 /* The device. No will-change: a layer kept from another size is a blurred one. */
 #camera, #tilt, #world { position: absolute; inset: 0; transform-origin: 0 0; }
 #device { position: absolute; box-sizing: border-box; }
@@ -50,6 +54,10 @@ body { display: flex; align-items: center; justify-content: center; }
 .card { opacity: 0; }
 .card h1, .card p { margin: 0; text-wrap: balance; }
 #caption { position: absolute; opacity: 0; box-sizing: border-box; }
+:where(.cap-bottom, .cap-top) #caption { left: 50%; }
+:where(.cap-side) #caption { left: 6.5%; top: 50%; }
+#caption .n i { font-style: normal; }
+.no-count #caption .n { display: none; }
 #caption .x, .card .x { display: inline-block; white-space: pre; }
 #caption .x.whole { white-space: normal; }
 .cap-none #caption { display: none; }

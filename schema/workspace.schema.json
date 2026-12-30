@@ -226,13 +226,52 @@
           "type": "array"
         },
         "captions": {
-          "description": "Where the words are: beside a phone and below the rest, when auto",
-          "enum": [
-            "auto",
-            "bottom",
-            "top",
-            "side",
-            "none"
+          "oneOf": [
+            {
+              "description": "Where the words are: beside a phone and below the rest, when auto",
+              "enum": [
+                "auto",
+                "bottom",
+                "top",
+                "side",
+                "none"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "description": "Where the words are: beside a phone and below the rest, when auto",
+                  "enum": [
+                    "auto",
+                    "bottom",
+                    "top",
+                    "side",
+                    "none"
+                  ]
+                },
+                "count": {
+                  "description": "The step's number, of how many",
+                  "type": "boolean"
+                },
+                "size": {
+                  "description": "1 is the style's own",
+                  "maximum": 1.6,
+                  "minimum": 0.6,
+                  "type": "number"
+                },
+                "style": {
+                  "description": "bar (a dark bar), title (no box), lower (to the left, under the app's edge) or card (a light card); the video's style has its own when none",
+                  "enum": [
+                    "bar",
+                    "title",
+                    "lower",
+                    "card"
+                  ]
+                }
+              },
+              "type": "object"
+            }
           ]
         },
         "done": {
