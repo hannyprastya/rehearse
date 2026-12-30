@@ -77,6 +77,13 @@ impl Ws {
     }
 }
 
+/// Whether a text has these digits as a number of their own: within a clock's or a seed's they come by chance.
+fn has_number(text: &str, digits: &str) -> bool {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    text.match_indices(digits)
+        .any(|(i, _)| !digit(text[..i].chars().next_back()) && !digit(text[i + digits.len()..].chars().next()))
+}
+
 fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
@@ -198,7 +205,7 @@ fn what_the_environment_lacks_comes_from_dotenv() {
     let o = ws.rehearse(&["test"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     let events = std::fs::read_to_string(ws.run_dir().join("events.jsonl")).unwrap();
-    assert!(!events.contains("1234") && !events.contains("sk-hidden"), "masked, and the key is nowhere: {events}");
+    assert!(!has_number(&events, "1234") && !events.contains("sk-hidden"), "masked, and the key is nowhere: {events}");
 
     // What is set in the environment wins, unless it is set to nothing.
     let o = ws.rehearse_env(&["test"], &[("TILL_PIN", "0000")]);
@@ -240,7 +247,7 @@ fn secrets_from_the_environment_stay_out_of_the_results() {
         if e.extension().is_some_and(|x| x == "png") {
             continue;
         }
-        if std::fs::read_to_string(&e).unwrap_or_default().contains("8642") {
+        if has_number(&std::fs::read_to_string(&e).unwrap_or_default(), "8642") {
             found.push(e);
         }
     }

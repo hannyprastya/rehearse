@@ -73,6 +73,13 @@ impl Collect {
     }
 }
 
+/// Whether a text has these digits as a number of their own: within a clock's or a seed's they come by chance.
+fn has_number(text: &str, digits: &str) -> bool {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    text.match_indices(digits)
+        .any(|(i, _)| !digit(text[..i].chars().next_back()) && !digit(text[i + digits.len()..].chars().next()))
+}
+
 struct Rig {
     engine: Engine,
     device: Arc<FakeDevice>,
@@ -510,7 +517,7 @@ async fn secrets_are_masked_in_every_result() {
     let text = String::from_utf8(tree.2).unwrap();
     assert!(!text.contains("9876") && text.contains("***"), "{text}");
     let all = serde_json::to_string(&c.events()).unwrap();
-    assert!(!all.contains("9876"), "a secret reached an event");
+    assert!(!has_number(&all, "9876"), "a secret reached an event");
 }
 
 #[tokio::test]
@@ -759,7 +766,7 @@ async fn the_devices_pin_is_set_typed_masked_and_put_back() {
         "locked before the app starts, unlocked after it stops"
     );
     let all = serde_json::to_string(&c.events()).unwrap();
-    assert!(!all.contains("4321"), "the device's PIN reached an event");
+    assert!(!has_number(&all, "4321"), "the device's PIN reached an event");
 }
 
 #[tokio::test]
@@ -2311,6 +2318,30 @@ async fn what_a_dialog_shades_is_covered_though_the_tree_has_it_no_more() {
             assert_eq!(colour(&p, 150, 180), [255, 255, 255, 255], "the dialog itself as it is");
         }
     }
+}
+
+#[tokio::test]
+async fn what_is_further_down_a_page_is_scrolled_to_before_its_picture() {
+    let marks = |below: f64| async move {
+        let r = rig_with(move |_| {
+            let d = FakeDriver::new(ContractApp::new());
+            d.set_screen(screen_png(0));
+            d.set_below(below);
+            Some(d)
+        });
+        let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - see: { id: pin }\n    say: Look.\n  - setText: { id: pin, to: \"1234\" }\n    say: Enter it.\n";
+        let c = run(&r, yaml, &guided(false, true)).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        let rects = c.events().into_iter().filter_map(|e| match e {
+            Event::GuideStep { rect, .. } => rect.map(|r| r.y),
+            _ => None,
+        });
+        rects.collect::<Vec<_>>()
+    };
+    let here = marks(0.0).await;
+    let there = marks(5000.0).await;
+    assert_eq!(there[1], here[1], "what it types in is marked where it is by then");
+    assert_eq!(there[0], here[0] + 5000.0, "a step that only looks moves nothing");
 }
 
 #[tokio::test]
