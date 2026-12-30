@@ -48,6 +48,29 @@ async fn a_page_drawn_by_time_becomes_an_mp4() {
     assert!(r.bytes > 1000);
 }
 
+/// The largest size a guide's video has, at the most frames a second: a browser plays it at that size.
+#[tokio::test]
+#[ignore = "needs Chrome or Edge on this machine"]
+async fn a_video_at_2160p_and_60_frames_a_second_plays_at_its_size() {
+    let Some(browser) = browser() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let drawn = dir.path().join("drawn.html");
+    std::fs::write(&drawn, PAGE).unwrap();
+    let size = Render { width: 3840, height: 2160, fps: 60, seconds: 0.5 };
+    let r = render(&browser, &drawn, &dir.path().join("large.mp4"), size, None, &[]).await.unwrap();
+    assert_eq!(r.frames, 30);
+    let page = dir.path().join("page.html");
+    // A black box a tenth of the size the browser finds the video to have.
+    let html = r#"<!doctype html><body style="margin:0;background:#fff"><div id="b" style="background:#000"></div><video id="v" src="large.mp4" muted style="display:none"></video>
+<script>const v = document.getElementById("v"), b = document.getElementById("b"); window.__seek = () => {};
+window.__ready = new Promise((ok) => { v.onseeked = () => { b.style.width = v.videoWidth / 10 + "px"; b.style.height = v.videoHeight / 10 + "px"; ok(); }; v.onloadeddata = () => { v.currentTime = 0.4; }; });</script>"#;
+    std::fs::write(&page, html).unwrap();
+    let shown = Render { width: 640, height: 360, fps: 30, seconds: 1.0 };
+    let frame = rehearse_video::frames_at(&browser, &page, shown, &[0.0]).await.unwrap().remove(0);
+    let dark = |x: usize, y: usize| frame[(y * 640 + x) * 3] < 60;
+    assert!(dark(380, 212) && !dark(388, 212) && !dark(380, 220), "it plays, 3840 by 2160");
+}
+
 #[tokio::test]
 #[ignore = "needs Chrome or Edge on this machine"]
 async fn each_frame_shows_exactly_its_time() {

@@ -169,20 +169,9 @@ pub struct Scene {
 }
 
 impl Storyboard {
-    /// The size a look's `size` names, in pixels.
-    pub fn size(look: &GuideLook) -> (u32, u32) {
-        match look.size.as_deref() {
-            Some("720p") => (1280, 720),
-            Some("1440p") => (2560, 1440),
-            Some("square") => (1080, 1080),
-            Some("vertical") => (1080, 1920),
-            _ => (1920, 1080),
-        }
-    }
-
     /// Takes a look, and times every scene for it.
     pub fn set_look(&mut self, look: GuideLook) {
-        (self.width, self.height) = Self::size(&look);
+        (self.width, self.height) = look.pixels();
         self.fps = look.fps.unwrap_or(30);
         let english = self.locale.split(['-', '_']).next() == Some("en");
         self.done = match &look.done {
@@ -734,6 +723,8 @@ mod tests {
         let done = serde_json::json!({ "done": { "en": "All set", "de": "Fertig" } });
         assert_eq!(board(vec![], done).done, "Fertig");
         assert_eq!(board(vec![], serde_json::json!({"size": "1440p", "fps": 60})).fps, 60);
+        let fourk = board(vec![], serde_json::json!({ "size": "2160p" }));
+        assert_eq!((fourk.width, fourk.height), (3840, 2160));
     }
 
     #[test]

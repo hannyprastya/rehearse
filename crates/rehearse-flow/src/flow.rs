@@ -851,7 +851,7 @@ look! {
     font: String,
     /// Where the words are, and how they are set.
     captions: Captions,
-    /// `1080p` (the default), `720p`, `1440p`, `square` or `vertical`.
+    /// `1080p` (the default), `720p`, `1440p`, `2160p`, `square` or `vertical`.
     size: String,
     /// Frames a second: 30 (the default) or 60.
     fps: u32,
@@ -882,7 +882,7 @@ impl GuideSpec {
         one_of(&self.pointer, "pointer", &["auto", "finger", "cursor", "none"])?;
         one_of(&self.theme, "theme", &["light", "dark"])?;
         self.captions.as_ref().map_or(Ok(()), Captions::check)?;
-        one_of(&self.size, "size", &["1080p", "720p", "1440p", "square", "vertical"])?;
+        one_of(&self.size, "size", &GuideLook::SIZES.map(|(name, _)| name))?;
         if let Some(a) = self.accent.as_ref().filter(|a| !is_colour(a)) {
             return Err(format!("guide: `accent: {a}` is a colour such as \"#4f46e5\""));
         }
@@ -918,6 +918,21 @@ fn is_colour(s: &str) -> bool {
 impl GuideLook {
     /// The designs Rehearse has.
     pub const STYLES: &'static [&'static str] = &["guide", "promo"];
+    /// The sizes a video may have, in pixels, the first when none is chosen.
+    pub const SIZES: [(&'static str, (u32, u32)); 6] = [
+        ("1080p", (1920, 1080)),
+        ("720p", (1280, 720)),
+        ("1440p", (2560, 1440)),
+        ("2160p", (3840, 2160)),
+        ("square", (1080, 1080)),
+        ("vertical", (1080, 1920)),
+    ];
+
+    /// The video's width and height.
+    pub fn pixels(&self) -> (u32, u32) {
+        let of = |(name, _): &&(&str, _)| Some(*name) == self.size.as_deref();
+        Self::SIZES.iter().find(of).unwrap_or(&Self::SIZES[0]).1
+    }
 
     pub fn is_empty(&self) -> bool {
         *self == GuideLook::default()

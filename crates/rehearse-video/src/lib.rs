@@ -472,7 +472,7 @@ async fn grab(p: &mut Page, r: Render, t: f64) -> Result<Option<Vec<u8>>, String
 fn bitrate(width: u32, height: u32, fps: u32) -> u32 {
     let at_30 = u64::from(width) * u64::from(height) * 5;
     let more = at_30 * u64::from(fps.saturating_sub(30)) / 60;
-    (at_30 + more).clamp(1_000_000, 40_000_000) as u32
+    (at_30 + more).clamp(1_000_000, 64_000_000) as u32
 }
 
 /// RGB as the light and colour planes a video is made of (I420): BT.709 in limited range, as HD
@@ -583,6 +583,7 @@ mod tests {
         assert_eq!(bitrate(1920, 1080, 30), 10_368_000);
         assert_eq!(bitrate(1920, 1080, 60), 15_552_000);
         assert_eq!(bitrate(320, 240, 10), 1_000_000);
-        assert_eq!(bitrate(7680, 4320, 30), 40_000_000);
+        assert_eq!(bitrate(3840, 2160, 60), 62_208_000);
+        assert_eq!(bitrate(7680, 4320, 30), 64_000_000);
     }
 }
