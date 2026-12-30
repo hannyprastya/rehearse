@@ -267,6 +267,39 @@ fn web_a_page_that_cannot_be_given_a_file_says_why() {
     }
 }
 
+/// A button that opens no chooser and a field that takes one file, said as for a page; and the app can
+/// still be given a file after either. (`flows/web/03-choose-file.yaml` is what goes well.)
+#[test]
+#[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
+fn web_a_flutter_app_that_cannot_be_given_a_file_says_why() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the app's file button was not tried");
+        return;
+    }
+    let site = example().join("build/web");
+    assert!(site.join("index.html").is_file(), "the web build is missing: run `cargo xtask driver`");
+    let steps = "  - chooseFile: { id: sync, file: a.csv }\n    optional: true\n  \
+                 - chooseFile: { id: chooseFile, file: [a.csv, b.csv] }\n    optional: true\n  \
+                 - chooseFile: { id: chooseFile, file: a.csv }\n  \
+                 - see: { id: picked, text: \"Chose a.csv: x\" }\n";
+    let dir = plain_page("", &[]);
+    let web = site.to_string_lossy().replace('\\', "/");
+    let yaml = format!("name: files\napp: {{ web: \"{web}\" }}\nsteps:\n{SIGN_IN}{steps}");
+    std::fs::write(dir.path().join("flows/files.yaml"), yaml).unwrap();
+    for f in ["a.csv", "b.csv"] {
+        std::fs::write(dir.path().join(f), "x").unwrap();
+    }
+    let out = tempfile::tempdir().unwrap();
+    let o = rehearse(dir.path(), &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]);
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{said}");
+    for why in ["a tap on it opened no file chooser", "its field takes one file, and the step gives it 2"] {
+        assert!(said.contains(why), "{why}: {said}");
+    }
+}
+
 #[test]
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_of_each_of_two_apps_goes_to_its_own_link() {

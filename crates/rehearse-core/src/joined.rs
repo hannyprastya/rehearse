@@ -13,6 +13,7 @@
 //! what is inside is moved into the view's place, as is the picture of it.
 
 use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -82,6 +83,21 @@ impl Joined {
             });
         }
         o
+    }
+
+    /// The outside driver, waited for.
+    async fn started(&self) -> Result<Arc<dyn Driver>, DriverError> {
+        let ready = self.outside.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if let Some(d) = ready {
+            return Ok(d);
+        }
+        let d = self
+            .device
+            .outside_of(self.pid)
+            .await
+            .map_err(|e| DriverError::new(rehearse_protocol::ErrorCode::Unsupported, e.0))?;
+        *self.outside.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(d.clone());
+        Ok(d)
     }
 
     /// The driver for a node, and the node as that driver numbers it.
@@ -207,6 +223,17 @@ impl Driver for Joined {
         d.reveal(n).await
     }
 
+    /// A platform view's own field is the outside driver's to tap. Anything else is the app's, whose
+    /// driver taps it, while the outside one waits for the chooser that opens: only that one can answer it.
+    async fn choose_files(&self, node: NodeId, files: &[PathBuf]) -> Result<(), DriverError> {
+        let (d, n) = self.route(node).await?;
+        if node.0 >= OUTSIDE {
+            return d.choose_files(n, files).await;
+        }
+        let tap = d.act(Action::Tap { node: Some(n), point: None });
+        self.started().await?.answer_chooser(files, tap).await
+    }
+
     /// The app's picture, and where its platform views are, the device's own
     /// picture of them: the app's driver draws only what the app draws, and a
     /// view's page or map is the platform's.
@@ -261,6 +288,11 @@ impl Driver for Joined {
     fn abilities(&self) -> BTreeSet<Ability> {
         self.app.abilities()
     }
+
+    /// What the app's driver does, and on the web files for the choosers it opens, by the browser.
+    fn does(&self, action: &str) -> bool {
+        self.app.does(action) || (action == "chooseFile" && self.device.platform() == "web")
+    }
 }
 
 #[cfg(test)]
@@ -304,6 +336,38 @@ mod tests {
         let added: Vec<(u64, Option<u64>)> =
             t.elements[2..].iter().map(|e| (e.node.0 - OUTSIDE, e.parent.map(|p| p.0))).collect();
         assert_eq!(added, [(3, Some(5)), (4, Some(3 + OUTSIDE))], "under the view, and under each other");
+    }
+
+    /// The app's own driver taps what opens the chooser, the app's button being one only it can see;
+    /// the browser's gives the chooser its files.
+    #[tokio::test]
+    async fn an_apps_chooser_is_opened_by_its_own_driver_and_given_its_files_by_the_outside_one() {
+        use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub, nodes};
+        let (app, outside) = (FakeDriver::new(ContractApp::new()), FakeDriver::new(ContractApp::new()));
+        let device = FakeDevice::new("web", FakeHub::new(), |_| None).with_system(outside.clone());
+        let joined = Joined::new(app.clone(), Arc::new(device), None);
+        let files = [PathBuf::from("a.csv")];
+        joined.choose_files(nodes::SIGN_IN, &files).await.unwrap();
+        assert_eq!(app.actions(), [Action::Tap { node: Some(nodes::SIGN_IN), point: None }]);
+        assert_eq!(outside.chosen(), [files.to_vec()]);
+        assert!(app.chosen().is_empty() && outside.actions().is_empty());
+        // What is inside a platform view is the browser's to tap too.
+        joined.choose_files(NodeId(OUTSIDE + nodes::SIGN_IN.0), &files).await.unwrap();
+        assert_eq!((app.actions().len(), outside.chosen().len()), (1, 2));
+        // An element that is gone is told as for a tap, so the step looks for it again.
+        let e = joined.choose_files(NodeId(999), &files).await.unwrap_err();
+        assert_eq!(e.code, rehearse_protocol::ErrorCode::StaleRef, "{e}");
+        assert_eq!(outside.chosen().len(), 2, "nothing opened, so nothing was given");
+    }
+
+    #[tokio::test]
+    async fn an_app_with_nothing_outside_it_to_give_files_says_why() {
+        use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub, nodes};
+        let app = FakeDriver::new(ContractApp::new());
+        let joined = Joined::new(app.clone(), Arc::new(FakeDevice::new("web", FakeHub::new(), |_| None)), None);
+        let e = joined.choose_files(nodes::SIGN_IN, &[PathBuf::from("a.csv")]).await.unwrap_err();
+        assert!(e.message.contains("no outside driver"), "{e}");
+        assert!(app.actions().is_empty(), "a chooser no one can answer isn't opened");
     }
 
     #[test]

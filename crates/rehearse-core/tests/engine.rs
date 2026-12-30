@@ -1804,6 +1804,25 @@ async fn files_of_the_workspace_are_chosen_by_their_whole_path() {
     assert_eq!(chosen, [vec![whole("a.csv")], vec![whole("a.csv"), whole("b.csv")]]);
 }
 
+/// An app with its own driver on the web: its driver taps, and the browser's gives the files.
+#[tokio::test]
+async fn an_app_with_its_own_driver_on_the_web_is_given_files_through_its_browser() {
+    // As the Flutter driver says hello: it can't choose files, and names no such action.
+    let mut hello = fake_hello("web");
+    hello.actions.retain(|a| a != "chooseFile");
+    let (app, outside) = (FakeDriver::with_hello(ContractApp::new(), hello), FakeDriver::new(ContractApp::new()));
+    let (hub, page) = (FakeHub::new(), app.clone());
+    let device = FakeDevice::new("web", hub.clone(), move |_| Some(page.clone())).with_system(outside.clone());
+    let engine = Engine::new(hub, vec![Arc::new(device)]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.csv"), "x").unwrap();
+    let yaml = "name: F\napp: { web: site }\nsteps:\n  - chooseFile: { id: signIn, file: a.csv }\n";
+    let c = run_on(&engine, yaml, &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(outside.chosen(), [vec![std::path::absolute(dir.path().join("a.csv")).unwrap()]]);
+    assert!(matches!(app.actions()[..], [Action::Tap { node: Some(_), .. }]), "{:?}", app.actions());
+}
+
 #[tokio::test]
 async fn a_file_outside_the_workspace_or_that_is_not_there_is_never_chosen() {
     let (r, dir) = browser_and_files();

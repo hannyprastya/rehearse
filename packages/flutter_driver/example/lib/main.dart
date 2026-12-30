@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'backend.dart';
+import 'loose_field.dart';
 import 'page_view.dart';
 
 /// The PIN that signs in.
@@ -167,10 +168,18 @@ class _HomeScreenState extends State<HomeScreen> {
   String? picked;
 
   Future<void> chooseFile() async {
-    // Only Windows shows the button: its plugin alone is a dependency, so other platforms build without one.
+    // Only Windows and the web show the button: their plugins alone are dependencies, so other platforms build
+    // without one.
     final file = await FileSelectorPlatform.instance.openFile(initialDirectory: startFolder());
     debugPrint('picked: ${file?.name}');
-    setState(() => picked = file == null ? 'Nothing chosen' : 'Chose ${file.name}');
+    // On the web its text too: a name alone would not say that the browser let the app read it.
+    final text = kIsWeb && file != null ? ': ${(await file.readAsString()).trim()}' : '';
+    setState(() => picked = file == null ? 'Nothing chosen' : 'Chose ${file.name}$text');
+  }
+
+  Future<void> chooseLoose() async {
+    final files = await chooseFromLooseField();
+    setState(() => picked = 'Chose ${files.map((f) => '${f.$1}: ${f.$2.trim()}').join(', ')}');
   }
 
   void say(String s) {
@@ -307,16 +316,29 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                 ),
+              // The web: a platform view, and the browser's file chooser, which `chooseFile` steps answer.
               if (kIsWeb)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Semantics(
-                    identifier: 'openWeb',
-                    child: OutlinedButton(
-                      onPressed: () =>
-                          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WebScreen())),
-                      child: const Text('Web view'),
-                    ),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Semantics(
+                        identifier: 'openWeb',
+                        child: OutlinedButton(
+                          onPressed: () =>
+                              Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WebScreen())),
+                          child: const Text('Web view'),
+                        ),
+                      ),
+                      Semantics(
+                        identifier: 'chooseFile',
+                        child: OutlinedButton(onPressed: chooseFile, child: const Text('Choose a file')),
+                      ),
+                      OutlinedButton(onPressed: chooseLoose, child: const Text('Choose files')),
+                      if (picked != null) Semantics(identifier: 'picked', child: Text(picked!)),
+                    ],
                   ),
                 ),
               Expanded(
@@ -374,6 +396,10 @@ class _WebScreenState extends State<WebScreen> {
   <button id="inside" style="font-size: 20px; padding: 12px" onclick="Example.postMessage('clicked')">Press inside</button>
 </body></html>''';
 
+  /// On the web, with a file field of the page's own too.
+  static const field =
+      '<p><input type="file" id="field" aria-label="A file" onchange="Example.postMessage(this.files[0].name)"></p>';
+
   late final WebViewController web = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..addJavaScriptChannel('Example', onMessageReceived: (m) => setState(() => said = 'Web view said: ${m.message}'))
@@ -397,7 +423,7 @@ class _WebScreenState extends State<WebScreen> {
           ),
           Expanded(
             child: kIsWeb
-                ? pageView(page, (m) => setState(() => said = 'Web view said: $m'))
+                ? pageView('$page$field', (m) => setState(() => said = 'Web view said: $m'))
                 : WebViewWidget(controller: web),
           ),
         ],

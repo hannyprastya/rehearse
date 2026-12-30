@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use rehearse_ports::{Driver, DriverError, Shot};
+use rehearse_ports::{Driver, DriverError, Opening, Shot};
 use rehearse_protocol::{
     Ability, Action, Direction, DriverEvent, Element, ErrorCode, Hello, LogLevel, NodeId, PROTOCOL, Point, Size, Tree,
 };
@@ -1038,13 +1038,36 @@ impl BrowserDriver {
         self.cdp.input("Input.dispatchKeyEvent", up).await.map_err(failed)
     }
 
-    /// Taps a node and gives the field whose chooser that opens these files. The browser is told to say
-    /// that a chooser opens rather than to open it.
-    async fn give_files(&self, place: &Where, at: Point, files: &[PathBuf]) -> Result<(), DriverError> {
+    /// Does what opens a chooser and gives its field these files. The browser is told to say that a
+    /// chooser opens rather than to open it.
+    async fn give_files(
+        &self,
+        place: &Where,
+        files: &[PathBuf],
+        opening: impl Future<Output = Result<(), DriverError>>,
+    ) -> Result<(), DriverError> {
+        let say = |on: bool| self.cdp.call_where(place, "Page.setInterceptFileChooserDialog", json!({ "enabled": on }));
+        if let Where::Target(_) = place {
+            self.cdp.call_where(place, "Page.enable", json!({})).await.map_err(failed)?;
+        }
+        say(true).await.map_err(failed)?;
+        let done = self.field_given(place, files, opening).await;
+        // Put back either way. The page may be gone, or held up by a dialog: then no answer comes.
+        let _ = tokio::time::timeout(Duration::from_secs(1), say(false)).await;
+        done
+    }
+
+    /// The same, with the chooser already held back.
+    async fn field_given(
+        &self,
+        place: &Where,
+        files: &[PathBuf],
+        opening: impl Future<Output = Result<(), DriverError>>,
+    ) -> Result<(), DriverError> {
         let opens = self.cdp.next_event(place, "Page.fileChooserOpened");
         let chooser = self
             .unless_dialog(async {
-                self.click(at, 1).await?;
+                opening.await?;
                 match tokio::time::timeout(CHOOSER, opens).await {
                     Ok(p) => p.map_err(failed),
                     Err(_) => Err(DriverError::new(
@@ -1338,16 +1361,20 @@ impl Driver for BrowserDriver {
         }
         let (place, _, _) = self.place_of(node)?;
         let at = self.centre(node).await?;
-        let say =
-            |on: bool| self.cdp.call_where(&place, "Page.setInterceptFileChooserDialog", json!({ "enabled": on }));
-        if let Where::Target(_) = place {
-            self.cdp.call_where(&place, "Page.enable", json!({})).await.map_err(failed)?;
+        self.give_files(&place, files, self.click(at, 1)).await
+    }
+
+    async fn answer_chooser(&self, files: &[PathBuf], opening: Opening<'_>) -> Result<(), DriverError> {
+        if let Some(d) = self.open_dialog() {
+            return Err(Self::dialog_in_the_way(&d));
         }
-        say(true).await.map_err(failed)?;
-        let done = self.give_files(&place, at, files).await;
-        // Put back either way. The page may be gone, or held up by a dialog: then no answer comes.
-        let _ = tokio::time::timeout(Duration::from_secs(1), say(false)).await;
-        done
+        // A page may open a chooser only just after a person did something in it, and a tap that the app's
+        // own driver makes inside the app is nothing the browser saw: it is told of one first.
+        let opening = async {
+            self.cdp.eval_as_person("0").await.map_err(failed)?;
+            opening.await
+        };
+        self.give_files(&Where::Page, files, opening).await
     }
 
     async fn settle(&self, budget: Duration) -> Result<bool, DriverError> {
