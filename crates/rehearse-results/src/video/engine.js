@@ -347,7 +347,9 @@
       const lands = pressed - .08, leaves = Math.max(.1, lands - .85);
       const g = s.point ? smooth(span(p, leaves, lands)) : 1, from = s.from || at;
       const [vx, vy] = [at[0] - from[0], at[1] - from[1]], arc = Math.sin(Math.PI * g) * .08;
-      const { x: px, y: py } = seen({ x: from[0] + vx * g - vy * arc, y: from[1] + vy * g + vx * arc, w: 0, h: 0 }, v);
+      const on = seen({ x: from[0] + vx * g - vy * arc, y: from[1] + vy * g + vx * arc, w: 0, h: 0 }, v);
+      // On the screen, also while what it leaves is out of the camera's view.
+      const px = clamp(on.x, sx, sx + sw), py = clamp(on.y, sy, sy + sh);
       const push = s.taps ? 1 - .2 * Math.sin(Math.PI * span(p, pressed, pressed + .26)) : 1;
       pointer.style.transform = `translate(${px}px, ${py}px) scale(${k * push})`;
       const begun = steps.findIndex((x) => x.point);

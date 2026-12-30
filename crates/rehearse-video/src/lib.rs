@@ -490,7 +490,7 @@ mod tests {
             let rows = (0..h).flat_map(|y| seen.y()[y * stride..y * stride + w].iter().zip(&yuv[y * w..y * w + w]));
             off = rows.map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2)).sum::<f64>() / (w * h) as f64;
         }
-        assert!(off < 6.0, "a mean square of {off:.1} off, of 255");
+        assert!(off < 3.0, "a mean square of {off:.1} off, of 255");
     }
 
     #[test]
