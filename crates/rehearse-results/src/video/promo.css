@@ -35,20 +35,21 @@
 .tall #title { justify-content: flex-start; padding: 13% 8% 0; }
 .tall .card h1 { font-size: calc(var(--u) * 11.4); }
 .tall .card p { font-size: calc(var(--u) * 3.9); }
-#caption .n { display: none; }
-#caption .w { font-size: calc(var(--u) * 4.5); line-height: 1.16; font-weight: 760; letter-spacing: -.025em; text-wrap: balance; }
+/* Its captions, when the YAML chooses none of captions.css. */
+#caption { font-size: calc(var(--u) * 4.5 * var(--words)); }
+#caption .n { display: none; margin-bottom: .5em; font-size: .42em; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+:where(#stage.count) #caption .n { display: block; }
+#caption .w { font-size: 1em; line-height: 1.16; font-weight: 760; letter-spacing: -.025em; text-wrap: balance; }
 #caption strong { font-weight: inherit; padding: .02em .26em .06em; margin: 0 -.04em; border-radius: .26em; background: var(--accent); color: var(--on-accent); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 #caption .who { display: block; margin-bottom: .7em; font-size: .42em; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
 #caption .note { display: block; margin-top: .4em; font-size: .42em; font-weight: 500; letter-spacing: 0; color: var(--muted); }
 #caption .typed { display: inline-block; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; margin: .4em 2px 2px; padding: .08em .5em .12em; border-radius: .3em; background: var(--card); box-shadow: 0 0 0 1px var(--edge); font: 600 .62em/1.4 ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace; letter-spacing: 0; }
 .caret { display: inline-block; width: 3px; height: 1em; vertical-align: -.15em; margin-left: 3px; background: var(--cool); }
-.cap-bottom #caption, .cap-top #caption { left: 50%; width: 88%; text-align: center; }
-.cap-side #caption { left: 6.5%; width: 39%; top: 50%; }
-.cap-side #caption .w { font-size: calc(var(--u) * 6); line-height: 1.08; }
-.cap-side #caption .typed { font-size: .5em; }
-.tall #caption .w { font-size: calc(var(--u) * 6.4); }
-/* Its captions have no card anywhere. */
-:where(.own-picture) #caption::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--u) * -2.5) calc(var(--u) * -3); background: var(--veil); border-radius: calc(var(--u) * 6); filter: blur(calc(var(--u) * 2.5)); }
+:where(.cap-bottom, .cap-top) #caption { width: 88%; text-align: center; }
+:where(.cap-side) #caption { width: 39%; font-size: calc(var(--u) * 6 * var(--words)); }
+:where(.cap-side) #caption .w { line-height: 1.08; }
+:where(.cap-side) #caption .typed { font-size: .5em; }
+:where(.tall) #caption { font-size: calc(var(--u) * 6.4 * var(--words)); }
 #callout { padding: calc(var(--u) * 1) calc(var(--u) * 1.7); border-radius: calc(var(--u) * 1.5); background: linear-gradient(135deg, var(--accent), var(--warm)); color: #fff; font-size: calc(var(--u) * 2.4); line-height: 1.3; font-weight: 700; letter-spacing: -.01em; box-shadow: 0 calc(var(--u) * 1.4) calc(var(--u) * 4) rgba(4,5,16,.45); }
 /* Bars along the top, one a step, as stories have. */
 #progress { left: 3%; right: 3%; top: calc(var(--u) * 2.2); height: calc(var(--u) * .55); gap: calc(var(--u) * .7); }

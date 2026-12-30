@@ -46,7 +46,7 @@
     stage.style.background = L.background.startsWith('#') ? L.background : `center / cover url("${L.background}")`;
   }
   const MOVE = number('--move', .72), ZOOM = number('--zoom', 2), SPRING = number('--spring', 0),
-    TILT = number('--tilt', 0), FLOAT = number('--float', 0), ROOM = number('--room', .2),
+    TILT = number('--tilt', 0), FLOAT = number('--float', 0),
     SCREENS = word('--screens', 'fade'), WORDS_IN = word('--words-in', 'rise');
   const move = (x) => (SPRING > 0 ? bounce(x, SPRING) : smooth(x));
   const [CHANGE, TOUCH] = [.36, .2]; // seconds a new screen takes to come in, and a change to a part of one
@@ -59,8 +59,14 @@
   const frame = L.frame && L.frame !== 'auto' ? L.frame : portrait ? 'phone' : byPlatform[S.platform]
     || (S.platform ? 'phone' : 'browser');
   const kind = L.pointer && L.pointer !== 'auto' ? L.pointer : portrait ? 'finger' : 'cursor';
-  const words = L.captions && L.captions !== 'auto' ? L.captions : portrait && W > H * 1.2 ? 'side' : 'bottom';
+  const C = L.captions || {};
+  const words = C.at && C.at !== 'auto' ? C.at : portrait && W > H * 1.2 ? 'side' : 'bottom';
   stage.classList.add('cap-' + words);
+  const design = C.style || word('--captions', 'own');
+  if (design !== 'own') stage.classList.add('set', 'set-' + design);
+  if (C.count != null) stage.classList.add(C.count ? 'count' : 'no-count');
+  // Larger words take more of the height.
+  const ROOM = number('--room', .2) * Math.max(1, C.size || 1);
   const area = words === 'side' ? [.47 * W, .06 * H, .955 * W, .94 * H]
     : words === 'top' ? [.05 * W, (ROOM + .01) * H, .95 * W, .95 * H]
     : words === 'none' ? [.05 * W, .06 * H, .95 * W, .94 * H]
@@ -76,6 +82,7 @@
   const sx = dx + bezel, sy = dy + bar + bezel;
   const round = frame === 'phone' ? U * 5 : U * 1.5;
   device.className = frame + (S.platform ? ' ' + S.platform : '');
+  set('--device', dw + 'px');
   Object.assign(device.style, { left: dx + 'px', top: dy + 'px', width: dw + 'px', height: dh + 'px', borderRadius: round + 'px' });
   Object.assign(screen.style, { left: bezel + 'px', top: bezel + bar + 'px', width: sw + 'px', height: sh + 'px',
     borderRadius: frame === 'phone' ? round - bezel + 'px' : bar ? `0 0 ${round}px ${round}px` : round + 'px' });
@@ -124,6 +131,14 @@
         const x = document.createElement('span');
         x.className = 'x'; x.textContent = w;
         parts.append(x); boxes.push(x);
+      }
+      // What follows bold words with no space, a comma say, starts no line by itself.
+      const after = t.previousSibling, next = parts.firstChild;
+      if (after && after.nodeName === 'STRONG' && next && next.className === 'x') {
+        const both = document.createElement('span');
+        both.style.whiteSpace = 'nowrap';
+        after.replaceWith(both);
+        both.append(after, next);
       }
       t.replaceWith(parts);
     }
@@ -240,7 +255,15 @@
     const who = s.app ? `<span class="who">${s.app}</span>` : '';
     const typed = s.typed != null ? '<span class="grow"><span class="typed"><span class="t"></span><span class="caret"></span><span class="rest"></span></span></span>' : '';
     const note = s.note ? `<span class="note">${s.note}</span>` : '';
-    caption.innerHTML = `<div class="n">${s.n}</div><div class="w">${who}<span class="say">${s.words}</span>${typed}${note}</div>`;
+    caption.innerHTML = `<div class="n">${s.n}<i> / ${steps.length}</i></div><div class="w">${who}<span class="say">${s.words}</span>${typed}${note}</div>`;
+    // Set smaller where its room is too low for all it says.
+    let size = C.size || 1;
+    const most = words === 'side' ? .92 * H : ROOM * H - 2.4 * U;
+    caption.style.setProperty('--words', size);
+    for (let n = 0; n < 4 && caption.offsetHeight > most; n++) {
+      size *= Math.max(.5, Math.min(.97, most / caption.offsetHeight));
+      caption.style.setProperty('--words', size);
+    }
     captionWords = WORDS_IN === 'words' ? each(caption.querySelector('.say')) : [];
     if (s.typed != null) {
       caption.querySelector('.rest').textContent = s.typed;
@@ -250,6 +273,50 @@
   const captionAt = words === 'side' ? 'translateY(-50%)' : 'translate(-50%, -50%)';
   if (words === 'bottom') caption.style.top = (1 - ROOM / 2) * 100 + '%';
   if (words === 'top') caption.style.top = ROOM / 2 * 100 + '%';
+
+  // Where a callout goes: the side of its element on which it hides the least of the picture, told by
+  // `busy`, and none of the caption. A side is chosen for the camera's place when the step acts, and kept.
+  const free = [2 * U, 2 * U, W - 2 * U, H - 2 * U];
+  if (words === 'side') free[0] = .46 * W;
+  if (words === 'bottom') free[3] = (1 - ROOM) * H;
+  if (words === 'top') free[1] = ROOM * H;
+  const GAP = U * 2.2;
+  const callouts = new Map();
+  const place = (s, i) => {
+    if (callouts.has(i)) return callouts.get(i);
+    const v = viewAt(s.at), [w, h] = [callout.offsetWidth, callout.offsetHeight];
+    const X = (x) => (sx + (x - sx) * v.z + v.x) * v.Z + v.X, Y = (y) => (sy + (y - sy) * v.z + v.y) * v.Z + v.Y;
+    const [px, py] = [X(s.point[0]), Y(s.point[1])];
+    const [l, t, r, u] = [X(s.box.x), Y(s.box.y), X(s.box.x + s.box.w), Y(s.box.y + s.box.h)];
+    // What it would hide at x, y: 0 nothing, 9 text throughout.
+    const hides = (x, y) => {
+      const map = s.busy;
+      if (!map || !map.length) return 0;
+      const cw = (X(sx + sw) - X(sx)) / map[0].length, ch = (Y(sy + sh) - Y(sy)) / map.length;
+      let sum = 0;
+      map.forEach((row, j) => [...row].forEach((d, n) => {
+        const [a, b] = [X(sx) + n * cw, Y(sy) + j * ch];
+        sum += d * Math.max(0, Math.min(x + w, a + cw) - Math.max(x, a)) * Math.max(0, Math.min(y + h, b + ch) - Math.max(y, b));
+      }));
+      return sum / (w * h);
+    };
+    const beyond = (x, y) => 1 - Math.max(0, Math.min(x + w, free[2]) - Math.max(x, free[0])) * Math.max(0, Math.min(y + h, free[3]) - Math.max(y, free[1])) / (w * h);
+    const within = (x, a, b) => clamp(x, a, Math.max(a, b));
+    let best = null;
+    // The first is the best of two that are as good: over it, in the middle.
+    const offer = (side, x, y, less) => {
+      const cost = hides(x, y) + 40 * beyond(x, y) + less;
+      if (!best || cost < best.cost - .01) best = { side, x, y, cost };
+    };
+    for (const [side, y] of [['above', t - h - GAP], ['below', u + GAP]]) {
+      for (const share of [.5, .16, .84]) offer(side, within(px - share * w, free[0], free[2] - w), y, share === .5 ? 0 : .4);
+    }
+    for (const [side, x] of [['right', r + GAP], ['left', l - w - GAP]]) offer(side, x, within(py - h / 2, free[1], free[3] - h), .6);
+    // Its arrow, along its edge, stays on the element's middle.
+    const tip = best.side === 'above' || best.side === 'below' ? clamp(px - best.x, U * 3, w - U * 3) : clamp(py - best.y, U * 1.6, h - U * 1.6);
+    callouts.set(i, { side: best.side, tip, w, h });
+    return callouts.get(i);
+  };
 
   // The frame at time t: every element placed for that moment, nothing kept from the last.
   function seek(t) {
@@ -383,20 +450,19 @@
       Object.assign(ripple.style, { width: size + 'px', height: size + 'px', left: point.x - size / 2 + 'px', top: point.y - size / 2 + 'px' });
       ripple.style.opacity = q > 0 && q < 1 ? .9 * (1 - q) : 0;
     }
-    // The callout: over the element, or under it where there is no room.
+    // The callout, beside the element.
     if (s.callout) {
       if (callout.dataset.for !== String(i)) { callout.dataset.for = i; callout.innerHTML = s.callout; }
-      // Which side, by where the element is when it is pressed: it doesn't change sides as the camera moves.
-      const then = viewAt(s.at), there = seen(s.box, then), [cw, ch] = [callout.offsetWidth, callout.offsetHeight], gap = U * 2.2;
-      const above = there.y * then.Z + then.Y - ch - gap > U * 2;
-      callout.className = above ? 'above' : 'below';
-      const middle = point.x * v.Z + v.X, left = clamp(middle - cw / 2, U * 2, W - cw - U * 2);
-      const tip = clamp(middle - left, U * 3, cw - U * 3);
+      const { side, tip, w, h } = place(s, i);
+      callout.className = side;
       callout.style.setProperty('--tip', tip + 'px');
+      // Its corner, and the arrow's point it grows from.
+      const [left, top, ox, oy] = side === 'above' ? [point.x - tip * k, b.y - (h + GAP) * k, tip, h]
+        : side === 'below' ? [point.x - tip * k, b.y + b.h + GAP * k, tip, 0]
+        : side === 'left' ? [b.x - (w + GAP) * k, point.y - tip * k, w, tip]
+        : [b.x + b.w + GAP * k, point.y - tip * k, 0, tip];
       const pop = span(p, focus - .05, focus + .35), sized = SPRING > 0 ? bounce(pop, SPRING * 2) : .92 + .08 * out(pop);
-      Object.assign(callout.style, { left: point.x - tip * k + 'px', top: (above ? b.y - (ch + gap) * k : b.y + b.h + gap * k) + 'px',
-        transformOrigin: '0 0', opacity: span(p, focus - .05, focus + .1) * (1 - smooth(span(p, until + .1, until + .35))) });
-      const [ox, oy] = [tip, above ? ch : 0];
+      Object.assign(callout.style, { left: left + 'px', top: top + 'px', transformOrigin: '0 0', opacity: span(p, focus - .05, focus + .1) * (1 - smooth(span(p, until + .1, until + .35))) });
       callout.style.transform = `translate(${ox * k * (1 - sized)}px, ${oy * k * (1 - sized)}px) scale(${k * Math.max(sized, .001)})`;
     }
   }

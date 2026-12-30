@@ -13,6 +13,8 @@ use rehearse_ports::events::GuideLook;
 use rehearse_protocol::Rect;
 use serde::{Deserialize, Serialize};
 
+use crate::busy::busy;
+
 pub const VERSION: &str = "rehearse-storyboard/1";
 
 const PAGE: &str = include_str!("video/page.html");
@@ -20,6 +22,7 @@ const ENGINE: &str = include_str!("video/engine.js");
 const BASE: &str = include_str!("video/base.css");
 const GUIDE: &str = include_str!("video/guide.css");
 const PROMO: &str = include_str!("video/promo.css");
+const CAPTIONS: &str = include_str!("video/captions.css");
 
 /// The folder beside the page that holds a copy of the project's own style.
 const OWN_STYLE: &str = "style";
@@ -135,6 +138,10 @@ pub struct Scene {
     /// HTML, beside `rect`.
     #[serde(default)]
     pub callout: Option<String>,
+    /// With a callout: how much there is to see in each part of `before`, a string for each row of
+    /// them, a digit for each part. 0 is empty, 9 as full as text.
+    #[serde(default)]
+    pub busy: Option<Vec<String>>,
     /// All but `rect` darkened.
     #[serde(default)]
     pub dim: bool,
@@ -295,8 +302,12 @@ impl Storyboard {
         if let Some(b) = self.look.background.as_ref().filter(|b| !b.starts_with('#')) {
             board.look.background = Some(beside(b, "background")?);
         }
+        for s in &mut board.steps {
+            let picture = s.callout.as_ref().and(s.before.as_ref()).and_then(|p| std::fs::read(dir.join(p)).ok());
+            s.busy = picture.and_then(|p| busy(&p));
+        }
         let mut page = PAGE.to_string();
-        let mut style = format!("<style>\n{BASE}\n{GUIDE}</style>");
+        let mut style = format!("<style>\n{BASE}\n{GUIDE}\n{CAPTIONS}</style>");
         match self.look.own_style().map(Path::new) {
             Some(own) => {
                 if !own.join("style.css").is_file() && !own.join("page.html").is_file() {
@@ -318,7 +329,7 @@ impl Storyboard {
                 board.look.style = Some(OWN_STYLE.into());
             }
             None if self.look.style.as_deref() == Some("promo") => {
-                style = format!("<style>\n{BASE}\n{PROMO}</style>");
+                style = format!("<style>\n{BASE}\n{PROMO}\n{CAPTIONS}</style>");
             }
             None => {}
         }
@@ -721,6 +732,41 @@ mod tests {
         let done = serde_json::json!({ "done": { "en": "All set", "de": "Fertig" } });
         assert_eq!(board(vec![], done).done, "Fertig");
         assert_eq!(board(vec![], serde_json::json!({"size": "1440p", "fps": 60})).fps, 60);
+    }
+
+    #[test]
+    fn a_callouts_picture_is_told_by_how_full_each_part_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let callout =
+            Scene { callout: Some("Cards too".into()), before: Some("01.png".into()), ..scene("Tap **Pay**.") };
+        let plain = Scene { before: Some("01.png".into()), ..scene("Tap **Pay**.") };
+        let gone = Scene { before: Some("no.png".into()), ..callout.clone() };
+        let mut png = Vec::new();
+        let mut writer = png::Encoder::new(&mut png, 96, 48).write_header().unwrap();
+        writer.write_image_data(&[200; 96 * 48]).unwrap();
+        writer.finish().unwrap();
+        std::fs::write(dir.path().join("01.png"), png).unwrap();
+        board(vec![callout, plain, gone], serde_json::json!({})).write(dir.path()).unwrap();
+        let steps = Storyboard::read(dir.path()).unwrap().steps;
+        assert_eq!(steps[0].busy, Some(vec!["0".repeat(48); 24]));
+        assert_eq!((&steps[1].busy, &steps[2].busy), (&None, &None), "no callout; no picture");
+    }
+
+    #[test]
+    fn the_captions_designs_come_after_the_look_and_before_a_style_of_ones_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("acme");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::write(own.join("style.css"), "#caption { border-radius: 0; }").unwrap();
+        for look in
+            [serde_json::json!({}), serde_json::json!({ "style": "promo" }), serde_json::json!({ "style": own })]
+        {
+            board(vec![scene("Tap **Pay**.")], look).write(dir.path()).unwrap();
+            let page = std::fs::read_to_string(dir.path().join("guide.html")).unwrap();
+            let at = |what: &str| page.find(what);
+            assert!(at("`guide`: calm").or(at("`promo`: lively")) < at(":where(.set-bar) #caption {"));
+            assert!(at("style/style.css").is_none_or(|own| Some(own) > at(":where(.set-bar) #caption {")));
+        }
     }
 
     #[test]

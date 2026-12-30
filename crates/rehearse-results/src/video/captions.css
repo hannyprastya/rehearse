@@ -1,0 +1,46 @@
+/* How a caption's words are set: `captions: { style: … }`, or what the look's `--captions` names.
+   It comes after a look and before a style of one's own. Sizes are in em, so `--words` (`captions: { size: … }`)
+   and a style's own `#caption { font-size: … }` scale it all. */
+:where(.set) #caption { width: max-content; max-width: 86%; text-align: left; display: flex; align-items: center; gap: .6em; font-size: calc(var(--u) * 3.3 * var(--words)); line-height: 1.36; font-weight: 550; letter-spacing: -.01em; }
+:where(.set) #caption .w { font: inherit; letter-spacing: inherit; text-wrap: pretty; }
+:where(.set) #caption .n { display: block; flex: none; font-size: .61em; font-weight: 600; font-variant-numeric: tabular-nums; white-space: pre; letter-spacing: .01em; }
+:where(.set) #caption strong { margin: 0; border-radius: .32em; padding: .04em .38em .08em; font-weight: 650; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+:where(.set) #caption .who { display: block; margin-bottom: .25em; font-size: .56em; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
+:where(.set) #caption .note { display: block; margin-top: .3em; font-size: .68em; font-weight: 500; letter-spacing: 0; }
+:where(.set) #caption .typed { display: block; width: max-content; max-width: 100%; margin: .4em 0 0; padding: .16em .6em; box-sizing: border-box; overflow-wrap: anywhere; border-radius: .4em; box-shadow: none; font: 500 .82em/1.4 ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace; letter-spacing: 0; }
+:where(.tall.set) #caption { font-size: calc(var(--u) * 4.6 * var(--words)); }
+/* `bar`: a dark bar, as films have, to be read over anything. */
+:where(.set-bar) #caption { padding: .46em .85em; border-radius: .42em; background: rgba(17,19,26,.92); color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 .3em 1.2em rgba(17,19,26,.22); }
+:where(.set-bar) #caption :is(.n, .who, .note) { color: rgba(255,255,255,.62); }
+:where(.set-bar) #caption strong { background: rgba(255,255,255,.17); color: #fff; }
+:where(.set-bar) #caption .typed { background: rgba(255,255,255,.12); }
+:where(.set-bar.dark) #caption { background: rgba(38,41,54,.95); }
+/* `card`: the same on the look's own card, what is pressed drawn as a button. */
+:where(.set-card) #caption { padding: .5em .9em; border-radius: .55em; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--edge), 0 .45em 1.4em rgba(16,20,45,.17); }
+:where(.set-card) #caption strong { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+/* Beside what is said, its number keeps to itself. */
+:where(.set-bar, .set-card) #caption .n { align-self: stretch; display: flex; align-items: center; padding-right: 1em; border-right: 1px solid var(--edge); }
+:where(.set-bar) #caption .n { border-color: rgba(255,255,255,.2); }
+/* `title`: no box, larger words, what is pressed drawn as a button. */
+:where(.set-title) #caption { flex-direction: column; gap: .22em; text-align: center; font-size: calc(var(--u) * 4 * var(--words)); line-height: 1.3; font-weight: 600; letter-spacing: -.02em; }
+:where(.set-title.tall) #caption { font-size: calc(var(--u) * 5.4 * var(--words)); }
+:where(.set-title) #caption .w { text-wrap: balance; }
+:where(.set-title) #caption .n { font-size: .52em; }
+:where(.set-title) #caption .typed { margin-inline: auto; }
+:where(.set-title) #caption strong { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, var(--card)); box-shadow: inset 0 0 0 max(1px, .035em) color-mix(in srgb, var(--accent) 32%, transparent); }
+:where(.set-title.dark) #caption strong { color: color-mix(in oklab, var(--accent) 38%, #fff); background: color-mix(in srgb, var(--accent) 26%, transparent); }
+/* `lower`: to the left, under the app's edge, its number large and its button underlined. */
+:where(.set-lower) #caption { width: var(--device); max-width: 90%; align-items: baseline; gap: .55em; font-size: calc(var(--u) * 4 * var(--words)); line-height: 1.3; font-weight: 600; letter-spacing: -.02em; }
+:where(.set-lower.tall) #caption { font-size: calc(var(--u) * 5.2 * var(--words)); width: 88%; }
+:where(.set-lower) #caption .n { font-size: 1em; font-weight: 700; color: var(--accent); }
+:where(.set-lower) #caption .n i { display: none; }
+:where(.set-lower.dark) #caption .n { color: color-mix(in oklab, var(--accent) 45%, #fff); }
+:where(.set-lower) #caption strong { padding: 0; border-radius: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: .09em; text-underline-offset: .2em; }
+:where(.set-title, .set-lower) #caption :is(.who, .note) { color: var(--muted); }
+:where(.set-title) #caption .n { color: var(--muted); }
+:where(.set-title, .set-lower, .set-card) #caption .typed { background: var(--edge); }
+/* Beside a phone there is the height for larger words, one under the other. */
+:where(.cap-side.set) #caption { width: 37%; max-width: none; flex-direction: column; align-items: flex-start; gap: .4em; text-align: left; font-size: calc(var(--u) * 4.5 * var(--words)); line-height: 1.26; font-weight: 600; letter-spacing: -.02em; }
+:where(.cap-side):where(.set-bar, .set-card) #caption { width: max-content; max-width: 38%; padding: .75em .95em .85em; font-size: calc(var(--u) * 4 * var(--words)); }
+:where(.cap-side.set) #caption .n { padding: 0; border: 0; }
+:where(.cap-side) #caption .typed { margin-inline: 0; }

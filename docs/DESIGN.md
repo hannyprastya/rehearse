@@ -752,7 +752,7 @@ steps:
 | `theme`, `accent` | `light` or `dark`; a colour such as `#4f46e5` | the style's |
 | `background` | a colour (`"#101426"`), or a picture in the workspace | the style's |
 | `font` | a font family | the system's |
-| `captions` | `bottom`, `top`, `side`, `none`, `auto` | `auto`: beside a phone, else below |
+| `captions` | where the words are: `bottom`, `top`, `side`, `none`, `auto`; or a map, to say how they are set too (below) | `auto`: beside a phone, else below |
 | `frame` | `phone`, `browser`, `window`, `none`, `auto` | `auto`: a phone for a tall screen, a browser window otherwise |
 | `pointer` | `finger`, `cursor`, `none`, `auto` | `auto`: a finger on a tall screen |
 | `size`, `fps` | `1080p`, `720p`, `1440p`, `square`, `vertical`; `30` or `60` | `1080p`, `30` |
@@ -761,6 +761,26 @@ steps:
 | `endCard`, `done` | `true` or `false`; its words, or words per language | an end card; "Done" in English, a tick alone in any other language |
 | `music` | `{ file: audio/bed.mp3, volume: 0.25 }`, or `false` | none |
 | `voice` | `{ provider: elevenlabs, voice: <its id> }`, or `false` | none |
+
+**Captions.** `captions: top` moves the words. A map says how they are set, and what it leaves out stays as it was, so a flow that moves its captions keeps the workspace's design:
+
+```yaml
+guide:
+  captions:
+    style: bar      # bar, title, lower or card
+    at: bottom      # bottom, top, side, none or auto
+    size: 1.2       # 0.6 to 1.6; 1 is the design's own
+    count: false    # the step's number, "4 / 8"
+```
+
+| `style` | Is |
+| --- | --- |
+| `bar` | white words on a dark bar, as films have: read over any background. The `guide` look's own |
+| `title` | larger words with no box, what is pressed drawn as a button |
+| `lower` | larger words to the left, under the app's edge, the button's name underlined |
+| `card` | a light card (dark in a dark theme), what is pressed drawn as a button in the `accent` |
+
+With no `style`, the `promo` look has large words of its own, without the number. Words too long for their room are set smaller, so none is cut off.
 
 **How one step is shown.** `show:` beside the step's verb:
 
@@ -775,6 +795,8 @@ steps:
     blur: [{ id: customerName }] # not to be read in its pictures
     speak: Now take the payment. # what the voice says in place of `say:`; false for nothing
 ```
+
+A callout goes to the side of its element (above, below, left or right) where it hides the least text of the app's, and never over the caption.
 
 `blur:` is for Markdown and HTML guides too: the elements are painted over in the picture itself, with a pattern that holds nothing of what was there. A blurred element's words are in none of the guide's own either: `${label}` and the words made for a step say what it is ("Tap **the button**."), and what is typed in it is dots. One that matches nothing fails the step, so a renamed element doesn't show what was hidden; where the step is `optional`, its words go in without the picture. `guide: { blur: […] }` hides them on every screen, and the run warns when one was never found.
 
@@ -821,6 +843,7 @@ guide:
 | `--tilt`, `--float` | degrees the device leans, seen whole; degrees it drifts | `0`, `9` and `.7` |
 | `--screens` | how a new screen comes in: `fade`, `push` or `zoom` | `fade`, `push` |
 | `--words-in` | how a caption does: `rise`, or `words`, one by one | `rise`, `words` |
+| `--captions` | how its words are set, when the YAML doesn't say: `bar`, `title`, `lower`, `card`, or `own`, for a style that sets them itself | `bar`, `own` |
 | `--room` | the caption's share of the height, above or below | `.2`, `.2` |
 
 The parts are `#backdrop`, `#device`, `#chrome`, `#screen`, `#glow`, `#ripple`, `#pointer`, `#callout`, `#title`, `#caption`, `#end` and `#progress`; the engine places them and sets their opacity and transform, and a style may do as it likes with the rest. `--u` is a hundredth of the video's shorter side, so one style fits every size. Nothing moves by a CSS animation or transition, since each frame is drawn on its own: what moves by itself is written with `--t`, the video's seconds, or `--s`, the step's (`rotate: calc(var(--t) * 4deg)`).

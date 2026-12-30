@@ -657,6 +657,11 @@ fn a_guides_look_and_what_makes_no_sense_in_one() {
     for (yaml, says) in [
         ("fps: 24", "`fps` is 30 or 60"),
         ("captions: left", "`captions: left` is one of auto, bottom"),
+        ("captions: { at: left }", "`captions: left` is one of auto, bottom"),
+        ("captions: { style: pop }", "`captions: { style: pop }` is one of bar, title, lower, card"),
+        ("captions: { size: 3 }", "is 0.6 to 1.6"),
+        ("captions: { colour: red }", "unknown field `colour`"),
+        ("captions: [top]", "`captions` is a place (auto, bottom, top, side, none) or a map"),
         ("size: 4k", "1440p"),
         ("background: '#123'", "is a colour such as"),
         ("style: ../elsewhere", "a folder inside the workspace"),
@@ -669,6 +674,19 @@ fn a_guides_look_and_what_makes_no_sense_in_one() {
     }
     // The workspace's is looked at as a flow's is.
     assert!(rehearse_flow::Workspace::from_yaml("guide: { fps: 24 }").unwrap_err().to_string().contains("30 or 60"));
+}
+
+#[test]
+fn a_flow_that_moves_its_captions_keeps_how_the_workspace_sets_them() {
+    let theirs = guide("captions: { style: title, size: 1.2, at: side }").unwrap().look();
+    let ours = guide("captions: top").unwrap().look().over(&theirs).captions.unwrap();
+    assert_eq!(
+        (ours.at.as_deref(), ours.style.as_deref(), ours.size, ours.count),
+        (Some("top"), Some("title"), Some(1.2), None)
+    );
+    let ours = guide("captions: { style: card, count: false }").unwrap().look().over(&theirs).captions.unwrap();
+    assert_eq!((ours.at.as_deref(), ours.style.as_deref(), ours.count), (Some("side"), Some("card"), Some(false)));
+    assert_eq!(guide("{}").unwrap().look().over(&theirs).captions, theirs.captions);
 }
 
 fn shown(show: &str) -> Result<rehearse_flow::Show, String> {

@@ -3,6 +3,7 @@
 //! This crate reads YAML and checks it. It does no other I/O: reading the
 //! files a flow names, running it and resolving `${…}` belong to the core.
 
+mod captions;
 mod environment;
 mod error;
 mod flow;
@@ -17,6 +18,7 @@ pub mod steps;
 mod values;
 mod workspace;
 
+pub use captions::Captions;
 pub use environment::{Chosen, Environment, TagFilter};
 pub use error::FlowError;
 pub use flow::{
