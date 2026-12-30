@@ -15,7 +15,7 @@ export interface Rect {
 export interface FittingStep {
   step: Step;
   /** The argument a person has yet to give. */
-  needs?: "to" | "as";
+  needs?: "to" | "file" | "as";
 }
 
 export interface ElementView {
