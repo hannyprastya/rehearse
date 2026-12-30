@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +31,9 @@ pub struct Shot {
     pub png: Vec<u8>,
     pub scale: f64,
 }
+
+/// A touch that opens a file chooser, by a driver that can't answer the chooser itself.
+pub type Opening<'a> = Pin<Box<dyn Future<Output = Result<(), DriverError>> + Send + 'a>>;
 
 /// What touches an app: one per connected app.
 ///
@@ -64,6 +68,11 @@ pub trait Driver: Send + Sync + fmt::Debug {
     /// Chooses files for the file field that a tap on this node opens a chooser for (`chooseFile`).
     /// Not one of the protocol's actions: the files are this machine's, which an app elsewhere can't read.
     async fn choose_files(&self, _node: NodeId, _files: &[PathBuf]) -> Result<(), DriverError> {
+        Err(DriverError::new(rehearse_protocol::ErrorCode::Unsupported, "this driver can't choose files"))
+    }
+    /// Gives files to the chooser that `opening` opens: an app's own driver taps what only it can see,
+    /// and this one, which sees the app from outside, holds the chooser back and answers it.
+    async fn answer_chooser(&self, _files: &[PathBuf], _opening: Opening<'_>) -> Result<(), DriverError> {
         Err(DriverError::new(rehearse_protocol::ErrorCode::Unsupported, "this driver can't choose files"))
     }
     /// What the driver says without being asked: tree changes, logs, errors.

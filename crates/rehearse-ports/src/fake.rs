@@ -396,7 +396,7 @@ pub struct FakeDriver {
     actions: Mutex<Vec<Action>>,
     faults: Mutex<Faults>,
     connected: AtomicBool,
-    /// The files each `choose_files` was given.
+    /// The files each `choose_files` and `answer_chooser` was given.
     chosen: Mutex<Vec<Vec<std::path::PathBuf>>>,
     /// The device's clipboard, as `setClipboard` left it.
     clipboard: Mutex<Option<String>>,
@@ -549,6 +549,17 @@ impl Driver for FakeDriver {
         files: &[std::path::PathBuf],
     ) -> Result<(), DriverError> {
         self.check().await?;
+        lock(&self.chosen).push(files.to_vec());
+        Ok(())
+    }
+
+    async fn answer_chooser(
+        &self,
+        files: &[std::path::PathBuf],
+        opening: crate::Opening<'_>,
+    ) -> Result<(), DriverError> {
+        self.check().await?;
+        opening.await?;
         lock(&self.chosen).push(files.to_vec());
         Ok(())
     }

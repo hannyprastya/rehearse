@@ -216,6 +216,7 @@ pub trait Driver: Send + Sync + Debug {
     async fn set_network(&self, online: bool) -> Result<(), DriverError>;
     async fn ping(&self) -> Result<(), DriverError>;
     async fn choose_files(&self, node: NodeId, files: &[PathBuf]) -> Result<(), DriverError>;   // the browser's only
+    async fn answer_chooser(&self, files: &[PathBuf], opening: Opening<'_>) -> Result<(), DriverError>;   // the same, another driver's tap opening it
     fn events(&self) -> broadcast::Receiver<DriverEvent>;        // changed, log, error, lifecycle
     fn is_connected(&self) -> bool;
 }

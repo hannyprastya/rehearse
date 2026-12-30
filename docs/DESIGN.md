@@ -207,7 +207,7 @@ A page built without Flutter (React, plain HTML, anything a browser shows) runs 
 - **Offline.** `network: offline` is the browser's own network emulation: every request of the page fails, WebSockets included.
 - **Logs.** What the page writes to its console is the app's log, and an uncaught error its error.
 - **Choosing.** A tap on a list's option chooses it, as a person picking it would: the list draws its options itself (outside the page, and not at all in a headless browser), so no click could reach one; the page hears `input` and `change`.
-- **Files.** `chooseFile` taps the element its selector names and, in place of the chooser that opens, gives the field its files; the page hears `input` and `change`, as when a person picks them. So it takes the field itself, or the button or label in front of one that isn't drawn, in any frame. A file is named from the workspace's folder and stays inside it. A tap that opens no chooser fails the step after 3 s; so do several files for a field without `multiple`. The field's value is its files' names. `setText` on a file field fails, naming `chooseFile`.
+- **Files.** `chooseFile` taps the element its selector names and, in place of the chooser that opens, gives the field its files; the page hears `input` and `change`, as when a person picks them. So it takes the field itself, or the button or label in front of one that isn't drawn, in any frame. A file is named from the workspace's folder and stays inside it. A tap that opens no chooser fails the step after 3 s; so do several files for a field without `multiple`. The field's value is its files' names. `setText` on a file field fails, naming `chooseFile`. A Flutter app on the web, with its own driver, takes it too, by the button that opens the chooser through a plugin (`file_selector`, `file_picker`, `image_picker`): the app's driver taps the button, and the browser's outside driver holds the chooser back and gives its field the files, whether or not that field is on the page. A browser opens a chooser only for a person's act, and doesn't see a tap made inside the app, so it is told of one first.
 - **The clipboard.** `clipboard:` and `paste:` use the page's own clipboard, which its profile lets it read and write: in a headless browser that is the browser's, not the machine's. `paste:` is the browser's own Ctrl+V, so the page hears its `paste` event and the focused field takes the text.
 - **Words to keys.** `t:` works as for any app, from the files `texts:` names in the app's block: JSON files as i18next and its kind keep them, one per language (`en.json`), nested keys joined with dots; the language is the one the browser reports.
 
@@ -337,7 +337,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `swipe` | By `direction`, or from `start` to `end`, or from an element (`from:`) in a direction; `duration:` says how long it takes |
 | `scroll` | Once in a `direction`, or `until:` a selector shows |
 | `setText` | Replaces a field's text: `{ id: pin, to: "1234" }` |
-| `chooseFile` | Files of the workspace chosen for a web page's file field: `{ id: upload, file: fixtures/import.xlsx }`, or a list for a field that takes several. The selector names the field, or the button or label a person taps to choose (the web, with `driver: outside`) |
+| `chooseFile` | Files of the workspace chosen for a web page's file field: `{ id: upload, file: fixtures/import.xlsx }`, or a list for a field that takes several. The selector names the field, or the button or label a person taps to choose; in a Flutter app, its button (the web) |
 | `type`, `erase` | Types into the field that has the focus; removes characters from it. While no field has it, the step waits for one, as `paste` does |
 | `key` | A key or a shortcut inside the app: `enter`, `tab`, `escape`, `ctrl+s` |
 | `see`, `notSee` | Passes when a selector matches, or stops matching, within the timeout |
@@ -701,7 +701,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | Step | Carried out by | Through |
 | --- | --- | --- |
 | `tap`, `doubleTap`, `longPress`, `swipe`, `scroll`, `setText`, `type`, `erase`, `key` | The app's driver | `settle`, `tree`, then `act` |
-| `chooseFile` | The browser's outside driver | `choose_files`: its own call, not one of the protocol's, since the files are this machine's |
+| `chooseFile` | The browser's outside driver; for a Flutter app on the web, the app's own driver taps and the browser's gives the files | `choose_files`, and `answer_chooser` for another driver's tap: calls of its own, not the protocol's, since the files are this machine's |
 | `see`, `notSee` | The app's driver, the runner keeping time | `settle`, then `tree` after each `changed` |
 | `read` | The app's driver | `tree`: an element's value when it has one, else its label |
 | `screenshot` | The app's driver, or the outside driver | `screenshot` |
