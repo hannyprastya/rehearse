@@ -107,6 +107,8 @@ export function useStudio(client: StudioClient) {
   const [sameSetup, setSameSetup] = useState<boolean | null>(null);
   const [results, setResults] = useState<Record<number, StepResult>>({});
   const [lastRun, setLastRun] = useState<RunOutcome | null>(null);
+  /** How many steps the run going on takes, when it is a run from the start. */
+  const [runTotal, setRunTotal] = useState<number | null>(null);
 
   /** The steps chosen in the list, from one to another: a new one goes after them. */
   const [chosen, setChosen] = useState<{ from: number; to: number } | null>(null);
@@ -787,6 +789,7 @@ export function useStudio(client: StudioClient) {
       const began = performance.now();
       const total = last + 1;
       const fullFlow = total >= stepsOf(now.current.yaml).length;
+      setRunTotal(total);
       try {
         if (!(await start(true))) {
           const ms = Math.round(performance.now() - began);
@@ -829,6 +832,7 @@ export function useStudio(client: StudioClient) {
           );
         }
       } finally {
+        setRunTotal(null);
         setStoppingRun(false);
         setBusy(false);
       }
@@ -939,6 +943,7 @@ export function useStudio(client: StudioClient) {
     sameSetup,
     results,
     lastRun,
+    runTotal,
     dismissLastRun: () => setLastRun(null),
     environments: info?.environments ?? { all: [], chosen: null },
     plans: info?.plans ?? [],

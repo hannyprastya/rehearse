@@ -6,10 +6,13 @@ import { AiPanel } from "./AiPanel";
 import { describe } from "./describe";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { Glide } from "./ui/glide";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 interface Props {
   studio: Studio;
+  /** The element the running step is for. */
+  aimed: string | null;
   hovered: string | null;
   selected: string | null;
   onHover: (ref: string | null) => void;
@@ -17,7 +20,7 @@ interface Props {
   onCollapse?: () => void;
 }
 
-export function Workbench({ studio, hovered, selected, onHover, onSelect, onCollapse }: Props) {
+export function Workbench({ studio, aimed, hovered, selected, onHover, onSelect, onCollapse }: Props) {
   const { screen, log, vars } = studio;
   const logs = useRef<HTMLDivElement | null>(null);
   // Follows the log's end, unless it was scrolled back to read.
@@ -52,13 +55,15 @@ export function Workbench({ studio, hovered, selected, onHover, onSelect, onColl
         </div>
 
         <TabsContent value="tree">
-          <div className="min-h-0 flex-1 overflow-auto p-2 font-mono text-xs">
+          <div className="relative min-h-0 flex-1 overflow-auto p-2 font-mono text-xs">
+            <Glide to="[data-on=true]" className="rounded-md bg-indigo-500/15 ring-1 ring-indigo-500/35" />
             {!screen && <div className="p-2 font-sans text-xs text-muted-foreground">No screen to read yet.</div>}
             {screen?.elements.map((el) => (
               <div
                 key={el.ref}
+                data-on={aimed === el.ref}
                 className={cn(
-                  "cursor-pointer truncate rounded-md py-1 pr-2",
+                  "relative cursor-pointer truncate rounded-md py-1 pr-2",
                   hovered === el.ref && "bg-accent",
                   selected === el.ref && "bg-primary text-primary-foreground",
                 )}

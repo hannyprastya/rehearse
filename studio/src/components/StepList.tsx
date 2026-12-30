@@ -4,8 +4,9 @@ import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { ShareSteps } from "./Dialogs";
 import { StepForm } from "./StepForm";
-import { Spinner } from "./ui/activity";
 import { Button } from "./ui/button";
+import { Glide } from "./ui/glide";
+import { Mark } from "./ui/mark";
 
 /** Split a step's first line into its verb (e.g. `tap`) and its rest for cleaner scanning. */
 function splitStep(text: string): { verb: string | null; rest: string } {
@@ -79,7 +80,8 @@ export function StepList({ studio }: { studio: Studio }) {
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+      <div className="relative min-h-0 flex-1 overflow-y-auto p-1.5">
+        <Glide to="[data-on=true]" className="rounded-md bg-indigo-500/12 ring-1 ring-indigo-500/35" />
         {steps.length === 0 && (
           <div className="px-1.5 py-1 text-xs text-muted-foreground">Click an element on the screen to add the first step.</div>
         )}
@@ -93,6 +95,7 @@ export function StepList({ studio }: { studio: Studio }) {
               <div
                 role="option"
                 aria-selected={isChosen}
+                data-on={isRunning}
                 draggable
                 onDragStart={(e) => {
                   setDragged(s.index);
@@ -116,28 +119,17 @@ export function StepList({ studio }: { studio: Studio }) {
                   setEditing(s.index);
                 }}
                 className={cn(
-                  "group cursor-pointer select-none rounded-md px-1.5 py-1 hover:bg-accent",
-                  isChosen && "bg-accent ring-1 ring-ring/50",
-                  isRunning && "bg-indigo-500/12 ring-1 ring-indigo-500/35 hover:bg-indigo-500/15",
+                  "group relative cursor-pointer select-none rounded-md px-1.5 py-1 transition-colors",
+                  !isRunning && "hover:bg-accent",
+                  isChosen && !isRunning && "bg-accent ring-1 ring-ring/50",
+                  r?.status === "failed" && "step-failed",
                   over === s.index && dragged !== null && dragged !== s.index && "ring-2 ring-indigo-500",
                 )}
               >
                 <div className="flex items-center justify-between gap-2 font-mono text-xs">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <GripVertical className="h-3.5 w-3.5 shrink-0 cursor-grab text-muted-foreground/50 group-hover:text-muted-foreground" />
-                    {isRunning ? (
-                      <Spinner className="h-3 w-3 text-indigo-500" />
-                    ) : (
-                      <span
-                        title={r?.status ?? "not run"}
-                        className={cn(
-                          "h-2 w-2 shrink-0 rounded-full bg-muted-foreground/35",
-                          r?.status === "passed" && "bg-emerald-500",
-                          r?.status === "failed" && "bg-rose-500",
-                          r?.status === "warned" && "bg-amber-500",
-                        )}
-                      />
-                    )}
+                    <Mark status={r?.status} />
                     <span className="w-5 shrink-0 text-right text-muted-foreground">{s.index + 1}</span>
                     {verb && (
                       <span className="shrink-0 rounded bg-blue-500/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
@@ -168,7 +160,7 @@ export function StepList({ studio }: { studio: Studio }) {
                   </div>
                 </div>
                 {r?.failure && (
-                  <div className="mb-1 ml-12 whitespace-pre-wrap break-words text-xs text-rose-600 dark:text-rose-400">
+                  <div className="enter-strip mb-1 ml-12 whitespace-pre-wrap break-words text-xs text-rose-600 dark:text-rose-400">
                     {r.failure.message}
                     {r.failure.nearest?.map((n) => (
                       <div key={n} className="font-mono text-muted-foreground">
