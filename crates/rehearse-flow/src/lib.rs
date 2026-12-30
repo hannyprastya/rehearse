@@ -10,6 +10,7 @@ mod place;
 mod plan;
 pub mod schema;
 mod selector;
+mod show;
 mod step;
 pub mod steps;
 mod values;
@@ -23,6 +24,7 @@ pub use flow::{
 };
 pub use plan::Plan;
 pub use selector::{Selector, TextMatch};
+pub use show::{Show, Speak};
 pub use step::{Condition, Say, Step, StepKind};
 pub use values::{Dur, Text, expression_end, replace_expressions};
 pub use workspace::{AiSpec, Key, Screenshots, Timeouts, Workspace};

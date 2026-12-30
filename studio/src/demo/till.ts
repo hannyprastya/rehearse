@@ -543,7 +543,7 @@ export class MockStudioSession {
       const m = line.match(/^\s*-\s+([a-zA-Z0-9_]+)\s*:/);
       if (m) {
         const key = m[1];
-        if (!knownVerbs.has(key) && !["on", "timeout", "when", "label", "optional", "say"].includes(key)) {
+        if (!knownVerbs.has(key) && !["on", "timeout", "settle", "when", "label", "optional", "say", "show"].includes(key)) {
           diags.push({
             line: idx + 1,
             severity: "error",

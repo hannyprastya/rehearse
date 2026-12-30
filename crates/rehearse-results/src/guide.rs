@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rehearse_ports::events::{ArtifactKind, FlowStatus, GuideLook};
+use rehearse_ports::events::{ArtifactKind, FlowStatus, GuideLook, GuideShow};
 use rehearse_ports::{Event, Sink};
 use rehearse_protocol::Rect;
 
@@ -45,6 +45,7 @@ struct Page {
     rect: Option<Rect>,
     verb: String,
     typed: Option<String>,
+    show: GuideShow,
     after: Option<String>,
     new_screen: bool,
     area: Option<Rect>,
@@ -147,6 +148,11 @@ impl GuideSink {
                 typed: page.typed.as_ref().map(|t| if t.contains("***") { "••••".into() } else { t.clone() }),
                 new_screen: page.new_screen,
                 area: page.area,
+                zoom: page.show.zoom,
+                hold: page.show.hold,
+                callout: page.show.callout.as_deref().map(inline),
+                dim: page.show.dim,
+                speak: page.show.speak.as_deref().map(|s| plain(&inline(s))),
                 ..Scene::default()
             });
         }
@@ -264,7 +270,7 @@ impl Sink for GuideSink {
             Event::Artifact { artifact, .. } if artifact.kind == ArtifactKind::Guide => {
                 self.pictures.insert(artifact.path.clone(), artifact.bytes.clone());
             }
-            Event::GuideStep { flow, step, app, words, picture, note, rect, verb, typed } => {
+            Event::GuideStep { flow, step, app, words, picture, note, rect, verb, typed, show } => {
                 if let Some(d) = self.drafts.get_mut(flow) {
                     d.steps.push(Page {
                         step: step.clone(),
@@ -275,6 +281,7 @@ impl Sink for GuideSink {
                         rect: *rect,
                         verb: verb.clone(),
                         typed: typed.clone(),
+                        show: show.clone(),
                         after: None,
                         new_screen: false,
                         area: None,
@@ -329,6 +336,7 @@ mod tests {
             rect: None,
             verb: "tap".into(),
             typed: None,
+            show: GuideShow::default(),
         };
         vec![
             Event::FlowStarted {
@@ -451,6 +459,13 @@ mod tests {
                 rect: Some(rehearse_protocol::Rect { x: 40.0, y: 300.0, width: 1000.0, height: 120.0 }),
                 verb: "setText".into(),
                 typed: Some("***".into()),
+                show: GuideShow {
+                    zoom: Some(2.0),
+                    hold: Some(1.5),
+                    callout: Some("The **4** digits <b>".into()),
+                    dim: true,
+                    speak: Some("Now, **enter** it.".into()),
+                },
             },
             shot("r/guide/01-after.png"),
             Event::GuideAfter {
@@ -473,6 +488,9 @@ mod tests {
         assert_eq!(step["start"].as_f64(), Some(0.0), "no title card");
         assert_eq!(step["typed"], "••••", "a secret types as dots");
         assert_eq!(step["after"], "01-after.png");
+        assert_eq!((&step["zoom"], &step["hold"], &step["dim"]), (&2.0.into(), &1.5.into(), &true.into()));
+        assert_eq!(step["callout"], "The <strong>4</strong> digits &lt;b&gt;");
+        assert_eq!(step["speak"], "Now, enter it.", "words alone for a voice");
         assert_eq!(step["taps"], true);
         assert_eq!(step["size"], serde_json::json!([1080, 2400]));
         assert!(board["total"].as_f64().unwrap() > step["dur"].as_f64().unwrap(), "the end card after it");

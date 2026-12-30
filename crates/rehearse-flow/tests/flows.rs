@@ -671,6 +671,65 @@ fn a_guides_look_and_what_makes_no_sense_in_one() {
     assert!(rehearse_flow::Workspace::from_yaml("guide: { fps: 24 }").unwrap_err().to_string().contains("30 or 60"));
 }
 
+fn shown(show: &str) -> Result<rehearse_flow::Show, String> {
+    let yaml = format!(
+        "name: X\napp: {{ windows: app.exe }}\nsteps:\n  - tap: {{ id: pay }}\n    say: Tap it.\n    show: {show}\n"
+    );
+    Flow::from_yaml(&yaml).map_err(|e| e.to_string()).map(|f| f.steps[0].show.clone().unwrap())
+}
+
+#[test]
+fn how_a_guide_shows_a_step_and_what_makes_no_sense_there() {
+    let s = shown(
+        "{ zoom: 2.5, hold: 2s, callout: { en: Takes card, de: Nimmt Karten }, dim: true, blur: [{ id: total }], speak: Now pay. }",
+    )
+    .unwrap();
+    assert_eq!((s.zoom, s.hold, s.dim), (Some(2.5), Some(rehearse_flow::Dur(std::time::Duration::from_secs(2))), true));
+    assert!(matches!(&s.callout, Some(rehearse_flow::Say::PerLanguage(by)) if by["de"] == "Nimmt Karten"));
+    assert_eq!(s.blur[0].describe(), "id=total");
+    assert_eq!(s.speak, Some(rehearse_flow::Speak::Words(rehearse_flow::Say::Words("Now pay.".into()))));
+    // `false`: no closer than the whole screen, and nothing spoken.
+    let s = shown("{ zoom: false, speak: false }").unwrap();
+    assert_eq!((s.zoom, s.speak), (Some(1.0), Some(rehearse_flow::Speak::Nothing)));
+    for (yaml, says) in [
+        ("{ zoom: 4 }", "`zoom` is 1 to 3, or false"),
+        ("{ zoom: true }", "`zoom` is 1 to 3, or false"),
+        ("{ speak: true }", "`speak` is words, or false for silence"),
+        ("{ hold: 2 }", "needs a unit"),
+        ("{ hold: 5m }", "`hold` is at most 60s"),
+        ("{ blur: { id: total } }", "`blur` is a list of selectors: [{ id: total }]"),
+        ("{ blur: [{}] }", "`blur` has an empty selector"),
+        ("{ blur: [{ text: \"/(/\" }] }", "is not a regular expression"),
+        ("{ blurr: [] }", "`show` has no `blurr`: it has zoom, hold"),
+        ("{}", "`show` is empty"),
+        ("big", "`show` is a map of zoom, hold"),
+    ] {
+        let e = shown(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+}
+
+#[test]
+fn a_step_writes_its_show_as_it_was_given() {
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: pay }\n    say: Tap it.\n    show: { zoom: false, hold: 1500ms, dim: true, blur: [{ id: total }], speak: false }\n";
+    let step = Flow::from_yaml(yaml).unwrap().steps.remove(0);
+    let back = serde_yaml_ng::to_string(&step).unwrap();
+    assert_eq!(serde_yaml_ng::from_str::<rehearse_flow::Step>(&back).unwrap(), step, "{back}");
+    assert!(back.contains("speak: false") && back.contains("zoom: false") && !back.contains("callout"), "{back}");
+}
+
+#[test]
+fn a_guides_blur_is_the_workspaces_and_the_flows_together() {
+    let g = guide("{ blur: [{ id: customerName }] }").unwrap();
+    assert_eq!(g.blur[0].describe(), "id=customerName");
+    for (yaml, says) in
+        [("{ blur: [{}] }", "`blur` has an empty selector"), ("{ blur: [{ ref: e1 }] }", "`ref` is for a session")]
+    {
+        assert!(guide(yaml).unwrap_err().contains(says), "{yaml}: {}", guide(yaml).unwrap_err());
+    }
+    assert!(rehearse_flow::Workspace::from_yaml("guide: { blur: [{}] }").is_err(), "checked in a workspace too");
+}
+
 #[test]
 fn a_flows_look_goes_over_the_workspaces_and_names_its_files_whole() {
     let flow = guide("{ style: promo, background: '#101426', endCard: true }").unwrap().look();

@@ -105,10 +105,28 @@ pub struct Scene {
     pub new_screen: bool,
     #[serde(default)]
     pub area: Option<Rect>,
+    /// How close it looks at `rect`, 1 (the whole screen) to 3; as the style does by itself when none.
+    #[serde(default)]
+    pub zoom: Option<f64>,
+    /// How long the screen after stays; a second or less when none.
+    #[serde(default)]
+    pub hold: Option<f64>,
+    /// HTML, beside `rect`.
+    #[serde(default)]
+    pub callout: Option<String>,
+    /// All but `rect` darkened.
+    #[serde(default)]
+    pub dim: bool,
+    /// What a voice says in place of `text`; nothing, when empty.
+    #[serde(default)]
+    pub speak: Option<String>,
     #[serde(default)]
     pub start: f64,
     #[serde(default)]
     pub dur: f64,
+    /// When what it touches is pointed out: outlined, with its callout.
+    #[serde(default)]
+    pub focus: f64,
     /// When the step acts.
     #[serde(default)]
     pub act: f64,
@@ -247,6 +265,12 @@ impl Scene {
         let read = 0.6 + self.text.chars().count() as f64 * 0.04;
         let arrive = if self.rect.is_some() { ARRIVE } else { 0.4 };
         self.act = (read * 0.6).min(2.2).max(arrive);
+        self.focus = (self.act - 0.45).max(0.0);
+        if let Some(callout) = &self.callout {
+            // The step's words, then the callout's, then it acts.
+            self.focus = self.act;
+            self.act += 0.6 + plain(callout).chars().count() as f64 * 0.04;
+        }
         let mut then = self.act + PRESS;
         self.typing = self.typed.as_ref().map(|t| {
             let long = (t.chars().count() as f64 * 0.055).clamp(0.4, 1.7);
@@ -257,16 +281,18 @@ impl Scene {
         }
         self.change = self.after.as_ref().map(|_| then);
         let shown = if self.after.is_some() { then + CHANGE } else { then };
-        self.dur = (shown + SEE).max(read + 0.3);
+        self.dur = (shown + self.hold.unwrap_or(SEE)).max(read + 0.3);
         if let Some(pace) = pace {
             // Shorter than its parts need: all of them quicker, the last still seen.
             let quick = ((pace - 0.4).max(0.3) / shown).min(1.0);
             self.act *= quick;
+            self.focus *= quick;
             self.typing = self.typing.map(|(a, b)| (a * quick, b * quick));
             self.change = self.change.map(|c| c * quick);
-            self.dur = pace;
+            // Its own `hold` is asked for: it holds beside any pace.
+            self.dur = pace.max(shown * quick + self.hold.unwrap_or_default());
         }
-        (self.act, self.dur) = (ms(self.act), ms(self.dur));
+        (self.focus, self.act, self.dur) = (ms(self.focus), ms(self.act), ms(self.dur));
         self.typing = self.typing.map(|(a, b)| (ms(a), ms(b)));
         self.change = self.change.map(ms);
     }
@@ -325,7 +351,8 @@ pub(crate) fn esc(s: &str) -> String {
 /// The little Markdown a step's words use: `**bold**`.
 pub(crate) fn inline(s: &str) -> String {
     let mut out = String::new();
-    let e = esc(s);
+    // A secret's mask is no Markdown: dots, as a person would see it.
+    let e = esc(s).replace("***", "•••");
     let mut rest = e.as_str();
     let mut bold = false;
     while let Some(i) = rest.find("**") {
@@ -407,6 +434,30 @@ mod tests {
         let s = &b.steps[0];
         let (from, to) = s.typing.unwrap();
         assert!(s.act < from && from < to && to < s.change.unwrap() && s.change.unwrap() + CHANGE < s.dur);
+    }
+
+    #[test]
+    fn a_callout_is_read_before_the_step_acts_and_a_hold_keeps_the_screen_after() {
+        let b = board(
+            vec![
+                scene("Tap **Pay**."),
+                Scene { callout: Some(inline("Takes **card** or cash")), ..scene("Tap **Pay**.") },
+                Scene { hold: Some(4.0), ..scene("Tap **Pay**.") },
+            ],
+            serde_json::json!({}),
+        );
+        let [plain, callout, held] = &b.steps[..] else { panic!() };
+        assert!(plain.focus < plain.act && plain.focus > 0.0);
+        assert!(callout.act - callout.focus > 1.2, "19 letters: {} to {}", callout.focus, callout.act);
+        assert!(callout.focus >= plain.focus, "once the pointer is there");
+        assert_eq!(ms(held.dur - held.change.unwrap()), ms(CHANGE + 4.0));
+        let b = board(vec![Scene { hold: Some(4.0), ..scene("Tap it.") }], serde_json::json!({ "pace": 2.0 }));
+        assert!(b.steps[0].dur > 5.0, "asked for on the step, whatever the pace: {}", b.steps[0].dur);
+    }
+
+    #[test]
+    fn a_secrets_mask_is_not_taken_for_bold() {
+        assert_eq!(inline("Enter ***, then **Pay**."), "Enter •••, then <strong>Pay</strong>.");
     }
 
     #[test]

@@ -69,7 +69,7 @@ export function demoClient(): StudioClient {
     words: async () => ({
       verbs: SCHEMA_COMPLETION.verbs,
       selectorKeys: SCHEMA_COMPLETION.selectorKeys.map((k) => k.name),
-      modifiers: ["on", "timeout", "when", "label", "optional"],
+      modifiers: ["on", "timeout", "settle", "when", "label", "optional", "say", "show"],
     }),
     screen: async (app, seen) => {
       const s = view(till.getScreen(app));

@@ -112,6 +112,26 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+/// How a video shows a guide's step: its `show:`, words made and times in seconds.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GuideShow {
+    /// How close, 1 (the whole screen) to 3; as the style does by itself when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    /// How long the screen after it stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<f64>,
+    /// Markdown, beside the element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callout: Option<String>,
+    /// All but the element darkened.
+    pub dim: bool,
+    /// What a voice says instead of the step's words; nothing, when empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speak: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
@@ -182,6 +202,9 @@ pub enum Event {
         /// What the step types, for a video to type it out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         typed: Option<String>,
+        /// How a video shows it, as its `show:` says.
+        #[serde(default)]
+        show: GuideShow,
     },
     /// For a video guide: the screen once a guide's step has acted.
     GuideAfter {

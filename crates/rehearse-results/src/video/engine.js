@@ -341,10 +341,10 @@
     }
 
     // The pointer keeps its place between steps; a finger is lifted.
-    const pressed = s.act;
+    const pressed = s.act, focus = s.focus;
     const at = s.point || last_(i);
     if (at) {
-      const lands = pressed - .08, leaves = Math.max(.1, lands - .68);
+      const lands = s.callout ? s.focus : pressed - .08, leaves = Math.max(.1, lands - .68);
       const g = s.point ? smooth(span(p, leaves, lands)) : 1, from = s.from || at;
       const [vx, vy] = [at[0] - from[0], at[1] - from[1]], arc = Math.sin(Math.PI * g) * .08;
       const on = seen({ x: from[0] + vx * g - vy * arc, y: from[1] + vy * g + vx * arc, w: 0, h: 0 }, v);
@@ -363,7 +363,7 @@
 
     // The element, outlined from when the pointer nears it until the screen changes.
     const until = s.change == null ? s.dur - .3 : s.change;
-    const lit = smooth(span(p, pressed - .6, pressed - .25)) * (1 - smooth(span(p, until, until + .25)));
+    const lit = smooth(span(p, focus - .15, focus + .2)) * (1 - smooth(span(p, until, until + .25)));
     const pad = Math.min(U * .9, 10) * k, beat = 1 + .5 * Math.sin(Math.PI * span(p, pressed, pressed + .35));
     const b = seen(s.box, v), point = seen({ x: s.point[0], y: s.point[1], w: 0, h: 0 }, v);
     Object.assign(glow.style, { left: b.x - pad * beat + 'px', top: b.y - pad * beat + 'px', width: b.w + 2 * pad * beat + 'px',
@@ -389,9 +389,9 @@
       const middle = point.x * v.Z + v.X, left = clamp(middle - cw / 2, U * 2, W - cw - U * 2);
       const tip = clamp(middle - left, U * 3, cw - U * 3);
       callout.style.setProperty('--tip', tip + 'px');
-      const pop = span(p, pressed - .5, pressed - .1), sized = SPRING > 0 ? bounce(pop, SPRING * 2) : .92 + .08 * out(pop);
+      const pop = span(p, focus - .05, focus + .35), sized = SPRING > 0 ? bounce(pop, SPRING * 2) : .92 + .08 * out(pop);
       Object.assign(callout.style, { left: point.x - tip * k + 'px', top: (above ? b.y - (ch + gap) * k : b.y + b.h + gap * k) + 'px',
-        transformOrigin: '0 0', opacity: span(p, pressed - .5, pressed - .35) * (1 - smooth(span(p, until + .1, until + .35))) });
+        transformOrigin: '0 0', opacity: span(p, focus - .05, focus + .1) * (1 - smooth(span(p, until + .1, until + .35))) });
       const [ox, oy] = [tip, above ? ch : 0];
       callout.style.transform = `translate(${ox * k * (1 - sized)}px, ${oy * k * (1 - sized)}px) scale(${k * Math.max(sized, .001)})`;
     }

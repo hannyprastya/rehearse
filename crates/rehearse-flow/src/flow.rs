@@ -801,6 +801,9 @@ macro_rules! look {
             /// Markdown before the first step.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub intro: Option<String>,
+            /// What none of its pictures shows, on any screen. A flow's and the workspace's both hold.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub blur: Vec<crate::Selector>,
             $($(#[$doc])* #[serde(default, skip_serializing_if = "Option::is_none")] pub $name: Option<$of>,)*
         }
 
@@ -893,7 +896,7 @@ impl GuideSpec {
         if self.pace.is_some_and(|p| !(1.0..=30.0).contains(&p)) {
             return Err("guide: `pace` is seconds a step, 1 to 30".into());
         }
-        Ok(())
+        crate::show::check_blur(&self.blur).map_err(|e| format!("guide: {e}"))
     }
 }
 

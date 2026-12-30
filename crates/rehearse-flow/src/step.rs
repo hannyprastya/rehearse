@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap}
 use serde_yaml_ng::{Mapping, Value};
 
 use crate::steps::*;
-use crate::{Dur, Selector, Text};
+use crate::{Dur, Selector, Show, Text};
 
 /// Declares every step verb once. From this list come the `StepKind` type
 /// the rest of the code matches on, the parser, and the list of verbs that
@@ -235,14 +235,27 @@ pub struct Step {
     pub optional: bool,
     /// What a guide says for the step (`rehearse guide`): a step without it is left out.
     pub say: Option<Say>,
+    /// How the guide shows it.
+    pub show: Option<Show>,
 }
 
 impl Step {
     /// The keys that may sit beside a step's verb.
-    pub const MODIFIERS: &'static [&'static str] = &["on", "timeout", "settle", "when", "label", "optional", "say"];
+    pub const MODIFIERS: &'static [&'static str] =
+        &["on", "timeout", "settle", "when", "label", "optional", "say", "show"];
 
     pub fn new(kind: StepKind) -> Self {
-        Step { kind, on: None, timeout: None, settle: None, when: None, label: None, optional: false, say: None }
+        Step {
+            kind,
+            on: None,
+            timeout: None,
+            settle: None,
+            when: None,
+            label: None,
+            optional: false,
+            say: None,
+            show: None,
+        }
     }
 
     pub(crate) fn from_mapping(map: Mapping) -> Result<Self, String> {
@@ -254,6 +267,7 @@ impl Step {
         let mut label = None;
         let mut optional = false;
         let mut say = None;
+        let mut show = None;
         for (k, v) in map {
             let Value::String(key) = k else { return Err("a step's keys are words".into()) };
             match key.as_str() {
@@ -262,7 +276,8 @@ impl Step {
                 "settle" => settle = Some(dur(v, "settle")?),
                 "when" => when = Some(Condition::from_value(v)?),
                 "label" => label = Some(string(v, "label")?),
-                "say" => say = Some(Say::from_value(v)?),
+                "say" => say = Some(Say::of("say", v)?),
+                "show" => show = Some(Show::from_value(v)?),
                 "optional" => {
                     optional = match v {
                         Value::Bool(b) => b,
@@ -290,7 +305,7 @@ impl Step {
         };
         let kind = StepKind::parse(&verb, args)
             .map_err(|e| if e.starts_with('`') && e.contains("is not a step") { e } else { format!("{verb}: {e}") })?;
-        Ok(Step { kind, on: step_on, timeout, settle, when, label, optional, say })
+        Ok(Step { kind, on: step_on, timeout, settle, when, label, optional, say, show })
     }
 
     /// The step as a flow would write it.
@@ -317,6 +332,9 @@ impl Step {
         }
         if let Some(s) = &self.say {
             map.insert("say".into(), s.to_value());
+        }
+        if let Some(s) = &self.show {
+            map.insert("show".into(), s.to_value()?);
         }
         Ok(Value::Mapping(map))
     }
@@ -410,8 +428,9 @@ pub enum Say {
 }
 
 impl Say {
-    fn from_value(v: Value) -> Result<Say, String> {
-        let bad = || "`say` is Markdown, words per language (`{ en: …, de: … }`), or `{ t: key }`".to_string();
+    /// From what `key` holds.
+    pub(crate) fn of(key: &str, v: Value) -> Result<Say, String> {
+        let bad = || format!("`{key}` is Markdown, words per language (`{{ en: …, de: … }}`), or `{{ t: key }}`");
         match v {
             Value::String(s) => Ok(Say::Words(s)),
             Value::Mapping(m) => {
@@ -431,7 +450,7 @@ impl Say {
         }
     }
 
-    fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> Value {
         match self {
             Say::Words(s) => Value::String(s.clone()),
             Say::Key(k) => {

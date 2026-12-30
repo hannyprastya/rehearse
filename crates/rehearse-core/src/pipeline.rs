@@ -250,14 +250,16 @@ impl FlowRun<'_> {
         };
 
         // A video guide's step: the screen once it has acted.
+        let mut result = result;
         if result.is_ok() {
-            self.guide_after(&path).await;
+            if let Err(f) = self.guide_after(&path).await {
+                result = Err(f);
+            }
         } else {
-            self.guide_after = None;
+            self.guide.after = None;
         }
         let logs = self.report_events(Some(&path));
         self.step_logs.extend(logs);
-        let mut result = result;
         // An app that stopped answering: the system may say so too (Android's
         // "isn't responding" dialog), and the failure names it.
         if let Err(f) = &mut result {

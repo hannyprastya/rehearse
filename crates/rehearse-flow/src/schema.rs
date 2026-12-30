@@ -265,6 +265,43 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
     })
 }
 
+/// Words, words per language, or a key from the app's translation files; and what else the key takes.
+fn say_or(about: &str, more: Option<Value>) -> Value {
+    let mut of = vec![
+        text(about),
+        json!({ "type": "object", "properties": { "t": text("A key from the app's translation files") }, "required": ["t"], "additionalProperties": false }),
+        json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }),
+    ];
+    of.extend(more);
+    json!({ "oneOf": of })
+}
+
+fn say(about: &str) -> Value {
+    say_or(about, None)
+}
+
+fn blur(about: &str) -> Value {
+    json!({ "type": "array", "items": { "$ref": "#/$defs/selector" }, "minItems": 1, "description": about })
+}
+
+/// How a guide shows a step.
+fn show() -> Value {
+    json!({
+        "type": "object",
+        "description": "How a guide shows the step",
+        "properties": {
+            "zoom": { "oneOf": [{ "type": "number", "minimum": 1, "maximum": 3 }, { "const": false }], "description": "How close a video looks at the element: 1 to 3, or false for the whole screen" },
+            "hold": dur(),
+            "callout": say("Words beside the element, in a video"),
+            "dim": { "type": "boolean", "description": "Darken all but the element, in a video" },
+            "blur": blur("What the step's pictures don't show"),
+            "speak": say_or("What the video's voice says in place of `say`", Some(json!({ "const": false })))
+        },
+        "minProperties": 1,
+        "additionalProperties": false
+    })
+}
+
 /// A step: one verb, and the keys beside it.
 fn step_schema() -> Value {
     let modifiers = json!({
@@ -273,11 +310,8 @@ fn step_schema() -> Value {
         "settle": dur(),
         "when": { "$ref": "#/$defs/condition" },
         "label": text("Its name in the report"),
-        "say": { "oneOf": [
-            text("What a guide says for the step: Markdown, ${label} the words of the element it touches"),
-            { "type": "object", "properties": { "t": text("A key from the app's translation files") }, "required": ["t"], "additionalProperties": false },
-            { "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }
-        ] },
+        "say": say("What a guide says for the step: Markdown, ${label} the words of the element it touches"),
+        "show": show(),
         "optional": { "type": "boolean" }
     });
     let alternatives: Vec<Value> = StepKind::VERBS
@@ -557,6 +591,7 @@ fn guide() -> Value {
         "properties": {
             "title": text("The guide's heading; the flow's name when none"),
             "intro": text("Markdown before the first step"),
+            "blur": blur("What none of its pictures shows, on any screen"),
             "style": text("The video's design: guide (calm, the default), promo (lively), or a folder of the workspace with a style.css"),
             "frame": { "enum": ["auto", "phone", "browser", "window", "none"], "description": "Around the screen in a video" },
             "pointer": { "enum": ["auto", "finger", "cursor", "none"], "description": "What touches, in a video" },
