@@ -15,14 +15,23 @@ function level(t, total, speech) {
   return (1 - (1 - LOW) * said) * ramp(t / FADE_IN) * ramp((total - t) / FADE_OUT);
 }
 
+// A file's sound; `name` is what a person calls it.
+async function load(ctx, { url, name }) {
+  const bytes = await (await fetch(url)).arrayBuffer();
+  try { return await ctx.decodeAudioData(bytes); }
+  catch { throw new Error(`${name} is not a sound the browser can play`); }
+}
+
+// How long each file sounds, in seconds.
+window.lengths = async (files) => {
+  const ctx = new OfflineAudioContext(1, 1, 48000), out = [];
+  for (const f of files) out.push((await load(ctx, f)).duration);
+  return out;
+};
+
 window.mix = async (what) => {
   const { rate, channels, seconds, music, speech } = what;
   const ctx = new OfflineAudioContext(channels, Math.max(1, Math.ceil(seconds * rate)), rate);
-  const load = async (url, name) => {
-    const bytes = await (await fetch(url)).arrayBuffer();
-    try { return await ctx.decodeAudioData(bytes); }
-    catch { throw new Error(`${name} is not a sound the browser can play`); }
-  };
   const play = (buffer, at, to) => {
     const s = ctx.createBufferSource();
     s.buffer = buffer;
@@ -30,13 +39,13 @@ window.mix = async (what) => {
     s.start(at);
     return s;
   };
-  for (const s of speech) play(await load(s.url, 'a line of the voice'), s.at, ctx.destination);
+  for (const s of speech) play(await load(ctx, s), s.at, ctx.destination);
   if (music) {
     const gain = ctx.createGain(), steps = Math.max(2, Math.ceil(seconds * 50));
     const curve = Float32Array.from({ length: steps }, (_, i) => music.volume * level(i / (steps - 1) * seconds, seconds, speech));
     gain.gain.setValueCurveAtTime(curve, 0, seconds);
     gain.connect(ctx.destination);
-    play(await load(music.url, music.name), 0, gain).loop = true;
+    play(await load(ctx, music), 0, gain).loop = true;
   }
   const mixed = await ctx.startRendering();
   const sides = Array.from({ length: channels }, (_, c) => mixed.getChannelData(c));

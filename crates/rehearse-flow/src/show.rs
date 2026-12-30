@@ -1,6 +1,6 @@
 use serde_yaml_ng::{Mapping, Value};
 
-use crate::{Dur, Say, Selector};
+use crate::{Dur, Say, Selector, Speak};
 
 /// How a guide shows a step (`show:`, beside its `say:`). All but `blur` is for a video.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -15,16 +15,8 @@ pub struct Show {
     pub dim: bool,
     /// What the step's pictures don't show.
     pub blur: Vec<Selector>,
-    /// What a voice says, in place of the step's `say:`.
+    /// What is heard, in place of the step's `say:`.
     pub speak: Option<Speak>,
-}
-
-/// What a voice says for a step.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Speak {
-    /// `false`: nothing.
-    Nothing,
-    Words(Say),
 }
 
 impl Show {
@@ -61,13 +53,7 @@ impl Show {
                 "callout" => show.callout = Some(Say::of("callout", v)?),
                 "dim" => show.dim = v.as_bool().ok_or("`dim` is true or false")?,
                 "blur" => show.blur = blur(v)?,
-                "speak" => {
-                    show.speak = Some(match v {
-                        Value::Bool(false) => Speak::Nothing,
-                        Value::Bool(true) => return Err("`speak` is words, or false for silence".into()),
-                        v => Speak::Words(Say::of("speak", v)?),
-                    });
-                }
+                "speak" => show.speak = Some(Speak::from_value(v)?),
                 other => return Err(format!("`show` has no `{other}`: it has {keys}")),
             }
         }
@@ -92,13 +78,7 @@ impl Show {
             m.insert("blur".into(), serde_yaml_ng::to_value(&self.blur).map_err(|e| e.to_string())?);
         }
         if let Some(s) = &self.speak {
-            m.insert(
-                "speak".into(),
-                match s {
-                    Speak::Nothing => false.into(),
-                    Speak::Words(w) => w.to_value(),
-                },
-            );
+            m.insert("speak".into(), s.to_value());
         }
         Ok(Value::Mapping(m))
     }

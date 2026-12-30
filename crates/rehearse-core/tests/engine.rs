@@ -2614,6 +2614,23 @@ async fn how_a_step_is_shown_goes_with_it_its_words_made_from_the_element() {
     assert_eq!((shows[1].zoom, shows[1].dim), (Some(2.0), true));
     assert_eq!(shows[1].callout.as_deref(), Some("**Sign in** at Acme"));
     assert_eq!(shows[1].speak.as_deref(), Some("Now Sign in."));
+    // A recording, in the guide's language; where there is none, that is said, and nothing plays.
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: signIn }\n    say: Tap it.\n    show: { speak: { file: { en: en/tap.wav }, words: \"Now ${label}.\" } }\n  - tap: { id: signIn }\n    say: Again.\n    show: { speak: { file: { xx: xx/tap.wav } } }\n";
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), yaml, &guided(false, true)).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let told: Vec<(Option<String>, Option<String>)> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideStep { show, .. } => Some((show.recording, show.speak)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, [(Some("en/tap.wav".into()), Some("Now Sign in.".into())), (None, None)]);
+    let said = c.events().into_iter().any(
+        |e| matches!(e, Event::Log { message, .. } if message.starts_with("the guide has no recording in ") && message.ends_with("for “Again.”")),
+    );
+    assert!(said, "{:?}", c.events());
     // A callout points at the step's element: a step with none has nothing for it.
     let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - scroll: { direction: down }\n    say: Scroll.\n    show: { callout: Here }\n";
     let c = run(&rig_showing(Arc::new(Mutex::new(0))), yaml, &guided(false, true)).await;

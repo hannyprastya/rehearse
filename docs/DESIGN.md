@@ -762,6 +762,7 @@ steps:
 | `endCard`, `done` | `true` or `false`; its words, or words per language | an end card; "Done" in English, a tick alone in any other language |
 | `music` | `{ file: audio/bed.mp3, volume: 0.25 }`, or `false` | none |
 | `voice` | `{ provider: elevenlabs, voice: <its id> }`, or `false` | none |
+| `speak` | what is heard over the title card: words, `false`, or a recording of your own (below) | the title and the intro, with a `voice` |
 
 **Captions.** `captions: top` moves the words. A map says how they are set, and what it leaves out stays as it was, so a flow that moves its captions keeps the workspace's design:
 
@@ -794,7 +795,7 @@ With no `style`, the `promo` look has large words of its own, without the number
     callout: Takes card or cash  # beside the element: words, or words per language
     dim: true                    # all but the element darkened
     blur: [{ id: customerName }] # not to be read in its pictures
-    speak: Now take the payment. # what the voice says in place of `say:`; false for nothing
+    speak: Now take the payment. # what the voice says in place of `say:`; false for nothing; or a recording (below)
 ```
 
 A callout goes to the side of its element (above, below, left or right) where it hides the least text of the app's, and never over the caption.
@@ -817,7 +818,26 @@ guide:
 - **Each line is paid for once.** It is kept in `guides/.voice/`, by its words, voice, model and settings. With that folder checked in, CI needs no key until a line changes.
 - **A voice that fails** (a wrong key, no credit) is said with ElevenLabs' own words, the run fails, and there is no MP4, rather than one that is silent.
 
-**Drawing it again.** `rehearse guide --render guides/sign-in` draws a finished video guide again from its `storyboard.json`, with no app: the look, music and voice as the YAML has them now; the steps, words, pictures and what is blurred as they were when the flow ran. It takes a folder of guides too, `--style promo` to try another look without changing the YAML, and `--no-voice`.
+**Your own recordings.** `speak:` with a `file:` plays a recording, on a step or over the title card. The step lasts as long as it does, and nothing is sent anywhere:
+
+```yaml
+guide:
+  speak: { file: audio/hello.m4a, words: Here is how you take a payment. }
+steps:
+  - tap: { id: pay }
+    say: "Tap **${label}**."
+    show:
+      speak:
+        file: audio/pay.m4a        # or one per language: { en: audio/en/pay.m4a, de: … }
+        words: Now take the payment.   # what it says, where that is not the step's `say:`
+```
+
+- **The files** are MP3, M4A, WAV, OGG or FLAC, named from the workspace's folder. One that is not there is said before the flows run. In a language that has none, the voice says the words if there is a `voice:`, and the run says so either way.
+- **The subtitles** are `words:`, else the step's own.
+- **With a `voice:`** the recordings play where there are some, and the voice says the rest. `--no-voice` leaves out the voice alone.
+- **When a step's words change** and its recording is the same file as before, the run says so, with both. What each was recorded for is kept in `guides/.voice/recorded.json`: check it in, so the next person is told too. Commas and capitals don't count.
+
+**Drawing it again.** `rehearse guide --render guides/sign-in` draws a finished video guide again from its `storyboard.json`, with no app: the look, music and voice as the YAML has them now, and the recordings' files as they are now; the steps, words, pictures and what is blurred as they were when the flow ran. It takes a folder of guides too, `--style promo` to try another look without changing the YAML, and `--no-voice`.
 
 **A style of your own** is a folder in the workspace, `style: styles/acme`, with a `style.css` that comes after the `guide` style's. It is copied beside the guide, with the fonts and pictures it names. Most of a design is in the variables on `#stage`, some of which set how things move:
 

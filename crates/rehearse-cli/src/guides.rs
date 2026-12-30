@@ -2,13 +2,17 @@
 //! Studio alike: the video rendered from a video guide's page, the PDF printed
 //! from an HTML one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use rehearse_core::FlowSource;
-use rehearse_flow::{GuideLook, Music, OrOff, VoiceSpec, Workspace};
+use rehearse_flow::steps::{StepsFile, files_called};
+use rehearse_flow::{Flow, GuideLook, Music, OrOff, Speak, VoiceSpec, Workspace, recordings};
 use rehearse_results::{GuideFormat, Storyboard};
+use rehearse_voice::Line;
+
+use crate::recorded::{Played, outdated};
 
 /// The kinds of guide there are, as `--format` names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,8 +66,10 @@ pub struct Looks {
     by_flow: BTreeMap<String, GuideLook>,
     /// The keys of the voices, by their variables' names.
     keys: BTreeMap<String, String>,
-    /// Where lines once spoken are kept.
+    /// Where lines once spoken are kept, and what one's own recordings were made for.
     spoken: PathBuf,
+    /// The workspace's folder, which recordings are named from.
+    base: PathBuf,
 }
 
 impl Looks {
@@ -76,7 +82,7 @@ impl Looks {
         base: &Path,
         root: &Path,
     ) -> Result<Looks, String> {
-        let mut looks = Looks { spoken: root.join(".voice"), ..Looks::default() };
+        let mut looks = Looks { spoken: root.join(".voice"), base: base.to_path_buf(), ..Looks::default() };
         for f in flows {
             let spec = f.flow.guide.get_or_insert_default();
             if let Some(style) = &asked.style {
@@ -89,6 +95,12 @@ impl Looks {
             let ours = ws.guide.as_ref().map(rehearse_flow::GuideSpec::look).unwrap_or_default();
             let look = spec.look().over(&ours).from_folder(base);
             looks.check(&look, base, root).map_err(|e| format!("{}: {e}", f.file))?;
+            if let Some(gone) = recorded_files(&f.flow, base).iter().find(|r| !base.join(r).is_file()) {
+                return Err(format!(
+                    "{}: the recording {gone} (`show: {{ speak: {{ file: … }} }}`) is not there",
+                    f.file
+                ));
+            }
             looks.by_flow.insert(f.file.clone(), look);
         }
         Ok(looks)
@@ -116,7 +128,15 @@ impl Looks {
         }
         let music = look.music.as_ref().and_then(OrOff::on).map(|m| &m.file);
         let picture = look.background.as_ref().filter(|b| !b.starts_with('#'));
-        for (key, file) in [("logo", look.logo.as_ref()), ("background", picture), ("music", music)] {
+        let mut files = vec![
+            ("logo", look.logo.as_deref()),
+            ("background", picture.map(String::as_str)),
+            ("music", music.map(String::as_str)),
+        ];
+        if let Some(Speak::Recorded(r)) = &look.speak {
+            files.extend(r.files().into_iter().map(|f| ("recording", Some(f))));
+        }
+        for (key, file) in files {
             if let Some(file) = file.filter(|f| !Path::new(f).is_file()) {
                 return Err(format!("guide: its {key}, {file}, is not there"));
             }
@@ -128,7 +148,7 @@ impl Looks {
                     self.keys.insert(name.to_string(), key);
                 }
                 // Its lines may all be kept from before, as in CI: known only once they are.
-                None if self.spoken.is_dir() => {}
+                None if has_lines(&self.spoken) => {}
                 None => {
                     return Err(format!(
                         "guide: its `voice` needs a key in {name}: set it in the environment or in .env, or leave \
@@ -139,6 +159,30 @@ impl Looks {
         }
         Ok(())
     }
+}
+
+/// Whether a folder has lines a voice once said.
+fn has_lines(folder: &Path) -> bool {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    files.map(|e| e.path()).any(|p| p.extension().is_some_and(|e| e != "json"))
+}
+
+/// The recordings a flow's guide may play: its steps', and those of the steps files it calls.
+fn recorded_files(flow: &Flow, base: &Path) -> BTreeSet<String> {
+    let of = |steps: &[rehearse_flow::Step]| -> Vec<String> {
+        recordings(steps).iter().flat_map(|r| r.files()).map(String::from).collect()
+    };
+    let mut files = BTreeSet::from_iter(of(&flow.steps));
+    let (mut todo, mut seen) = (files_called(&flow.steps), BTreeSet::new());
+    while let Some(called) = todo.pop() {
+        // One that can't be read is told of when the flows are checked.
+        let text = std::fs::read_to_string(base.join(&called)).unwrap_or_default();
+        if let Some(s) = StepsFile::from_yaml(&text).ok().filter(|_| seen.insert(called)) {
+            files.extend(of(&s.steps));
+            todo.extend(files_called(&s.steps));
+        }
+    }
+    files
 }
 
 /// What was made of the guides written.
@@ -256,10 +300,10 @@ async fn drawn(
         );
         return Ok(None);
     };
-    let mut speech = Vec::new();
-    let mut seconds = Vec::new();
+    let mut speech = recorded(browser, &board, looks, say).await?;
     if let Some(spec) = board.look.voice.as_ref().and_then(OrOff::on) {
-        let lines = board.lines();
+        // What is recorded, the voice leaves alone.
+        let lines: Vec<_> = board.lines().into_iter().zip(&speech).map(|(l, r)| l.filter(|_| r.is_none())).collect();
         let spoken = voice(spec, &board.locale, looks).speak(&lines, &looks.spoken).await?;
         let (said, sent) = (spoken.lines.iter().flatten().count(), spoken.sent);
         say(
@@ -269,9 +313,9 @@ async fn drawn(
             },
             false,
         );
-        seconds = spoken.lines.iter().map(|l| l.as_ref().map(|l| l.seconds)).collect();
-        speech = spoken.lines;
+        speech = speech.into_iter().zip(spoken.lines).map(|(recorded, line)| recorded.or(line)).collect();
     }
+    let seconds: Vec<_> = speech.iter().map(|l| l.as_ref().map(|l| l.seconds)).collect();
     board.set_speech(&seconds);
     let speech: Vec<rehearse_video::Speech> = board
         .speech_starts()
@@ -327,6 +371,44 @@ async fn drawn(
 
 /// The sound's file, beside a guide's page.
 const AUDIO: &str = "guide.m4a";
+
+/// The guide's own recordings, each in its line's place, and as long as it sounds.
+async fn recorded(
+    browser: &Path,
+    board: &Storyboard,
+    looks: &Looks,
+    say: Say<'_>,
+) -> Result<Vec<Option<Line>>, String> {
+    let recordings = board.recordings();
+    if matches!(board.look.speak, Some(Speak::Recorded(_))) && board.title_card > 0.0 && recordings[0].is_none() {
+        say(format!("the guide has no recording in {} for its title card", board.locale), true);
+    }
+    let played: Vec<Played> = recordings
+        .iter()
+        .flatten()
+        .map(|r| {
+            let file = looks.base.join(&r.file);
+            // The same name on any machine: what is kept by it may be checked in.
+            let name = file.strip_prefix(&looks.base).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+            Played { name, says: r.says.clone(), told: r.told, file }
+        })
+        .collect();
+    if played.is_empty() {
+        return Ok(vec![None; recordings.len()]);
+    }
+    if let Some(p) = played.iter().find(|p| !p.file.is_file()) {
+        return Err(format!("the recording {} is not there", p.name));
+    }
+    let files: Vec<PathBuf> = played.iter().map(|p| p.file.clone()).collect();
+    let mut lengths = rehearse_video::lengths(browser, &files).await?.into_iter();
+    say(format!("Recordings: {} of your own", played.len()), false);
+    for changed in outdated(&looks.spoken, &format!("{}, {}", board.file, board.locale), &played)? {
+        say(changed, true);
+    }
+    let mut files = files.into_iter();
+    let line = |r: &Option<_>| r.as_ref().and_then(|_| Some(Line { file: files.next()?, seconds: lengths.next()? }));
+    Ok(recordings.iter().map(line).collect())
+}
 
 /// The voice a look asks for, in the guide's language.
 fn voice(spec: &VoiceSpec, locale: &str, looks: &Looks) -> rehearse_voice::Voice {
@@ -465,6 +547,8 @@ mod tests {
             assert!(e.contains(says), "{guide}: {e}");
         }
         of("{ music: false, background: '#101426', style: styles/acme }", &plain).unwrap();
+        let e = of("{ speak: { file: { en: hello.wav, de: bed.mp3 } } }", &plain).unwrap_err();
+        assert!(e.contains("guide: its recording, ") && e.contains("hello.wav, is not there"), "{e}");
         // Asked for on the command line: over the flow's own.
         let voiced = "{ style: styles/acme, voice: { voice: abc, keyEnv: REHEARSE_TEST_NO_SUCH_KEY } }";
         let (looks, spec) = of(voiced, &Asked { style: Some("promo".into()), no_voice: true }).unwrap();
@@ -479,7 +563,28 @@ mod tests {
         assert_eq!(of(voiced, &plain).unwrap().0.keys["REHEARSE_TEST_NO_SUCH_KEY"], "abc");
         std::fs::remove_file(base.join(".env")).unwrap();
         std::fs::create_dir_all(base.join("guides/.voice")).unwrap();
+        std::fs::write(base.join("guides/.voice/recorded.json"), "{}").unwrap();
+        of(voiced, &plain).unwrap_err();
+        std::fs::write(base.join("guides/.voice/0123.mp3"), "").unwrap();
         of(voiced, &plain).unwrap();
+    }
+
+    #[test]
+    fn a_steps_recording_is_looked_for_before_the_flows_run_in_the_files_they_call_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::write(base.join("pay.wav"), "").unwrap();
+        let called = "steps:\n  - tap: { id: b }\n    say: B.\n    show: { speak: { file: { en: b.wav } } }\n  - flow: called.yaml\n";
+        std::fs::write(base.join("called.yaml"), called).unwrap();
+        let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: a }\n    say: A.\n    show: { speak: { file: pay.wav } }\n  - flow: called.yaml\n";
+        let flow = Flow::from_yaml(yaml).unwrap();
+        assert_eq!(recorded_files(&flow, base), ["b.wav".to_string(), "pay.wav".to_string()].into());
+        let mut flows = [FlowSource { file: "flows/x.yaml".into(), flow }];
+        let mut of = || Looks::of(&mut flows, &Asked::default(), &Workspace::default(), base, &base.join("guides"));
+        let e = of().unwrap_err();
+        assert!(e.starts_with("flows/x.yaml: the recording b.wav (") && e.ends_with("is not there"), "{e}");
+        std::fs::write(base.join("b.wav"), "").unwrap();
+        of().unwrap();
     }
 
     #[tokio::test]

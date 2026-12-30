@@ -238,7 +238,19 @@ impl FlowRun<'_> {
             None => None,
             Some(Speak::Nothing) => Some(String::new()),
             Some(Speak::Words(say)) => Some(self.guide_say("show: speak", say, app.as_deref(), &shown)?),
+            Some(Speak::Recorded(r)) => match &r.words {
+                Some(say) => Some(self.guide_say("show: speak: words", say, app.as_deref(), &shown)?),
+                None => None,
+            },
         };
+        if let Some(speak @ Speak::Recorded(_)) = &show.speak {
+            let locale = self.guide_locale();
+            showing.recording = speak.recording(&locale).map(String::from);
+            if showing.recording.is_none() && opts.video {
+                let said = format!("the guide has no recording in {locale} for “{words}”");
+                self.flow_log(rehearse_protocol::LogLevel::Warning, said);
+            }
+        }
 
         let mut taken = None;
         let mut note = None;

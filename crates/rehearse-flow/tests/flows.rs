@@ -712,7 +712,11 @@ fn how_a_guide_shows_a_step_and_what_makes_no_sense_there() {
     for (yaml, says) in [
         ("{ zoom: 4 }", "`zoom` is 1 to 3, or false"),
         ("{ zoom: true }", "`zoom` is 1 to 3, or false"),
-        ("{ speak: true }", "`speak` is words, or false for silence"),
+        ("{ speak: true }", "`speak` is words, a recording (`{ file: audio/pay.wav }`), or false for silence"),
+        ("{ speak: { file: '' } }", "is a sound file, or one per language"),
+        ("{ speak: { file: { en: a.wav, de: ' ' } } }", "is a sound file, or one per language"),
+        ("{ speak: { file: [a.wav] } }", "`speak: { file }`"),
+        ("{ speak: { file: a.wav, volume: 1 } }", "a recording has no `volume`: it has file, words"),
         ("{ hold: 2 }", "needs a unit"),
         ("{ hold: 5m }", "`hold` is at most 60s"),
         ("{ blur: { id: total } }", "`blur` is a list of selectors: [{ id: total }]"),
@@ -723,6 +727,43 @@ fn how_a_guide_shows_a_step_and_what_makes_no_sense_there() {
         ("big", "`show` is a map of zoom, hold"),
     ] {
         let e = shown(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+}
+
+#[test]
+fn a_recording_is_one_file_or_one_for_each_language() {
+    let speak = |yaml: &str| shown(&format!("{{ speak: {yaml} }}")).unwrap().speak.unwrap();
+    let one = speak("{ file: audio/pay.wav }");
+    assert_eq!((one.recording("de"), one.words_in("de")), (Some("audio/pay.wav"), None));
+    let each = speak("{ file: { en: en/pay.wav, pt-BR: br/pay.wav }, words: { en: Then pay., de: Dann zahlen. } }");
+    assert_eq!((each.recording("en-GB"), each.recording("pt-BR")), (Some("en/pay.wav"), Some("br/pay.wav")));
+    assert_eq!(each.recording("de"), None, "another language's says other words");
+    assert_eq!(each.words_in("de"), Some("Dann zahlen."));
+    assert_eq!((speak("Now pay.").recording("en"), speak("false").words_in("en")), (None, Some("")));
+    // As written, back again.
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: pay }\n    say: Tap it.\n    show: { speak: { file: { en: en/pay.wav }, words: Then pay. } }\n  - repeat:\n      times: 2\n      steps:\n        - tap: { id: more }\n          say: More.\n          show: { speak: { file: more.wav } }\n";
+    let steps = Flow::from_yaml(yaml).unwrap().steps;
+    let back = serde_yaml_ng::to_string(&steps[0]).unwrap();
+    assert_eq!(serde_yaml_ng::from_str::<rehearse_flow::Step>(&back).unwrap(), steps[0], "{back}");
+    let files: Vec<&str> = rehearse_flow::recordings(&steps).iter().flat_map(|r| r.files()).collect();
+    assert_eq!(files, ["en/pay.wav", "more.wav"], "in steps within steps too");
+}
+
+#[test]
+fn what_is_heard_over_a_guides_title_card() {
+    let look = guide("{ speak: { file: audio/hello.wav, words: Hello. } }").unwrap().look();
+    let base = std::path::Path::new("ws");
+    let speak = look.from_folder(base).speak.unwrap();
+    assert_eq!(speak.recording("en").map(std::path::Path::new), Some(base.join("audio/hello.wav").as_path()));
+    assert_eq!(speak.words_in("en"), Some("Hello."));
+    assert_eq!(guide("{ speak: false }").unwrap().speak, Some(rehearse_flow::Speak::Nothing));
+    for (yaml, says) in [
+        ("{ speak: { t: hello } }", "`speak` is words as they are, not `{ t: key }`"),
+        ("{ speak: 'Hello ${name}.' }", "with no `${…}` in them"),
+        ("{ speak: true }", "`speak` is words, a recording"),
+    ] {
+        let e = guide(yaml).unwrap_err();
         assert!(e.contains(says), "{yaml}: {e}");
     }
 }

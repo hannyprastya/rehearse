@@ -774,6 +774,41 @@ fn a_video_with_a_voice_and_drawn_again_without_the_app() {
     assert!(!dir.join("guide.m4a").exists());
 }
 
+#[test]
+#[ignore = "needs Chrome or Edge on this machine"]
+fn a_video_with_recordings_of_ones_own_and_no_voice() {
+    let ws = Ws::new("screenshots: none\nguide: { size: 720p, titleCard: false, endCard: false }\n");
+    let flow = |say: &str| {
+        let steps = format!(
+            "  - setText: {{ id: pin, to: \"1234\" }}\n    say: {say}\n    show: {{ speak: {{ file: audio/pin.wav }} }}\n  - tap: {{ id: signIn }}\n    say: Tap it.\n  - see: {{ text: Welcome back }}\n"
+        );
+        ws.flow("sign-in", "", &steps);
+    };
+    flow("Enter your PIN.");
+    // Not there yet: said before anything runs.
+    let guide = ["guide", "--format", "video", "--locale", "en"];
+    let o = ws.rehearse(&guide);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("the recording audio/pin.wav ("), "{}", text(&o));
+    std::fs::create_dir(ws.path().join("audio")).unwrap();
+    std::fs::write(ws.path().join("audio/pin.wav"), silence()).unwrap();
+    let o = ws.rehearse(&guide);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("Recordings: 1 of your own") && !text(&o).contains("record it again"), "{}", text(&o));
+    let dir = ws.path().join("guides/sign-in/en");
+    assert!(!std::fs::read(dir.join("guide.m4a")).unwrap().is_empty());
+    // A second of silence, from its place in the first step on; then a step with no sound of its own.
+    let subtitles = std::fs::read_to_string(dir.join("guide.vtt")).unwrap();
+    assert!(subtitles.contains("00:00:00.300 --> 00:00:01.300\nEnter your PIN.\n"), "{subtitles}");
+    assert!(subtitles.contains("Tap it."), "{subtitles}");
+    // The step says something else now, and its recording does not.
+    flow("Type your PIN.");
+    let o = ws.rehearse(&guide);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let told = "audio/pin.wav was recorded for “Enter your PIN.”, and its step now says “Type your PIN.”";
+    assert!(text(&o).contains(told), "{}", text(&o));
+}
+
 /// Pictures of one guide may be of unlike fineness (a page with a map in it, one behind a dialog):
 /// what a step touches is marked where it is on the screen all the same.
 #[tokio::test]

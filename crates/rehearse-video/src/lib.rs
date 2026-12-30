@@ -25,7 +25,7 @@ mod chapters;
 mod sound;
 
 pub use chapters::Chapter;
-pub use sound::{Mix, Music, Sound, Speech, mix};
+pub use sound::{Mix, Music, Sound, Speech, lengths, mix};
 
 /// How the video is made.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -266,14 +266,37 @@ pub fn verb_schema(verb: &str) -> Option<Value> {
 }
 
 /// Words, words per language, or a key from the app's translation files; and what else the key takes.
-fn say_or(about: &str, more: Option<Value>) -> Value {
+fn say_or(about: &str, more: Vec<Value>) -> Value {
     let mut of = vec![
         text(about),
         json!({ "type": "object", "properties": { "t": text("A key from the app's translation files") }, "required": ["t"], "additionalProperties": false }),
-        json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Words per language: { en: …, de: … }" }),
+        per_language("Words per language: { en: …, de: … }"),
     ];
     of.extend(more);
     json!({ "oneOf": of })
+}
+
+/// A text for each language, by its code (`de`, `pt-BR`): no other key a map may have looks like one.
+fn per_language(about: &str) -> Value {
+    json!({ "type": "object", "propertyNames": { "pattern": "^[A-Za-z]{2,3}([-_]|$)" }, "additionalProperties": { "type": "string" }, "minProperties": 1, "description": about })
+}
+
+/// What is heard in place of a guide's own words.
+fn speak(about: &str) -> Value {
+    let recording = json!({
+        "type": "object",
+        "properties": {
+            "file": { "oneOf": [
+                text("A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC"),
+                per_language("A file per language: { en: …, de: … }")
+            ] },
+            "words": say("What it says, for the subtitles, where that is not what the guide shows")
+        },
+        "required": ["file"],
+        "additionalProperties": false,
+        "description": "A recording of your own"
+    });
+    say_or(about, vec![json!({ "const": false }), recording])
 }
 
 fn share(about: &str) -> Value {
@@ -281,7 +304,7 @@ fn share(about: &str) -> Value {
 }
 
 fn say(about: &str) -> Value {
-    say_or(about, None)
+    say_or(about, Vec::new())
 }
 
 fn blur(about: &str) -> Value {
@@ -299,7 +322,7 @@ fn show() -> Value {
             "callout": say("Words beside the element, in a video"),
             "dim": { "type": "boolean", "description": "Darken all but the element, in a video" },
             "blur": blur("What the step's pictures don't show"),
-            "speak": say_or("What the video's voice says in place of `say`", Some(json!({ "const": false })))
+            "speak": speak("What a video says in place of `say`")
         },
         "minProperties": 1,
         "additionalProperties": false
@@ -616,7 +639,8 @@ fn guide() -> Value {
             ] },
             "logo": text("A picture for the title card, from the workspace's folder"),
             "music": music(),
-            "voice": voice()
+            "voice": voice(),
+            "speak": speak("What a video says over its title card, in place of the title and the intro")
         },
         "additionalProperties": false
     })
