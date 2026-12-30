@@ -687,7 +687,8 @@ fn silence() -> Vec<u8> {
     out
 }
 
-/// Answers as ElevenLabs does, for as long as the test runs: every line takes `seconds`. What was asked is kept.
+/// Answers as ElevenLabs does, and as Google, for as long as the test runs: every line of ElevenLabs' takes
+/// `seconds`. What was asked is kept.
 fn voices(seconds: f64) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use base64::Engine as _;
     use std::io::{Read, Write};
@@ -696,7 +697,9 @@ fn voices(seconds: f64) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>
     let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let all = asked.clone();
     let sound = base64::engine::general_purpose::STANDARD.encode(silence());
-    let reply = serde_json::json!({ "audio_base64": sound, "alignment": { "character_end_times_seconds": [seconds] } });
+    let reply = serde_json::json!({
+        "audio_base64": sound, "alignment": { "character_end_times_seconds": [seconds] }, "audioContent": sound,
+    });
     let reply = reply.to_string();
     std::thread::spawn(move || {
         for socket in listener.incoming() {
@@ -766,6 +769,18 @@ fn a_video_with_a_voice_and_drawn_again_without_the_app() {
     assert!(String::from_utf8(read("guide.html")).unwrap().contains("#123456"));
     assert_eq!(walk(&ws.path().join("rehearse-results")).len(), runs, "nothing ran");
     assert_ne!(read("guide.mp4"), video);
+
+    // Another's voice: every line is asked for anew, of them, with their own key.
+    let google = look("").replace("voice: abc", "provider: google, voice: en-GB-Neural2-A");
+    std::fs::write(ws.path().join("rehearse.yaml"), google).unwrap();
+    let render = ["guide", "--render", "guides/sign-in"];
+    let o = ws.rehearse_env(&render, &[("ELEVENLABS_API_KEY", "sk-hidden"), ("GOOGLE_API_KEY", "")]);
+    assert!(o.status.code() != Some(0) && text(&o).contains("GOOGLE_API_KEY"), "{}", text(&o));
+    let o = ws.rehearse_env(&render, &[("GOOGLE_API_KEY", "g-hidden")]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("characters sent to Google"), "{}", text(&o));
+    let lines = asked.lock().unwrap()[3..].to_vec();
+    assert!(lines.len() == 3 && lines.iter().all(|l| l.contains("\"languageCode\":\"en-GB\"")), "{lines:?}");
 
     // Another look, with no voice: no sound is left from before.
     std::fs::write(ws.path().join("rehearse.yaml"), "guide: { size: 720p }\n").unwrap();

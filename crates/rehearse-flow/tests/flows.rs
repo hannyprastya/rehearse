@@ -799,7 +799,7 @@ fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
         ("{ music: { flie: a.mp3 } }", "unknown field `flie`"),
         ("{ music: a.mp3 }", "a map, or false for none, not text"),
         ("{ music: true }", "a map, or false for none"),
-        ("{ voice: { provider: other, voice: a } }", "the providers are elevenlabs, openai, system"),
+        ("{ voice: { provider: other, voice: a } }", "the providers are elevenlabs, google, openai, system"),
         ("{ voice: { provider: elevenlabs } }", "is the voice's id"),
         ("{ voice: { provider: system, model: x } }", "is this machine's own: it has no `model`"),
         ("{ voice: { provider: system, voice: --version } }", "is the voice's name"),
@@ -807,6 +807,14 @@ fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
             "{ voice: { provider: system, settings: { style: 0.5 } } }",
             "`style` is ElevenLabs' alone: `system` has `speed`",
         ),
+        ("{ voice: { provider: google } }", "is the voice's whole name, as Google gives it: `de-DE-Neural2-F`"),
+        ("{ voice: { provider: google, voice: { en: Kore } } }", "is the voice's whole name, as Google gives it"),
+        (
+            "{ voice: { provider: google, voice: de-DE-Neural2-F, settings: { stability: 1 } } }",
+            "`stability` is ElevenLabs' alone: `google` has `speed` and `pitch`",
+        ),
+        ("{ voice: { provider: google, voice: de-DE-Neural2-F, settings: { pitch: 21 } } }", "`pitch` is -20 to 20"),
+        ("{ voice: { voice: a, settings: { pitch: 1 } } }", "`pitch` is Google's alone: `elevenlabs` has none"),
         ("{ voice: { provider: system, settings: { speed: 3 } } }", "`speed` is 0.5 to 2"),
         ("{ voice: { provider: openai, voice: a, model: m } }", "needs `url:`: it is a server of your own"),
         ("{ voice: { provider: openai, url: http://localhost:1/v1, voice: a } }", "needs `model:`"),
@@ -827,6 +835,8 @@ fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
         ("provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: af_heart", None),
         ("provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: a, keyEnv: K", Some("K")),
         ("provider: openai, url: https://speech.example.com/v1, model: m, voice: a", Some("OPENAI_API_KEY")),
+        ("provider: google, voice: { en: en-GB-Neural2-A, de: de-DE-Neural2-F }", Some("GOOGLE_API_KEY")),
+        ("provider: google, voice: Kore, model: m, settings: { speed: 0.5, pitch: -20 }", Some("GOOGLE_API_KEY")),
     ] {
         let look = guide(&format!("{{ voice: {{ {voice} }} }}")).unwrap().look();
         assert_eq!(look.voice.unwrap().on().unwrap().key_var(), key, "{voice}");

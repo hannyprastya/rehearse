@@ -1,5 +1,5 @@
-//! A guide's words, spoken, line by line: by ElevenLabs, by a server that speaks OpenAI's speech API,
-//! or by a voice this machine has, which sends nothing anywhere.
+//! A guide's words, spoken, line by line: by ElevenLabs, by Google, by a server that speaks OpenAI's
+//! speech API, or by a voice this machine has, which sends nothing anywhere.
 //!
 //! What is sent is a line's words, the voice's name and how it speaks; and the
 //! key, in the request's header alone. Each line that comes back is kept in a
@@ -7,6 +7,7 @@
 //! made once, and with the folder at hand neither the key nor the voice is needed.
 
 mod elevenlabs;
+mod google;
 mod openai;
 mod system;
 mod wav;
@@ -43,6 +44,8 @@ pub struct Voice {
 #[derive(Debug, Clone)]
 pub enum Provider {
     ElevenLabs(Service),
+    /// Google Cloud's text to speech. Its model is most often none: the voice's name says it.
+    Google(Service),
     /// A server that speaks OpenAI's speech API; its address has the `/v1` in it.
     OpenAi(Service),
     /// This machine, with a voice it has.
@@ -76,6 +79,7 @@ impl Provider {
     pub fn goes_to(&self) -> Option<String> {
         match self {
             Provider::ElevenLabs(_) => Some("ElevenLabs".into()),
+            Provider::Google(_) => Some("Google".into()),
             Provider::OpenAi(s) => {
                 let host = s.url.split_once("://").map_or(s.url.as_str(), |(_, rest)| rest);
                 Some(host.split('/').next().unwrap_or(host).to_string())
@@ -85,7 +89,8 @@ impl Provider {
     }
 }
 
-/// How the voice speaks. What is left out is as the voice has it; all but `speed` is ElevenLabs' alone.
+/// How the voice speaks. What is left out is as the voice has it; `pitch` is Google's alone, and all the
+/// others but `speed` are ElevenLabs'.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +101,9 @@ pub struct Settings {
     pub style: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
+    /// In semitones, up or down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
 }
 
 /// A line, spoken.
@@ -207,6 +215,12 @@ impl Voice {
                 let short = |l: String| l.split(['-', '_']).next().unwrap_or_default().to_lowercase();
                 Asked { model: s.model.clone(), language: asked.language.filter(|_| takes).map(short), ..asked }
             }
+            Provider::Google(s) => Asked {
+                from: Some("google".into()),
+                model: s.model.clone(),
+                language: google::language_of(&self.voice).or(asked.language),
+                ..asked
+            },
             // Two servers may each have a voice of one name.
             Provider::OpenAi(s) => Asked { from: Some(s.url.clone()), model: s.model.clone(), language: None, ..asked },
             Provider::System => Asked { from: Some("system".into()), ..asked },
@@ -222,7 +236,7 @@ impl Voice {
             wanted.into_iter().map(|t| self.asked(t)).filter(|a| a.kept(folder).is_none()).collect();
         let mut sent = 0;
         if !missing.is_empty() {
-            if let Provider::ElevenLabs(s) | Provider::OpenAi(s) = &self.from {
+            if let Provider::ElevenLabs(s) | Provider::Google(s) | Provider::OpenAi(s) = &self.from {
                 if s.key.is_none() && !s.key_from.is_empty() {
                     return Err(format!(
                         "{} of its lines are not in {} yet, and there is no {}: set it in the environment, or in .env",
@@ -267,31 +281,43 @@ impl Voice {
         let (service, who) = match &self.from {
             Provider::System => return said_here(asked, folder).await,
             Provider::ElevenLabs(s) => (s, "ElevenLabs".to_string()),
+            Provider::Google(s) => (s, "Google".to_string()),
             Provider::OpenAi(s) => (s, format!("the speech server at {}", s.url)),
         };
-        let elevenlabs = matches!(self.from, Provider::ElevenLabs(_));
         let mut wait = self.wait;
         for left in (0..TRIES).rev() {
-            let request = if elevenlabs {
-                elevenlabs::request(client, service, asked)
-            } else {
-                openai::request(client, service, asked)
+            let request = match &self.from {
+                Provider::ElevenLabs(_) => elevenlabs::request(client, service, asked),
+                Provider::Google(_) => google::request(client, service, asked),
+                _ => openai::request(client, service, asked),
             };
             let reply = request.send().await.map_err(|e| format!("{who} could not be asked: {}", causes(&e)))?;
             let status = reply.status().as_u16();
             let body = reply.bytes().await.map_err(|e| format!("{who}: its answer broke off: {}", causes(&e)))?;
             if status == 200 {
-                return if elevenlabs { elevenlabs::answer(&body) } else { openai::answer(body.to_vec()) };
+                return match &self.from {
+                    Provider::ElevenLabs(_) => elevenlabs::answer(&body),
+                    Provider::Google(_) => google::answer(&body),
+                    _ => openai::answer(body.to_vec()),
+                };
             }
             if left > 0 && (status == 429 || status >= 500) {
                 tokio::time::sleep(wait).await;
                 wait *= 2;
                 continue;
             }
-            let why = if elevenlabs { elevenlabs::why(&body) } else { openai::why(&body) };
+            let why = match &self.from {
+                Provider::ElevenLabs(_) => elevenlabs::why(&body),
+                Provider::Google(_) => google::why(&body),
+                _ => openai::why(&body),
+            };
+            // Google says 400 of a key that is none, and 403 of one that may not ask this.
+            let of_the_key = status == 401
+                || matches!(self.from, Provider::Google(_))
+                    && (status == 403 || why.as_ref().is_some_and(|w| w.contains("API key")));
             let why = why.map_or_else(|| "with no reason given".into(), |w| format!("\"{w}\""));
             let more = match status {
-                401 if !service.key_from.is_empty() => format!(" (the key is {}'s)", service.key_from),
+                _ if of_the_key && !service.key_from.is_empty() => format!(" (the key is {}'s)", service.key_from),
                 404 => format!(" (the voice is {}, the model {})", self.voice, service.model),
                 429 => format!(", {TRIES} times"),
                 _ => String::new(),
