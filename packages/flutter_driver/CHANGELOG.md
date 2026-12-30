@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Released together with Rehearse 1.2.0. Nothing else changes in the driver: an app built with 1.1.0
+  works as before.
+
 ## 1.1.0
 
 - Released together with Rehearse 1.1.0, where `openLink` can start the app on Android and on an iOS
