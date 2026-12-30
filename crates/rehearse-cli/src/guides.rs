@@ -306,7 +306,9 @@ async fn drawn(
     let out = dir.join("guide.mp4");
     let started = std::time::Instant::now();
     say(format!("rendering {} ({:.0}s at {}x{})", out.display(), r.seconds, r.width, r.height), false);
-    let done = rehearse_video::render(browser, &dir.join("guide.html"), &out, r, sound.as_ref())
+    let chapters = board.chapters().into_iter().map(|(at, title)| rehearse_video::Chapter { at, title });
+    let chapters: Vec<_> = chapters.collect();
+    let done = rehearse_video::render(browser, &dir.join("guide.html"), &out, r, sound.as_ref(), &chapters)
         .await
         .map_err(|e| format!("it could not be rendered: {e}"))?;
     say(

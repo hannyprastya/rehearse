@@ -21,8 +21,10 @@ use openh264::formats::YUVBuffer;
 use rehearse_process::Devtools;
 use serde_json::{Value, json};
 
+mod chapters;
 mod sound;
 
+pub use chapters::Chapter;
 pub use sound::{Mix, Music, Sound, Speech, mix};
 
 /// How the video is made.
@@ -201,14 +203,15 @@ impl<W: std::io::Write> Mp4<W> {
 /// about a sixth of a second, so frames are taken side by side and encoded in order.
 const PAGES: usize = 6;
 
-/// Renders the page at `page` into an MP4 at `out`, with the browser at `browser`, and `sound` if there is any.
-/// `out` is written once the video is whole: when it can't be made, what was there stays.
+/// Renders the page at `page` into an MP4 at `out`, with the browser at `browser`, `sound` if there is any,
+/// and `chapters` a player can go to. `out` is written once the video is whole: when it can't be made, what was there stays.
 pub async fn render(
     browser: &Path,
     page: &Path,
     out: &Path,
     r: Render,
     sound: Option<&Sound>,
+    chapters: &[Chapter],
 ) -> Result<Rendered, String> {
     if !r.width.is_multiple_of(2) || !r.height.is_multiple_of(2) || r.fps == 0 {
         return Err("a video's width and height are even, and its frame rate more than 0".into());
@@ -225,7 +228,8 @@ pub async fn render(
             mp4.push(&rgb, times[i])?;
         }
         let written = mp4.frames();
-        Ok(Rendered { frames: written, bytes: mp4.finish()? })
+        mp4.finish()?;
+        Ok(Rendered { frames: written, bytes: chapters::add(&to, chapters, r.seconds)? })
     })
     .await
     .and_then(|r| std::fs::rename(&part, out).map(|()| r).map_err(|e| format!("{}: {e}", out.display())));
