@@ -56,6 +56,10 @@ impl Sink for Console {
                     outln!("\n{}{name}  ({file})", self.prefix);
                 }
             }
+            // The runner's own word on the flow, not an app's line.
+            Event::Log { app: None, step: None, level: rehearse_protocol::LogLevel::Warning, message, .. } => {
+                outln!("{}  warn {message}", self.prefix);
+            }
             Event::SetupFinished { failure: Some(f), .. } => outln!("{}  setup failed: {}", self.prefix, f.message),
             Event::StepFinished { step, verb, status, duration_ms, unsettled, failure, .. } => {
                 let num: Vec<String> = step.iter().map(ToString::to_string).collect();

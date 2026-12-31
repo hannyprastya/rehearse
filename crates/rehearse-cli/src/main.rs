@@ -16,7 +16,9 @@ mod console;
 mod dotenv;
 mod find;
 mod guides;
+mod look;
 mod prep;
+mod recorded;
 mod sessions;
 mod shards;
 mod studio;
@@ -368,7 +370,7 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         Ok(v) => v,
         Err(e) => return bad(e),
     };
-    let flows = match prep::flows(&a.paths, &ws, &base) {
+    let mut flows = match prep::flows(&a.paths, &ws, &base) {
         Ok(f) => {
             for line in f.said() {
                 eprintln!("{line}");
@@ -384,6 +386,12 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
         Ok(p) => p,
         Err(e) => return bad(e),
     };
+    if let Some(g) = guide.filter(|g| g.kind == guides::Kind::Video) {
+        match guides::Looks::of(&mut flows, &g.asked, &ws, &base, &base.join(&g.folder)) {
+            Ok(looks) => drop(g.looks.set(looks)),
+            Err(e) => return bad(e),
+        }
+    }
     let output = prep::output(a.output.as_deref(), &ws, &base);
     let device_args = prep::device_args(&ws, &a.devices);
     // A flow starts fresh: a session holding the same apps would be in its way.
@@ -440,13 +448,18 @@ async fn run_tests(a: &TestArgs, cancel: watch::Receiver<bool>, guide: Option<&G
     sinks.push(Box::new(console::Console::new(a.common.json)));
     let mut bus = Bus::new(sinks);
     let summary = engine.run_flows(&flows, &options, &mut bus).await;
-    for e in bus.finish() {
+    let faults = bus.finish();
+    for e in &faults {
         eprintln!("writing results: {e}");
     }
     if !a.common.json {
         outln!("Results: {}", dir.join("report.html").display());
     }
-    ExitCode::from(summary.exit_code() as u8)
+    // The guide is what a guide run is for: one that could not be written is no success.
+    match summary.exit_code() {
+        0 if guide.is_some() && !faults.is_empty() => ExitCode::from(exit::MACHINE),
+        code => ExitCode::from(code as u8),
+    }
 }
 
 /// `--shards N`: the flows dealt across N attached Android devices, a share
@@ -749,6 +762,16 @@ struct GuideArgs {
     /// Where the guides go, from the workspace's folder.
     #[arg(long, default_value = "guides")]
     guides: PathBuf,
+    /// A video's design, over the flows' own: guide, promo, or a folder of the workspace with a style.css.
+    #[arg(long)]
+    style: Option<String>,
+    /// A video without its voice: nothing is sent to be spoken.
+    #[arg(long)]
+    no_voice: bool,
+    /// Draws the video guides in this folder again, no app run: the look, the voice and the music as the
+    /// flows' `guide:` has them now, the steps, words and pictures as they were.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["paths", "all_steps", "crop", "locale"])]
+    render: Option<PathBuf>,
 }
 
 /// What a guide run adds to a run.
@@ -758,6 +781,30 @@ struct GuideRun {
     locale: Option<String>,
     kind: guides::Kind,
     folder: PathBuf,
+    asked: guides::Asked,
+    /// How the videos look, once the flows are read: what the end of the run draws them by.
+    looks: std::sync::OnceLock<guides::Looks>,
+}
+
+/// A line of what a guide run makes: one that went wrong on standard error.
+fn said(line: String, problem: bool) {
+    if problem { eprintln!("{line}") } else { outln!("{line}") }
+}
+
+/// `rehearse guide --render`: the videos drawn again. Fails when one is not made.
+async fn render_again(a: &GuideArgs, folder: &std::path::Path, asked: &guides::Asked) -> ExitCode {
+    let loaded = prep::load_workspace(a.test.common.workspace.as_deref()).and_then(|(ws, base)| {
+        Ok((prep::settle_plan(ws, a.test.plan.as_deref(), a.test.environment.as_deref())?, base))
+    });
+    let (ws, base) = match loaded {
+        Ok(w) => w,
+        Err(e) => return bad(e),
+    };
+    match guides::render(folder, asked, &ws, &base, &base.join(&a.guides), &mut said).await {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(exit::FAILED),
+        Err(e) => bad(e),
+    }
 }
 
 async fn guide(a: GuideArgs) -> ExitCode {
@@ -769,6 +816,13 @@ async fn guide(a: GuideArgs) -> ExitCode {
     if a.test.watch {
         return bad("a guide is written once: leave out --watch");
     }
+    let asked = guides::Asked { style: a.style.clone(), no_voice: a.no_voice };
+    if let Some(folder) = &a.render {
+        return render_again(&a, folder, &asked).await;
+    }
+    if kind != guides::Kind::Video && (asked.style.is_some() || asked.no_voice) {
+        return bad("--style and --no-voice are for a video: add --format video");
+    }
     let run = GuideRun {
         options: rehearse_core::GuideOptions {
             all_steps: a.all_steps,
@@ -778,17 +832,20 @@ async fn guide(a: GuideArgs) -> ExitCode {
         locale: a.locale.clone(),
         kind,
         folder: a.guides.clone(),
+        asked,
+        looks: std::sync::OnceLock::new(),
     };
     let started = std::time::SystemTime::now();
     let code = run_tests(&a.test, on_ctrl_c(), Some(&run)).await;
     // The pages this run wrote.
     let root = prep::load_workspace(a.test.common.workspace.as_deref()).map(|(_, base)| base.join(&a.guides));
     if let Ok(root) = root {
-        let made = guides::finish(&root, started, kind, &mut |line, problem| {
-            if problem { eprintln!("{line}") } else { outln!("{line}") }
-        })
-        .await;
-        if made.is_empty() && !a.test.common.json {
+        let looks = run.looks.get().cloned().unwrap_or_default();
+        let made = guides::finish(&root, started, kind, &looks, &mut said).await;
+        if made.failed {
+            return ExitCode::from(exit::FAILED);
+        }
+        if made.files.is_empty() && !a.test.common.json {
             outln!("No guide written: a flow writes one when it passes and has steps with `say:` (or use --all-steps)");
         }
     }

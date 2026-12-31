@@ -17,6 +17,7 @@ import type {
   StudioInfo,
   Words,
 } from "./api/types";
+import { chooserAfter } from "./lib/fitting";
 import {
   hasKey,
   insertStep,
@@ -24,11 +25,13 @@ import {
   newFlow,
   removeSteps,
   replaceStep,
+  setUnder,
   stepsFile,
   stepsOf,
   withSelector,
   writeStep,
 } from "./flow/yaml";
+import { drawn, type Drawing } from "./lib/look";
 import { notifyError, notifyInfo, notifySuccess } from "./lib/notify";
 
 export interface StepResult {
@@ -82,6 +85,12 @@ export interface Batch {
   guide?: boolean;
 }
 
+/** The step an element is being chosen for, on the screen: the one it touches, or one its pictures cover. */
+export interface Pointing {
+  step: number;
+  cover?: boolean;
+}
+
 export const SYSTEM = "system";
 /** How often the app's screen is looked at again, in milliseconds. */
 const LOOK = 1000;
@@ -107,12 +116,15 @@ export function useStudio(client: StudioClient) {
   const [sameSetup, setSameSetup] = useState<boolean | null>(null);
   const [results, setResults] = useState<Record<number, StepResult>>({});
   const [lastRun, setLastRun] = useState<RunOutcome | null>(null);
+  /** How many steps the run going on takes, when it is a run from the start. */
+  const [runTotal, setRunTotal] = useState<number | null>(null);
 
   /** The steps chosen in the list, from one to another: a new one goes after them. */
   const [chosen, setChosen] = useState<{ from: number; to: number } | null>(null);
   /** The step being pointed at another element, by a click on the screen. */
-  const [pointing, setPointing] = useState<number | null>(null);
+  const [pointing, setPointing] = useState<Pointing | null>(null);
   const [batch, setBatch] = useState<Batch | null>(null);
+  const [drawing, setDrawing] = useState<Drawing | null>(null);
 
   const [app, setApp] = useState("app");
   const [screen, setScreen] = useState<ScreenView | null>(null);
@@ -123,6 +135,8 @@ export function useStudio(client: StudioClient) {
 
   /** What the page itself is waiting for: a step, or a run of them. */
   const [busy, setBusy] = useState(false);
+  /** The step that gives a file to the chooser a click opened in the app, until it is taken or another is. */
+  const [chooser, setChooser] = useState<FittingStep | null>(null);
   /** Starting or restarting the app session, before the server's next status arrives. */
   const [startingApp, setStartingApp] = useState(false);
   /** Manually refreshing the live screen. */
@@ -237,6 +251,7 @@ export function useStudio(client: StudioClient) {
   useEffect(() => {
     setScreen(null);
     setStale(null);
+    setChooser(null);
     if (!apps) return;
     const first = apps.split("\n")[0];
     now.current.app = first;
@@ -294,7 +309,10 @@ export function useStudio(client: StudioClient) {
         (e) => {
           if (e.type === "log") setLog((all) => [...all.slice(-LOG_KEPT + 1), e]);
           else if (e.type === "session") refreshInfo().catch(fail);
-          else if (e.type === "run") {
+          else if (e.type === "guide") {
+            setDrawing((d) => drawn(d, e));
+            if (e.state === "done") notifySuccess(`Drew guides/${e.guide}/guide.mp4`);
+          } else if (e.type === "run") {
             if (e.state === "started") {
               stoppingBatchRef.current = false;
               setStoppingBatch(false);
@@ -492,6 +510,8 @@ export function useStudio(client: StudioClient) {
       show({ status: "running" });
       try {
         const r = await client.step(step);
+        // A step of the flow's own says what it does already.
+        setChooser((open) => (typeof step === "string" ? null : chooserAfter(open, step, r)));
         show({ status: r.status, ms: Math.round(performance.now() - began), failure: r.failure });
         // Not waited for: a slow picture must not hold up the next step.
         look().catch(() => {});
@@ -516,7 +536,8 @@ export function useStudio(client: StudioClient) {
           const near = x.failure?.nearest?.length ? ` Nearest: ${x.failure.nearest.join("; ")}` : "";
           notifyError(`${writeStep(step)} failed, so it was not added. ${x.failure?.message ?? ""}${near}`);
         });
-        if (r && r.status !== "failed") {
+        // One that opened a file chooser is not the flow's yet: the step with its file is, once a person names it.
+        if (r && r.status !== "failed" && !r.instead) {
           record(r.written ?? step, r.status);
           return true;
         }
@@ -617,20 +638,27 @@ export function useStudio(client: StudioClient) {
     [guarded, rearrange],
   );
 
-  /** The step being pointed takes this selector, its own arguments kept. */
+  /** The step being pointed takes this selector, its own arguments kept; or its pictures cover what it finds. */
   const pointAt = useCallback(
     async (selector: { [key: string]: Json }) => {
-      const index = pointing;
+      const { step: index, cover } = pointing ?? { step: -1 };
       setPointing(null);
-      const step = index === null ? undefined : stepsOf(now.current.yaml)[index];
-      if (index === null || !step) return;
+      const step = stepsOf(now.current.yaml)[index];
+      if (!step) return;
       try {
+        if (cover) {
+          const { show } = await client.readStep(step.text);
+          const was = typeof show === "object" && show !== null && !Array.isArray(show) ? show.blur : undefined;
+          const blur = [...(Array.isArray(was) ? was : was === undefined || was === null ? [] : [was]), selector];
+          const text = setUnder(step.text, "show", "blur", blur, true);
+          return guarded(() => rearrange(replaceStep(now.current.yaml, index, text), (i) => i));
+        }
         rewrite(index, withSelector(await client.readStep(step.text), selector, words?.selectorKeys ?? []));
       } catch (e) {
         fail(e);
       }
     },
-    [client, pointing, words, rewrite, fail],
+    [client, pointing, words, rewrite, guarded, rearrange, fail],
   );
 
   /** Puts the steps chosen in a file of their own, with a `flow:` step calling it in their place. */
@@ -787,6 +815,7 @@ export function useStudio(client: StudioClient) {
       const began = performance.now();
       const total = last + 1;
       const fullFlow = total >= stepsOf(now.current.yaml).length;
+      setRunTotal(total);
       try {
         if (!(await start(true))) {
           const ms = Math.round(performance.now() - began);
@@ -829,6 +858,7 @@ export function useStudio(client: StudioClient) {
           );
         }
       } finally {
+        setRunTotal(null);
         setStoppingRun(false);
         setBusy(false);
       }
@@ -939,6 +969,7 @@ export function useStudio(client: StudioClient) {
     sameSetup,
     results,
     lastRun,
+    runTotal,
     dismissLastRun: () => setLastRun(null),
     environments: info?.environments ?? { all: [], chosen: null },
     plans: info?.plans ?? [],
@@ -990,6 +1021,8 @@ export function useStudio(client: StudioClient) {
     typeSecret: (s: Step, name: string, value: string, onKept: () => void) => void typeSecret(s, name, value, onKept),
     /** Resolves to whether the step passed and was added. */
     runAndAdd: (s: Step) => runAndAdd(s),
+    chooser,
+    leaveChooser: () => setChooser(null),
     add,
     runOne: (i: number) => void runOne(i),
     runTo: (i: number) => void runTo(i),
@@ -1009,6 +1042,10 @@ export function useStudio(client: StudioClient) {
     share: (name: string, file: string) => void share(name, file),
     batch,
     dismissBatch: () => setBatch(null),
+    drawing,
+    dismissDrawing: () => setDrawing(null),
+    /** One that was being drawn before this page was opened. */
+    noteDrawing: (guide: string) => setDrawing((d) => d ?? { guide, running: true, lines: [] }),
     runFlows: (paths: string[], choices?: RunChoices) => void runFlows(paths, choices),
     runPlan: (name: string, choices?: RunChoices) => void runPlan(name, choices),
     /** Reports an error via toast. */

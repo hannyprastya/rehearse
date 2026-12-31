@@ -14,6 +14,8 @@ use tokio_tungstenite::tungstenite::Message;
 /// How the fake app should behave.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
+    /// Draws a picture finer when asked to, as drivers since 1.1 do; one from before says no scale.
+    pub finer: bool,
     /// The protocols it claims; empty means this crate's.
     pub protocols: Vec<String>,
     /// Exit as if crashed when the element with this id is tapped.
@@ -127,7 +129,12 @@ pub async fn serve(
                 let mut frame = id.to_be_bytes().to_vec();
                 frame.extend_from_slice(PNG_1X1);
                 tx.send(Message::Binary(frame.into())).await.map_err(|e| e.to_string())?;
-                RpcMessage::response(id, json!({ "bytes": PNG_1X1.len() }))
+                let scale = params.get("scale").and_then(Value::as_f64).filter(|_| options.finer);
+                let bytes = PNG_1X1.len();
+                RpcMessage::response(
+                    id,
+                    scale.map_or(json!({ "bytes": bytes }), |s| json!({ "bytes": bytes, "scale": s })),
+                )
             }
             method::ACT => match serde_json::from_value::<Action>(params) {
                 Err(e) => RpcMessage::error(id, RpcError { code: -32602, message: e.to_string(), data: None }),

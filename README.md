@@ -241,7 +241,7 @@ What it costs: with the driver inside, Rehearse tests a test build. A release bu
 - [Plans](docs/DESIGN.md#plans): named sets of flows with their settings, as in Xcode: `rehearse test --plan smoke`, or a button in Studio.
 - [Studio](docs/DESIGN.md#studio): `rehearse studio` opens a page where a click on the live screen writes the step.
 - [Sessions and MCP](docs/DESIGN.md#sessions) for agents and people exploring by hand; `rehearse inspect` prints the tree as you use the app.
-- [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has; or as a video: an MP4 and a page that plays it, animated from the run (camera, pointer, captions, typing), rendered inside Rehearse.
+- [Guides](docs/DESIGN.md#guides) written from flows: `rehearse guide` takes the steps with `say:`, each with a picture of what to touch, ringed, in Markdown or HTML, in each language the app has; or as a video: an MP4 and a page that plays it, animated from the run (camera, pointer, captions, typing), in a calm look, a lively one or your own, with music, a voice, subtitles and chapters, rendered inside Rehearse.
 - [Results](docs/DESIGN.md#results): `run.json`, `events.jsonl`, `junit.xml`, `report.html`, screenshots, and a bundle per failure; secrets masked in all of them.
 - [Hangs and crashes](docs/DESIGN.md#how-a-run-works) told as such, within seconds, even while a step waits; whatever a flow started is stopped, and the device put back, however it ends.
 

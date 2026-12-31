@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use rehearse_core::{Bus, Engine, FlowSource, RunOptions};
 use rehearse_flow::{AiSpec, Flow, Workspace};
 use rehearse_host::studio::{
-    Bench, Choice, Choices, Environments, Found, GuideChoice, Opened, PlanChoice, Problem, Ran, Server, StartOptions,
-    ToRun,
+    Bench, Choice, Choices, Environments, FinishedGuide, Found, GuideChoice, LookAsked, Looked, Opened, PlanChoice,
+    Problem, Ran, Server, StartOptions, ToRun,
 };
 use rehearse_ports::events::Failure;
 use rehearse_ports::fake::{ContractApp, FakeDevice, FakeDriver, FakeHub};
@@ -28,6 +28,8 @@ struct Desk {
     device: Mutex<Option<Arc<FakeDevice>>>,
     ai: Option<AiSpec>,
     in_prod: AtomicBool,
+    /// Every tap in the app opens a file chooser.
+    choosers: AtomicBool,
     kept: Mutex<Vec<(String, String)>>,
     /// What the last run was asked for beside its flows.
     chose: Mutex<Option<Choices>>,
@@ -174,7 +176,12 @@ impl Bench for Desk {
             said: Vec::new(),
         })?;
         let hub = FakeHub::new();
-        let device = Arc::new(FakeDevice::new("windows", hub.clone(), |_| Some(FakeDriver::new(ContractApp::new()))));
+        let choosers = self.choosers.load(Ordering::SeqCst);
+        let device = Arc::new(FakeDevice::new("windows", hub.clone(), move |_| {
+            let app = FakeDriver::new(ContractApp::new());
+            app.set_opens_chooser(choosers);
+            Some(app)
+        }));
         *self.device.lock().unwrap() = Some(device.clone());
         let session = Engine::new(hub, vec![device])
             .start_session(
@@ -200,6 +207,34 @@ impl Bench for Desk {
     }
     fn ai(&self) -> Option<AiSpec> {
         self.ai.clone()
+    }
+    fn guides(&self) -> Vec<FinishedGuide> {
+        vec![FinishedGuide {
+            path: "pay/en".into(),
+            title: "Paying".into(),
+            file: "a.yaml".into(),
+            ..Default::default()
+        }]
+    }
+    fn look(&self, asked: &LookAsked) -> Result<Looked, String> {
+        if asked.guide != "pay/en" {
+            return Err("there is no such guide".into());
+        }
+        std::fs::write(self.dir.path().join("guide.html"), asked.workspace.as_deref().unwrap_or("as saved")).unwrap();
+        std::fs::write(self.dir.path().join("notes.txt"), "of nobody's business").unwrap();
+        Ok(Looked { n: 7, look: json!({ "theme": "dark" }), seconds: 12.0, ..Default::default() })
+    }
+    fn look_file(&self, n: usize, path: &str) -> Option<PathBuf> {
+        Some(self.dir.path().join(path)).filter(|p| n == 7 && !path.contains("..") && p.is_file())
+    }
+    async fn draw(&self, guide: &str, mut say: Box<dyn FnMut(String, bool) + Send>) -> Result<(), String> {
+        say(format!("drawing {guide}"), false);
+        match guide {
+            "quick" => Ok(()),
+            "broken" => Err("the browser is gone".into()),
+            // Until it is stopped, as a long one would go on.
+            _ => std::future::pending().await,
+        }
     }
     fn show(&self, run: Option<&str>, path: &str) -> Result<(), String> {
         if path.contains("..") {
@@ -257,6 +292,7 @@ impl Page {
             device: Mutex::new(None),
             ai,
             in_prod: AtomicBool::new(false),
+            choosers: AtomicBool::new(false),
             kept: Mutex::default(),
             chose: Mutex::default(),
             shown: Mutex::default(),
@@ -681,6 +717,33 @@ async fn the_agent_takes_the_steps_it_may_and_is_refused_the_rest() {
     p.close().await;
 }
 
+/// The page is given the step to ask a file for, and the agent is told that it can't give one itself.
+#[tokio::test]
+async fn a_tap_that_opens_a_file_chooser_says_so_to_the_page_and_to_the_agent() {
+    let step = |s: &str| json!({ "next": "step", "step": s, "why": "because" });
+    let (spec, asked) =
+        model(vec![step("tap: { id: signIn }"), json!({ "next": "stuck", "step": "", "why": "needs a file" })]).await;
+    let p = Page::open(Some(spec)).await;
+    p.desk.choosers.store(true, Ordering::SeqCst);
+    p.started().await;
+    let tapped = p.ask("POST", "/api/step", json!({ "step": { "tap": { "id": "signIn" } } })).await.json();
+    assert_eq!(
+        tapped["instead"],
+        json!({ "step": { "chooseFile": { "id": "signIn", "file": "" } }, "needs": "file" }),
+        "{tapped}"
+    );
+    assert_eq!(p.ask("POST", "/api/ai/agent", json!({ "goal": "Import" })).await.status, 200);
+    for _ in 0..200 {
+        if asked.lock().unwrap().len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let second = asked.lock().unwrap()[1].clone();
+    assert!(second.contains("only a person can give it a file"), "{second}");
+    p.close().await;
+}
+
 #[tokio::test]
 async fn a_run_takes_the_command_lines_options_and_a_guide() {
     let p = Page::open(None).await;
@@ -821,4 +884,99 @@ async fn an_emulator_starts_read_only_with_no_window_or_is_made() {
     p.ask("POST", "/api/devices/start", json!({ "create": true })).await;
     let made = StartOptions { create: true, ..StartOptions::default() };
     assert_eq!(p.desk.started.lock().unwrap().clone(), Some((None, made)));
+}
+
+#[tokio::test]
+async fn a_look_is_seen_at_an_address_of_its_own_walled_off_from_the_page() {
+    let p = Page::open(None).await;
+    let host = [("Host", p.host.as_str())];
+    let all = p.ask("GET", "/api/guides", Value::Null).await.json();
+    assert_eq!((&all["guides"][0]["path"], &all["drawing"]), (&json!("pay/en"), &json!(null)));
+    assert_eq!(p.ask("POST", "/api/guides/look", json!({ "guide": "other/en" })).await.status, 400);
+
+    let asked = json!({ "guide": "pay/en", "workspace": "guide: { theme: dark }" });
+    let looked = p.ask("POST", "/api/guides/look", asked.clone()).await.json();
+    assert_eq!((&looked["look"]["theme"], &looked["seconds"]), (&json!("dark"), &json!(12.0)));
+    let page = looked["page"].as_str().unwrap();
+    let key = page.strip_prefix("/look/").unwrap().split('/').next().unwrap();
+    assert!(key.len() >= 32 && !page.contains(&p.token), "{page}");
+
+    // A frame has no token to give, and no origin: the key is what lets it in.
+    let seen = send(&p.host, "GET", page, &[host[0], ("Origin", "null"), ("Sec-Fetch-Site", "cross-site")], "").await;
+    assert_eq!((seen.status, seen.body.as_str()), (200, "guide: { theme: dark }"));
+    let policy = seen.head.lines().find(|l| l.starts_with("content-security-policy:")).unwrap();
+    for part in ["sandbox allow-scripts;", "default-src 'none'", &format!("frame-ancestors http://{}", p.host)] {
+        assert!(policy.contains(part), "{policy}");
+    }
+    // It could otherwise ask Studio's server for things as the page does.
+    assert!(!policy.contains("allow-same-origin") && !policy.contains("connect-src"), "{policy}");
+    let studio = send(&p.host, "GET", "/", &host, "").await;
+    assert!(studio.head.contains(&format!("frame-src http://{}/look/", p.host)), "{}", studio.head);
+
+    let get = async |path: &str| send(&p.host, "GET", path, &host, "").await.status;
+    assert_eq!(get(&page.replace(key, &"0".repeat(key.len()))).await, 404, "another key");
+    assert_eq!(get(&page.replace("/7/", "/6/")).await, 404, "one that was replaced");
+    assert_eq!(get(&page.replace("guide.html", "notes.txt")).await, 404, "no part of a page");
+    assert_eq!(get(&page.replace("guide.html", "..%2Fguide.html")).await, 404);
+    assert_eq!(send(&p.host, "POST", page, &host, "").await.status, 404, "it is only read");
+    assert_eq!(send(&p.host, "GET", page, &[("Host", "evil.example")], "").await.status, 421);
+    // The key opens nothing else.
+    let h = [host[0], ("X-Rehearse-Token", key)];
+    assert_eq!(send(&p.host, "GET", "/api/guides", &h, "").await.status, 401);
+    p.close().await;
+}
+
+/// The events of a kind, as the feed gives them, until one that `last` is true of.
+async fn told(p: &Page, kind: &str, act: impl AsyncFnOnce(), last: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let c = TcpStream::connect(&p.host).await.unwrap();
+    let (read, mut write) = c.into_split();
+    let ask = format!("GET /api/events HTTP/1.1\r\nHost: {}\r\nX-Rehearse-Token: {}\r\n\r\n", p.host, p.token);
+    write.write_all(ask.as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(read).lines();
+    // Its first line says that it is there.
+    assert!(lines.next_line().await.unwrap().unwrap().contains("200"));
+    act().await;
+    let mut all = Vec::new();
+    let read = async {
+        while let Some(l) = lines.next_line().await.unwrap() {
+            let Some(e) = l.strip_prefix("data: ").and_then(|d| serde_json::from_str::<Value>(d).ok()) else {
+                continue;
+            };
+            if e["type"] == kind {
+                all.push(e.clone());
+                if last(&e) {
+                    break;
+                }
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), read).await.unwrap();
+    all
+}
+
+#[tokio::test]
+async fn a_video_is_drawn_one_at_a_time_and_stopped() {
+    let p = Page::open(None).await;
+    let draw = async |guide: &str| p.ask("POST", "/api/guides/draw", json!({ "guide": guide })).await.status;
+    let ended = |e: &Value| ["done", "failed", "stopped"].contains(&e["state"].as_str().unwrap());
+    let states = |all: &[Value]| all.iter().map(|e| e["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    let all = told(&p, "guide", async || assert_eq!(draw("quick").await, 200), ended).await;
+    assert_eq!(states(&all), ["started", "said", "done"]);
+    assert_eq!((&all[1]["line"], &all[1]["wrong"]), (&json!("drawing quick"), &json!(false)));
+    let all = told(&p, "guide", async || assert_eq!(draw("broken").await, 200), ended).await;
+    assert_eq!(all.last().unwrap()["message"], "the browser is gone");
+
+    let act = async || {
+        assert_eq!(draw("pay/en").await, 200);
+        assert_eq!(draw("quick").await, 409, "one at a time");
+        assert_eq!(p.ask("GET", "/api/guides", Value::Null).await.json()["drawing"], "pay/en");
+        assert_eq!(p.ask("DELETE", "/api/guides/draw", Value::Null).await.status, 200);
+    };
+    let all = told(&p, "guide", act, ended).await;
+    assert_eq!((states(&all).last().unwrap().as_str(), &all[0]["guide"]), ("stopped", &json!("pay/en")));
+    assert_eq!(p.ask("GET", "/api/guides", Value::Null).await.json()["drawing"], Value::Null);
+    assert_eq!(p.ask("DELETE", "/api/guides/draw", Value::Null).await.status, 200, "with none to stop");
+    assert_eq!(draw("quick").await, 200, "the next may start");
+    p.close().await;
 }

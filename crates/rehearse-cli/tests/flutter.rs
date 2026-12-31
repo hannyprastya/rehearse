@@ -267,6 +267,91 @@ fn web_a_page_that_cannot_be_given_a_file_says_why() {
     }
 }
 
+/// A button that opens no chooser and a field that takes one file, said as for a page; and the app can
+/// still be given a file after either. (`flows/web/03-choose-file.yaml` is what goes well.)
+#[test]
+#[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
+fn web_a_flutter_app_that_cannot_be_given_a_file_says_why() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the app's file button was not tried");
+        return;
+    }
+    let site = example().join("build/web");
+    assert!(site.join("index.html").is_file(), "the web build is missing: run `cargo xtask driver`");
+    let steps = "  - chooseFile: { id: sync, file: a.csv }\n    optional: true\n  \
+                 - chooseFile: { id: chooseFile, file: [a.csv, b.csv] }\n    optional: true\n  \
+                 - chooseFile: { id: chooseFile, file: a.csv }\n  \
+                 - see: { id: picked, text: \"Chose a.csv: x\" }\n";
+    let dir = plain_page("", &[]);
+    let web = site.to_string_lossy().replace('\\', "/");
+    let yaml = format!("name: files\napp: {{ web: \"{web}\" }}\nsteps:\n{SIGN_IN}{steps}");
+    std::fs::write(dir.path().join("flows/files.yaml"), yaml).unwrap();
+    for f in ["a.csv", "b.csv"] {
+        std::fs::write(dir.path().join(f), "x").unwrap();
+    }
+    let out = tempfile::tempdir().unwrap();
+    let o = rehearse(dir.path(), &["test", "--platform", "web", "--output", out.path().to_str().unwrap()]);
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{said}");
+    for why in ["a tap on it opened no file chooser", "its field takes one file, and the step gives it 2"] {
+        assert!(said.contains(why), "{why}: {said}");
+    }
+}
+
+/// As a person does in Studio, and an agent in its shell: the menu's item is tapped, the file asked for is
+/// given, and the flow gets the one step that does both. The item is gone by then, so it is not tapped again.
+#[test]
+#[ignore = "needs the example app built for the web, and Chrome or Edge: cargo xtask driver"]
+fn web_a_sessions_tap_that_opens_a_file_chooser_is_given_the_file_next() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so a session's file chooser was not tried");
+        return;
+    }
+    let site = example().join("build/web");
+    assert!(site.join("index.html").is_file(), "the web build is missing: run `cargo xtask driver`");
+    let ws = plain_page("", &[]);
+    let dir = ws.path();
+    std::fs::write(dir.join("a.csv"), "x").unwrap();
+    let web = site.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        dir.join("flows/start.yaml"),
+        format!("name: start\napp: {{ web: \"{web}\" }}\nsteps:\n  - wait: 1ms\n"),
+    )
+    .unwrap();
+    let o = rehearse(dir, &["session", "start", "flows/start.yaml", "--platform", "web"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let does = |step: &str| {
+        let o = rehearse(dir, &["do", step]);
+        assert_eq!(o.status.code(), Some(0), "{step}: {}", text(&o));
+        text(&o)
+    };
+    does("setText: { id: pin, to: \"1234\" }");
+    let plain = does("tap: { id: signIn }");
+    assert!(!plain.contains("file chooser"), "{plain}");
+    does("tap: { id: more }");
+    let item = ref_of(&text(&rehearse(dir, &["tree"])), "\"Import\"");
+    let tapped = does(&format!("tap: {{ ref: {item} }}"));
+    assert!(tapped.contains("it opened a file chooser, which waits for its file"), "{tapped}");
+    does("chooseFile: { text: Import, file: a.csv }");
+    does("see: { id: picked, text: \"Chose a.csv: x\" }");
+    // One that is not wanted is closed by going on, and the app hears so.
+    assert!(does("tap: { id: chooseFile }").contains("file chooser"));
+    does("see: { id: picked, text: Nothing chosen }");
+
+    let o = rehearse(dir, &["steps", "--out", "flows/recorded.yaml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let recorded = std::fs::read_to_string(dir.join("flows/recorded.yaml")).unwrap();
+    assert!(recorded.contains("chooseFile") && !recorded.contains("ref:"), "{recorded}");
+    assert_eq!(recorded.matches("Import").count(), 1, "the tap is the step's own: {recorded}");
+    std::fs::remove_file(dir.join("flows/start.yaml")).unwrap();
+    let o = rehearse(dir, &["test", "flows/recorded.yaml", "--platform", "web"]);
+    assert_eq!(o.status.code(), Some(0), "{}\n{recorded}", text(&o));
+}
+
 #[test]
 #[ignore = "needs Chrome or Edge: cargo xtask driver"]
 fn web_a_page_of_each_of_two_apps_goes_to_its_own_link() {
@@ -781,6 +866,38 @@ fn an_agent_over_mcp_explores_the_real_app_and_its_flow_replays() {
     assert!(status.success(), "the server ends when its input does");
 }
 
+/// The PIN is set and the screen open, and it locks again before the app starts: a phone left alone while
+/// the flow's `setup:` ran, or a person's lock screen that comes up long after they do.
+#[test]
+#[ignore = "needs the example's APK and an Android device or emulator: cargo xtask driver"]
+fn android_a_screen_that_locks_before_the_app_starts_is_opened_with_the_flows_pin() {
+    let _device = device();
+    let apk = example().join("build/app/outputs/flutter-apk/app-release.apk");
+    assert!(apk.is_file(), "{} is not built: run `cargo xtask driver` with a device attached", apk.display());
+    let adb = rehearse_platform_android::Adb::find().expect("adb");
+    let dir = tempfile::tempdir().unwrap();
+    // JSON is YAML too.
+    let flow = serde_json::json!({
+        "name": "locked",
+        "devices": { "phone": { "pin": "2580" } },
+        "app": {
+            "android": { "apk": apk, "package": "dev.rehearse.rehearse_example" },
+            "device": "phone",
+            "driver": "outside",
+        },
+        "setup": [{ "run": [adb.program(), "shell", "input keyevent KEYCODE_SLEEP"] }],
+        "steps": [{ "see": { "id": "pin" } }],
+    });
+    std::fs::write(dir.path().join("rehearse.yaml"), "name: locked\nflows: [flows/*.yaml]\n").unwrap();
+    std::fs::create_dir(dir.path().join("flows")).unwrap();
+    std::fs::write(dir.path().join("flows/locked.yaml"), flow.to_string()).unwrap();
+    let out = dir.path().join("out");
+    let o = rehearse(dir.path(), &["test", "--platform", "android", "--output", out.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    // The lock the run set is taken off again.
+    assert!(on_device("locksettings verify").contains("verified successfully"));
+}
+
 #[test]
 #[ignore = "needs the example's APK and two Android devices or emulators: cargo xtask driver"]
 fn android_two_people_on_two_phones() {
@@ -849,7 +966,7 @@ fn holds_text(body: &str, secret: &str) -> bool {
             || after.strip_prefix('.').is_some_and(|a| a.starts_with(digit));
         let time =
             after.trim_start().strip_prefix("ms").is_some_and(|a| !a.starts_with(|c: char| c.is_ascii_alphanumeric()));
-        !(longer || time || before.ends_with("\":"))
+        !(longer || time || before.trim_end().ends_with("\":"))
     })
 }
 
@@ -862,6 +979,7 @@ fn a_secret_is_found_as_text_and_not_as_a_duration() {
     assert!(!holds_text("{\"durationMs\":2580,\"x\":1}", "2580"));
     assert!(!holds_text("took 2580ms", "2580"));
     assert!(!holds_text("took 2580 ms", "2580"));
+    assert!(!holds_text("{\n  \"durationMs\": 2580\n}", "2580"), "run.json has a space after the colon");
     assert!(!holds_text("125801", "2580"));
 }
 
@@ -889,4 +1007,81 @@ fn web_a_platform_views_page_is_read_tapped_and_drawn() {
     let at = |x: u32, y: u32| p.rgba[((y * p.width + x) * 4) as usize];
     assert!(at(p.width / 2, p.height * 3 / 4) > 200, "the view's page is in the picture");
     assert!(at(p.width / 2, 2) < 100, "and the app's own bar around it");
+}
+
+/// A video guide's pictures of a page are drawn finer than its screen, and what a step touches is
+/// where the storyboard says, in their own pixels: on a page that is scrolled too.
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_video_guides_pictures_are_finer_and_its_marks_fit_them() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the page's guide was not made");
+        return;
+    }
+    let page = r#"<!doctype html><title>far down</title><body style="margin:0;height:4000px">
+        <button data-testid="go" aria-label="Go" style="position:absolute;left:120px;top:2600px;width:200px;height:60px;border:0;background:#f00"></button>"#;
+    let dir = plain_page(page, &[("go", "  - tap: { id: go }\n    say: Press it.\n")]);
+    let yaml = "name: page\nflows: [flows/*.yaml]\nguide: { size: 720p, titleCard: false, endCard: false, pace: 1 }\n";
+    std::fs::write(dir.path().join("rehearse.yaml"), yaml).unwrap();
+    let o = rehearse(dir.path(), &["guide", "--platform", "web", "--format", "video", "--locale", "en"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let guide = dir.path().join("guides/go/en");
+    let board: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(guide.join("storyboard.json")).unwrap()).unwrap();
+    let step = &board["steps"][0];
+    let n = |v: &serde_json::Value| v.as_f64().unwrap();
+    let (rect, wide) = (&step["rect"], n(&step["size"][0]));
+    let finer = n(&rect["width"]) / 200.0;
+    assert!(finer > 1.4, "drawn finer than the screen: {step}");
+    let mut png = png::Decoder::new(std::io::Cursor::new(std::fs::read(guide.join("01.png")).unwrap()));
+    png.set_transformations(png::Transformations::normalize_to_color8());
+    let mut png = png.read_info().unwrap();
+    let mut pixels = vec![0; png.output_buffer_size().unwrap()];
+    let shape = png.next_frame(&mut pixels).unwrap();
+    assert_eq!(f64::from(shape.width), wide);
+    let at = |x: f64, y: f64| {
+        let i = y as usize * shape.line_size + x as usize * shape.color_type.samples();
+        [pixels[i], pixels[i + 1], pixels[i + 2]]
+    };
+    let (x, y, w, h) = (n(&rect["x"]), n(&rect["y"]), n(&rect["width"]), n(&rect["height"]));
+    for (dx, dy, red) in
+        [(0.5, 0.5, true), (0.02, 0.05, true), (0.98, 0.95, true), (-0.02, 0.5, false), (0.5, 1.08, false)]
+    {
+        let seen = at(x + w * dx, y + h * dy);
+        assert_eq!(seen == [255, 0, 0], red, "{dx} {dy}: {seen:?}, {rect}");
+    }
+}
+
+/// A page's `confirm()` holds it still: no picture can be taken of it, so the last one stands for it,
+/// what the guide blurs covered in it still, though all there is to read then is the dialog.
+#[test]
+#[ignore = "needs Chrome or Edge: cargo xtask driver"]
+fn web_a_guides_blur_stays_while_the_page_has_a_dialog_open() {
+    let _desktop = desktop();
+    let _browser = browser();
+    if rehearse_platform_desktop::web::find_browser().is_none() {
+        eprintln!("note: no Chrome, Edge or Chromium here, so the page's guide was not made");
+        return;
+    }
+    let page = r#"<!doctype html><title>asks</title><body style="margin:0">
+        <div data-testid="name" style="position:absolute;left:40px;top:40px;width:300px;height:60px;background:#f00">Ada</div>
+        <button data-testid="ask" aria-label="Ask" style="position:absolute;left:40px;top:200px;width:200px;height:60px"
+          onclick="confirm('Sure?')"></button>"#;
+    let steps = "  - tap: { id: ask }\n    say: Ask.\n  - tap: { id: dialog.ok }\n    say: Say yes.\n";
+    let dir = plain_page(page, &[("ask", steps)]);
+    let yaml = "name: page\nflows: [flows/*.yaml]\nguide: { size: 720p, titleCard: false, endCard: false, pace: 1, blur: [{ id: name }] }\n";
+    std::fs::write(dir.path().join("rehearse.yaml"), yaml).unwrap();
+    let o = rehearse(dir.path(), &["guide", "--platform", "web", "--format", "video", "--locale", "en"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let guide = dir.path().join("guides/ask/en");
+    let first = rehearse_core::picture::Picture::from_png(&std::fs::read(guide.join("01.png")).unwrap()).unwrap();
+    for name in ["01.png", "01-after.png", "02.png", "02-after.png"] {
+        let png = std::fs::read(guide.join(name)).unwrap_or_else(|e| panic!("{name}: {e}: {}", text(&o)));
+        let p = rehearse_core::picture::Picture::from_png(&png).unwrap();
+        assert_eq!(p.width, first.width, "{name} is as fine as the others");
+        let red = p.rgba.chunks(4).filter(|p| p[..3] == [255, 0, 0]).count();
+        assert_eq!(red, 0, "{name}: nothing of the name's box as it was");
+    }
 }

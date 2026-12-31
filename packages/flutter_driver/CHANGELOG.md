@@ -2,8 +2,10 @@
 
 ## 1.2.0
 
-- Released together with Rehearse 1.2.0. Nothing else changes in the driver: an app built with 1.1.0
-  works as before.
+- The driver takes finer pictures than the screen's own when Rehearse asks for them, as it does for
+  the video guides of 1.2.0, so an app's text stays sharp when the video comes close.
+- Released together with Rehearse 1.2.0. An app built with 1.1.0 works with it too; its pictures are
+  as fine as its screen.
 
 ## 1.1.0
 

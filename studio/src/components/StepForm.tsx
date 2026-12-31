@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Crosshair } from "lucide-react";
+import { Crosshair, EyeOff } from "lucide-react";
 import type { Json, Step } from "../api/types";
 import { hasSelector, writeStep, type StepAt } from "../flow/yaml";
 import type { Studio } from "../useStudio";
@@ -37,6 +37,11 @@ const WORDS: Record<string, string> = {
   timeout: "Wait at most",
   optional: "May fail",
   on: "App",
+  say: "Words in a guide",
+  callout: "Guide: beside it",
+  dim: "Guide: darken the rest",
+  zoom: "Guide: how close",
+  hold: "Guide: then hold",
 };
 
 /** A step's values as fields. What it does stays; a step of another kind is another step. */
@@ -128,13 +133,23 @@ export function StepForm({ studio, step, onClose }: { studio: Studio; step: Step
             type="button"
             size="xs"
             variant="outline"
-            className="mr-auto"
             disabled={!studio.screen}
-            onClick={() => studio.setPointing(step.index)}
+            onClick={() => studio.setPointing({ step: step.index })}
           >
             <Crosshair className="h-3 w-3" /> Point at another element
           </Button>
         )}
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className="mr-auto"
+          disabled={!studio.screen}
+          onClick={() => studio.setPointing({ step: step.index, cover: true })}
+          title="Point at something this step's pictures are not to show, such as a customer's name: it is painted over in every guide made from now on"
+        >
+          <EyeOff className="h-3 w-3" /> Cover in guides
+        </Button>
         <Button type="button" size="xs" variant="outline" onClick={onClose}>
           Cancel
         </Button>

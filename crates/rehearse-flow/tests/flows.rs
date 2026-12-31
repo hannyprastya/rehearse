@@ -644,3 +644,230 @@ fn a_step_no_build_of_its_app_can_do_is_refused_with_its_line() {
         read(passes).unwrap_or_else(|e| panic!("{e}\n{passes}"));
     }
 }
+
+fn guide(yaml: &str) -> Result<rehearse_flow::GuideSpec, String> {
+    let g: rehearse_flow::GuideSpec = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+    g.check().map(|()| g)
+}
+
+#[test]
+fn a_guides_look_and_what_makes_no_sense_in_one() {
+    let g = guide("{ style: promo, background: '#101426', captions: side, size: 1440p, fps: 60, endCard: false, done: { en: All set, de: Fertig } }").unwrap();
+    assert_eq!(g.done.unwrap().in_language("de-AT"), "Fertig");
+    for (yaml, says) in [
+        ("fps: 24", "`fps` is 30 or 60"),
+        ("captions: left", "`captions: left` is one of auto, bottom"),
+        ("captions: { at: left }", "`captions: left` is one of auto, bottom"),
+        ("captions: { style: pop }", "`captions: { style: pop }` is one of bar, title, lower, card"),
+        ("captions: { size: 3 }", "is 0.6 to 1.6"),
+        ("captions: { colour: red }", "unknown field `colour`"),
+        ("captions: [top]", "`captions` is a place (auto, bottom, top, side, none) or a map"),
+        ("size: 4k", "1440p"),
+        ("background: '#123'", "is a colour such as"),
+        ("style: ../elsewhere", "a folder inside the workspace"),
+        ("style: /etc", "a folder inside the workspace"),
+        ("done: [a]", "words per language"),
+        ("sparkle: true", "unknown field `sparkle`"),
+    ] {
+        let e = guide(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+    // The workspace's is looked at as a flow's is.
+    assert!(rehearse_flow::Workspace::from_yaml("guide: { fps: 24 }").unwrap_err().to_string().contains("30 or 60"));
+}
+
+#[test]
+fn a_flow_that_moves_its_captions_keeps_how_the_workspace_sets_them() {
+    let theirs = guide("captions: { style: title, size: 1.2, at: side }").unwrap().look();
+    let ours = guide("captions: top").unwrap().look().over(&theirs).captions.unwrap();
+    assert_eq!(
+        (ours.at.as_deref(), ours.style.as_deref(), ours.size, ours.count),
+        (Some("top"), Some("title"), Some(1.2), None)
+    );
+    let ours = guide("captions: { style: card, count: false }").unwrap().look().over(&theirs).captions.unwrap();
+    assert_eq!((ours.at.as_deref(), ours.style.as_deref(), ours.count), (Some("side"), Some("card"), Some(false)));
+    assert_eq!(guide("{}").unwrap().look().over(&theirs).captions, theirs.captions);
+}
+
+fn shown(show: &str) -> Result<rehearse_flow::Show, String> {
+    let yaml = format!(
+        "name: X\napp: {{ windows: app.exe }}\nsteps:\n  - tap: {{ id: pay }}\n    say: Tap it.\n    show: {show}\n"
+    );
+    Flow::from_yaml(&yaml).map_err(|e| e.to_string()).map(|f| f.steps[0].show.clone().unwrap())
+}
+
+#[test]
+fn how_a_guide_shows_a_step_and_what_makes_no_sense_there() {
+    let s = shown(
+        "{ zoom: 2.5, hold: 2s, callout: { en: Takes card, de: Nimmt Karten }, dim: true, blur: [{ id: total }], speak: Now pay. }",
+    )
+    .unwrap();
+    assert_eq!((s.zoom, s.hold, s.dim), (Some(2.5), Some(rehearse_flow::Dur(std::time::Duration::from_secs(2))), true));
+    assert!(matches!(&s.callout, Some(rehearse_flow::Say::PerLanguage(by)) if by["de"] == "Nimmt Karten"));
+    assert_eq!(s.blur[0].describe(), "id=total");
+    assert_eq!(s.speak, Some(rehearse_flow::Speak::Words(rehearse_flow::Say::Words("Now pay.".into()))));
+    // `false`: no closer than the whole screen, and nothing spoken.
+    let s = shown("{ zoom: false, speak: false }").unwrap();
+    assert_eq!((s.zoom, s.speak), (Some(1.0), Some(rehearse_flow::Speak::Nothing)));
+    for (yaml, says) in [
+        ("{ zoom: 4 }", "`zoom` is 1 to 3, or false"),
+        ("{ zoom: true }", "`zoom` is 1 to 3, or false"),
+        ("{ speak: true }", "`speak` is words, a recording (`{ file: audio/pay.wav }`), or false for silence"),
+        ("{ speak: { file: '' } }", "is a sound file, or one per language"),
+        ("{ speak: { file: { en: a.wav, de: ' ' } } }", "is a sound file, or one per language"),
+        ("{ speak: { file: [a.wav] } }", "`speak: { file }`"),
+        ("{ speak: { file: a.wav, volume: 1 } }", "a recording has no `volume`: it has file, words"),
+        ("{ hold: 2 }", "needs a unit"),
+        ("{ hold: 5m }", "`hold` is at most 60s"),
+        ("{ blur: { id: total } }", "`blur` is a list of selectors: [{ id: total }]"),
+        ("{ blur: [{}] }", "`blur` has an empty selector"),
+        ("{ blur: [{ text: \"/(/\" }] }", "is not a regular expression"),
+        ("{ blurr: [] }", "`show` has no `blurr`: it has zoom, hold"),
+        ("{}", "`show` is empty"),
+        ("big", "`show` is a map of zoom, hold"),
+    ] {
+        let e = shown(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+}
+
+#[test]
+fn a_recording_is_one_file_or_one_for_each_language() {
+    let speak = |yaml: &str| shown(&format!("{{ speak: {yaml} }}")).unwrap().speak.unwrap();
+    let one = speak("{ file: audio/pay.wav }");
+    assert_eq!((one.recording("de"), one.words_in("de")), (Some("audio/pay.wav"), None));
+    let each = speak("{ file: { en: en/pay.wav, pt-BR: br/pay.wav }, words: { en: Then pay., de: Dann zahlen. } }");
+    assert_eq!((each.recording("en-GB"), each.recording("pt-BR")), (Some("en/pay.wav"), Some("br/pay.wav")));
+    assert_eq!(each.recording("de"), None, "another language's says other words");
+    assert_eq!(each.words_in("de"), Some("Dann zahlen."));
+    assert_eq!((speak("Now pay.").recording("en"), speak("false").words_in("en")), (None, Some("")));
+    // As written, back again.
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: pay }\n    say: Tap it.\n    show: { speak: { file: { en: en/pay.wav }, words: Then pay. } }\n  - repeat:\n      times: 2\n      steps:\n        - tap: { id: more }\n          say: More.\n          show: { speak: { file: more.wav } }\n";
+    let steps = Flow::from_yaml(yaml).unwrap().steps;
+    let back = serde_yaml_ng::to_string(&steps[0]).unwrap();
+    assert_eq!(serde_yaml_ng::from_str::<rehearse_flow::Step>(&back).unwrap(), steps[0], "{back}");
+    let files: Vec<&str> = rehearse_flow::recordings(&steps).iter().flat_map(|r| r.files()).collect();
+    assert_eq!(files, ["en/pay.wav", "more.wav"], "in steps within steps too");
+}
+
+#[test]
+fn what_is_heard_over_a_guides_title_card() {
+    let look = guide("{ speak: { file: audio/hello.wav, words: Hello. } }").unwrap().look();
+    let base = std::path::Path::new("ws");
+    let speak = look.from_folder(base).speak.unwrap();
+    assert_eq!(speak.recording("en").map(std::path::Path::new), Some(base.join("audio/hello.wav").as_path()));
+    assert_eq!(speak.words_in("en"), Some("Hello."));
+    assert_eq!(guide("{ speak: false }").unwrap().speak, Some(rehearse_flow::Speak::Nothing));
+    for (yaml, says) in [
+        ("{ speak: { t: hello } }", "`speak` is words as they are, not `{ t: key }`"),
+        ("{ speak: 'Hello ${name}.' }", "with no `${…}` in them"),
+        ("{ speak: true }", "`speak` is words, a recording"),
+    ] {
+        let e = guide(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+}
+
+#[test]
+fn a_step_writes_its_show_as_it_was_given() {
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: pay }\n    say: Tap it.\n    show: { zoom: false, hold: 1500ms, dim: true, blur: [{ id: total }], speak: false }\n";
+    let step = Flow::from_yaml(yaml).unwrap().steps.remove(0);
+    let back = serde_yaml_ng::to_string(&step).unwrap();
+    assert_eq!(serde_yaml_ng::from_str::<rehearse_flow::Step>(&back).unwrap(), step, "{back}");
+    assert!(back.contains("speak: false") && back.contains("zoom: false") && !back.contains("callout"), "{back}");
+}
+
+#[test]
+fn a_guides_music_and_voice_and_a_flow_that_has_neither() {
+    let ours = guide(
+        "{ music: { file: audio/bed.mp3, volume: 0.4 }, voice: { voice: { en: abc123, de: def456 }, settings: { speed: 1.1 } } }",
+    )
+    .unwrap()
+    .look();
+    let base = std::path::Path::new("ws");
+    let look = guide("{ style: promo }").unwrap().look().over(&ours).from_folder(base);
+    let music = look.music.as_ref().unwrap().on().unwrap();
+    assert_eq!(std::path::Path::new(&music.file), base.join("audio/bed.mp3"));
+    let voice = look.voice.as_ref().unwrap().on().unwrap();
+    assert_eq!(voice.voice.as_ref().unwrap().in_language("de-AT"), "def456");
+    assert_eq!((voice.provider(), voice.key_var()), ("elevenlabs", Some("ELEVENLABS_API_KEY")));
+    // Turned off in a flow, where the workspace has them.
+    let quiet = guide("{ music: false, voice: false }").unwrap().look().over(&ours);
+    assert!(quiet.music.unwrap().on().is_none() && quiet.voice.unwrap().on().is_none());
+    for (yaml, says) in [
+        ("{ music: { file: a.mp3, volume: 25 } }", "`volume` is 0 to 1"),
+        ("{ music: { flie: a.mp3 } }", "unknown field `flie`"),
+        ("{ music: a.mp3 }", "a map, or false for none, not text"),
+        ("{ music: true }", "a map, or false for none"),
+        ("{ voice: { provider: other, voice: a } }", "the providers are elevenlabs, google, openai, system"),
+        ("{ voice: { provider: elevenlabs } }", "is the voice's id"),
+        ("{ voice: { provider: system, model: x } }", "is this machine's own: it has no `model`"),
+        ("{ voice: { provider: system, voice: --version } }", "is the voice's name"),
+        (
+            "{ voice: { provider: system, settings: { style: 0.5 } } }",
+            "`style` is ElevenLabs' alone: `system` has `speed`",
+        ),
+        ("{ voice: { provider: google } }", "is the voice's whole name, as Google gives it: `de-DE-Neural2-F`"),
+        ("{ voice: { provider: google, voice: { en: Kore } } }", "is the voice's whole name, as Google gives it"),
+        (
+            "{ voice: { provider: google, voice: de-DE-Neural2-F, settings: { stability: 1 } } }",
+            "`stability` is ElevenLabs' alone: `google` has `speed` and `pitch`",
+        ),
+        ("{ voice: { provider: google, voice: de-DE-Neural2-F, settings: { pitch: 21 } } }", "`pitch` is -20 to 20"),
+        ("{ voice: { voice: a, settings: { pitch: 1 } } }", "`pitch` is Google's alone: `elevenlabs` has none"),
+        ("{ voice: { provider: system, settings: { speed: 3 } } }", "`speed` is 0.5 to 2"),
+        ("{ voice: { provider: openai, voice: a, model: m } }", "needs `url:`: it is a server of your own"),
+        ("{ voice: { provider: openai, url: http://localhost:1/v1, voice: a } }", "needs `model:`"),
+        ("{ voice: { voice: a/../b } }", "is the voice's id"),
+        ("{ voice: { voice: {} } }", "is the voice's id"),
+        ("{ voice: { voice: a, settings: { speed: 2 } } }", "`speed` is 0.7 to 1.2"),
+        ("{ voice: { voice: a, url: http://localhost.example.com } }", "must be https://"),
+        ("{ voice: { voice: a, key: secret } }", "unknown field `key`"),
+    ] {
+        let e = guide(yaml).unwrap_err();
+        assert!(e.contains(says), "{yaml}: {e}");
+    }
+    guide("{ voice: { voice: a, url: http://localhost:8080 } }").unwrap();
+    // A key is asked for where a service is, and for a server on this machine when one is named.
+    for (voice, key) in [
+        ("provider: system", None),
+        ("provider: system, voice: { en: Hazel, de: Hedda }, settings: { speed: 1.4 }", None),
+        ("provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: af_heart", None),
+        ("provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: a, keyEnv: K", Some("K")),
+        ("provider: openai, url: https://speech.example.com/v1, model: m, voice: a", Some("OPENAI_API_KEY")),
+        ("provider: google, voice: { en: en-GB-Neural2-A, de: de-DE-Neural2-F }", Some("GOOGLE_API_KEY")),
+        ("provider: google, voice: Kore, model: m, settings: { speed: 0.5, pitch: -20 }", Some("GOOGLE_API_KEY")),
+    ] {
+        let look = guide(&format!("{{ voice: {{ {voice} }} }}")).unwrap().look();
+        assert_eq!(look.voice.unwrap().on().unwrap().key_var(), key, "{voice}");
+    }
+}
+
+#[test]
+fn a_guides_blur_is_the_workspaces_and_the_flows_together() {
+    let g = guide("{ blur: [{ id: customerName }] }").unwrap();
+    assert_eq!(g.blur[0].describe(), "id=customerName");
+    for (yaml, says) in
+        [("{ blur: [{}] }", "`blur` has an empty selector"), ("{ blur: [{ ref: e1 }] }", "`ref` is for a session")]
+    {
+        assert!(guide(yaml).unwrap_err().contains(says), "{yaml}: {}", guide(yaml).unwrap_err());
+    }
+    assert!(rehearse_flow::Workspace::from_yaml("guide: { blur: [{}] }").is_err(), "checked in a workspace too");
+}
+
+#[test]
+fn a_flows_look_goes_over_the_workspaces_and_names_its_files_whole() {
+    let flow = guide("{ style: promo, background: '#101426', endCard: true }").unwrap().look();
+    let ours =
+        guide("{ style: styles/acme, logo: art/logo.svg, background: art/bg.jpg, endCard: false }").unwrap().look();
+    let base = std::path::Path::new("ws");
+    let look = flow.over(&ours).from_folder(base);
+    assert_eq!((look.style.as_deref(), look.background.as_deref()), (Some("promo"), Some("#101426")));
+    assert_eq!(
+        (look.end_card, look.logo),
+        (Some(true), Some(base.join("art/logo.svg").to_string_lossy().into_owned()))
+    );
+    let look = ours.from_folder(base);
+    assert_eq!(look.own_style().map(std::path::Path::new), Some(base.join("styles/acme").as_path()));
+    assert_eq!(look.background.as_deref().map(std::path::Path::new), Some(base.join("art/bg.jpg").as_path()));
+}

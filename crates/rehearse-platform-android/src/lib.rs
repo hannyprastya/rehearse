@@ -590,21 +590,24 @@ impl AndroidDevice {
 
     /// Wakes the device and has its lock screen go, or fails, saying why it can't start an app now. One
     /// started with the screen off, or before the lock screen is gone, connects but draws nothing: its
-    /// steps would act on a screen that never changes.
+    /// steps would act on a screen that never changes. A screen that has locked since the flow's PIN opened
+    /// it is opened again: a person's lock screen comes up seconds after they do, and one left alone while
+    /// the flow's `setup:` ran locks by itself.
     async fn check_unlocked(&self) -> Result<(), DeviceError> {
         let until = tokio::time::Instant::now() + people::UNLOCKING;
         loop {
-            // A swipe-only lock screen goes; one with a PIN stays, and is reported.
+            // A swipe-only lock screen goes; one with a PIN stays, and is reported when the flow has none.
             let _ = self.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard").await;
             let users = self.shell("dumpsys user").await?;
             let trust = self.shell("dumpsys trust").await.unwrap_or_default();
             if let Some(why) = locked_reason(&users, &trust) {
-                return Err(DeviceError(format!("{}: {why}", self.serial)));
-            }
-            if !keyguard_showing(&self.shell("dumpsys window").await.unwrap_or_default()) {
+                if !self.has_a_pin() || tokio::time::Instant::now() > until {
+                    return Err(DeviceError(format!("{}: {why}", self.serial)));
+                }
+                self.unlock().await?;
+            } else if !keyguard_showing(&self.shell("dumpsys window").await.unwrap_or_default()) {
                 return Ok(());
-            }
-            if tokio::time::Instant::now() > until {
+            } else if tokio::time::Instant::now() > until {
                 return Err(DeviceError(format!(
                     "{}: the lock screen is still up after {}s: unlock the device",
                     self.serial,

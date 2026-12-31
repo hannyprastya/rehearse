@@ -73,6 +73,13 @@ impl Collect {
     }
 }
 
+/// Whether a text has these digits as a number of their own: within a clock's or a seed's they come by chance.
+fn has_number(text: &str, digits: &str) -> bool {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    text.match_indices(digits)
+        .any(|(i, _)| !digit(text[..i].chars().next_back()) && !digit(text[i + digits.len()..].chars().next()))
+}
+
 struct Rig {
     engine: Engine,
     device: Arc<FakeDevice>,
@@ -510,7 +517,7 @@ async fn secrets_are_masked_in_every_result() {
     let text = String::from_utf8(tree.2).unwrap();
     assert!(!text.contains("9876") && text.contains("***"), "{text}");
     let all = serde_json::to_string(&c.events()).unwrap();
-    assert!(!all.contains("9876"), "a secret reached an event");
+    assert!(!has_number(&all, "9876"), "a secret reached an event");
 }
 
 #[tokio::test]
@@ -759,7 +766,7 @@ async fn the_devices_pin_is_set_typed_masked_and_put_back() {
         "locked before the app starts, unlocked after it stops"
     );
     let all = serde_json::to_string(&c.events()).unwrap();
-    assert!(!all.contains("4321"), "the device's PIN reached an event");
+    assert!(!has_number(&all, "4321"), "the device's PIN reached an event");
 }
 
 #[tokio::test]
@@ -1797,6 +1804,159 @@ async fn files_of_the_workspace_are_chosen_by_their_whole_path() {
     assert_eq!(chosen, [vec![whole("a.csv")], vec![whole("a.csv"), whole("b.csv")]]);
 }
 
+/// An app with its own driver on the web: its driver taps, and the browser's gives the files.
+#[tokio::test]
+async fn an_app_with_its_own_driver_on_the_web_is_given_files_through_its_browser() {
+    // As the Flutter driver says hello: it can't choose files, and names no such action.
+    let mut hello = fake_hello("web");
+    hello.actions.retain(|a| a != "chooseFile");
+    let (app, outside) = (FakeDriver::with_hello(ContractApp::new(), hello), FakeDriver::new(ContractApp::new()));
+    let (hub, page) = (FakeHub::new(), app.clone());
+    let device = FakeDevice::new("web", hub.clone(), move |_| Some(page.clone())).with_system(outside.clone());
+    outside.set_opens_chooser(true);
+    let engine = Engine::new(hub, vec![Arc::new(device)]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.csv"), "x").unwrap();
+    let yaml = "name: F\napp: { web: site }\nsteps:\n  - chooseFile: { id: signIn, file: a.csv }\n";
+    let c = run_on(&engine, yaml, &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(outside.chosen(), [vec![std::path::absolute(dir.path().join("a.csv")).unwrap()]]);
+    assert!(matches!(app.actions()[..], [Action::Tap { node: Some(_), .. }]), "{:?}", app.actions());
+}
+
+/// A session on a page whose taps open file choosers, its driver, and the folder of its files.
+async fn a_session_of_choosers() -> (rehearse_core::Session, Arc<FakeDriver>, tempfile::TempDir) {
+    let (r, dir) = browser_and_files();
+    let s = r
+        .engine
+        .start_session(session_source(&on_the_web("  - wait: 1ms\n")), options_in(dir.path()), Bus::new(Vec::new()))
+        .await
+        .unwrap();
+    let page = r.drivers.lock().unwrap()["app"].clone();
+    page.set_opens_chooser(true);
+    (s, page, dir)
+}
+
+/// The tap's answer names the step that gives the chooser its files. Taken next, it answers the one that
+/// is open: a menu's item is gone once it was tapped, and could not be tapped again.
+#[tokio::test]
+async fn a_sessions_tap_that_opens_a_file_chooser_names_the_step_to_take_in_its_place() {
+    let (s, page, dir) = a_session_of_choosers().await;
+    let tapped = s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert_eq!(tapped.status, StepStatus::Passed, "{tapped:?}");
+    let answer = serde_json::to_value(&tapped).unwrap();
+    assert_eq!(
+        answer["instead"],
+        serde_json::json!({ "step": { "chooseFile": { "id": "signIn", "file": "" } }, "needs": "file" })
+    );
+    let taps = page.actions().len();
+
+    // A file that isn't there leaves the chooser open, for the one that is.
+    let missing = s.step(step("chooseFile: { id: signIn, file: fixtures/none.csv }")).await.unwrap();
+    assert_eq!(missing.status, StepStatus::Failed);
+    let given = s.step(step("chooseFile: { id: signIn, file: fixtures/a.csv }")).await.unwrap();
+    assert_eq!(given.status, StepStatus::Passed, "{given:?}");
+    assert!(given.instead.is_none() && given.element == tapped.element, "{given:?}");
+    assert_eq!(page.actions().len(), taps, "nothing was tapped again");
+    assert_eq!(page.chosen(), [vec![std::path::absolute(dir.path().join("fixtures/a.csv")).unwrap()]]);
+
+    // The flow gets the one step, which does both.
+    let flow = Flow::from_yaml(&s.steps().await.unwrap()).unwrap();
+    let verbs: Vec<&str> = flow.steps.iter().map(|s| s.kind.verb()).collect();
+    assert_eq!(verbs, ["chooseFile"]);
+    s.stop().await;
+}
+
+/// As the tap named its element: by its ref, which nothing on screen has any more, or by what a flow writes.
+#[tokio::test]
+async fn an_open_chooser_is_answered_by_the_ref_that_was_tapped_too() {
+    let (s, page, _dir) = a_session_of_choosers().await;
+    // With its PIN typed, the button goes as it is tapped.
+    s.step(step("setText: { id: pin, to: \"1234\" }")).await.unwrap();
+    let lines = s.tree(None).await.unwrap();
+    let e = lines.iter().find(|l| l.contains("id=signIn")).unwrap().split_whitespace().next().unwrap().to_string();
+    s.step(step(&format!("tap: {{ ref: {e} }}"))).await.unwrap();
+    assert!(!s.tree(None).await.unwrap().iter().any(|l| l.contains("id=signIn")));
+    let taps = page.actions().len();
+    let given = s.step(step(&format!("chooseFile: {{ ref: {e}, file: fixtures/a.csv }}"))).await.unwrap();
+    assert_eq!(given.status, StepStatus::Passed, "{given:?}");
+    assert_eq!((page.actions().len(), page.chosen().len()), (taps, 1));
+    let flow = s.steps().await.unwrap();
+    assert!(flow.contains("id: signIn") && !flow.contains("ref:"), "{flow}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_step_that_is_not_the_choosers_closes_it_as_a_person_who_cancels() {
+    let (s, page, dir) = a_session_of_choosers().await;
+    s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert!(s.tree(None).await.is_ok() && page.chosen().is_empty(), "a look leaves it open");
+    let other = s.step(step("see: { id: pin }")).await.unwrap();
+    assert_eq!(other.status, StepStatus::Passed, "{other:?}");
+    assert_eq!(page.chosen(), [Vec::<std::path::PathBuf>::new()], "closed, with no file");
+    // From then on the step taps, as it does in a flow.
+    let taps = page.actions().len();
+    s.step(step("chooseFile: { id: signIn, file: fixtures/a.csv }")).await.unwrap();
+    assert_eq!(page.chosen()[1], [std::path::absolute(dir.path().join("fixtures/a.csv")).unwrap()]);
+    assert_eq!(page.actions().len(), taps, "by the fake's own way of choosing");
+    let verbs: Vec<String> =
+        Flow::from_yaml(&s.steps().await.unwrap()).unwrap().steps.iter().map(|s| s.kind.verb().to_string()).collect();
+    assert_eq!(verbs, ["tap", "see", "chooseFile"], "what was tapped and cancelled is what was done");
+    s.stop().await;
+}
+
+/// A step that gave its file to nothing is not in the tap's place, though it may fail and be passed over.
+#[tokio::test]
+async fn a_tap_stays_in_the_flow_until_its_chooser_was_answered() {
+    let (s, page, _dir) = a_session_of_choosers().await;
+    s.step(step("tap: { id: signIn }")).await.unwrap();
+    let missing = "chooseFile: { id: signIn, file: fixtures/none.csv }\noptional: true";
+    let passed_over = s.step(step(missing)).await.unwrap();
+    assert_eq!(passed_over.status, StepStatus::Warned, "{passed_over:?}");
+    let verbs = |yaml: String| -> Vec<String> {
+        Flow::from_yaml(&yaml).unwrap().steps.iter().map(|s| s.kind.verb().to_string()).collect()
+    };
+    assert_eq!(verbs(s.steps().await.unwrap()), ["tap", "chooseFile"]);
+    assert!(page.chosen().is_empty(), "still open");
+    s.stop().await;
+}
+
+/// A tap that failed is not the flow's, and nor is a step in its place.
+#[tokio::test]
+async fn a_tap_that_failed_names_no_step_for_the_chooser_it_opened() {
+    let (r, dir) = browser_and_files();
+    let mut o = options_in(dir.path());
+    o.workspace.fail_on_app_error = true;
+    let s =
+        r.engine.start_session(session_source(&on_the_web("  - wait: 1ms\n")), o, Bus::new(Vec::new())).await.unwrap();
+    let page = r.drivers.lock().unwrap()["app"].clone();
+    page.set_opens_chooser(true);
+    page.error("Bad state");
+    let tapped = s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert_eq!(tapped.status, StepStatus::Failed, "{tapped:?}");
+    assert!(tapped.instead.is_none(), "{tapped:?}");
+    assert_eq!(page.chosen(), [Vec::<std::path::PathBuf>::new()], "its chooser is closed");
+    s.stop().await;
+}
+
+/// A run's taps open what they open: only a session has someone to ask for the file.
+#[tokio::test]
+async fn a_flows_tap_holds_no_chooser_back_and_a_sessions_other_taps_say_nothing_of_one() {
+    let (r, dir) = browser_and_files();
+    let c = run(&r, &on_the_web("  - tap: { id: signIn }\n"), &options_in(dir.path())).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(r.drivers.lock().unwrap()["app"].watched(), 0);
+
+    let (s, page, _dir) = a_session_of_choosers().await;
+    page.set_opens_chooser(false);
+    let tapped = s.step(step("tap: { id: signIn }")).await.unwrap();
+    assert!(tapped.instead.is_none() && page.watched() == 1, "{tapped:?}");
+    assert!(!serde_json::to_string(&tapped).unwrap().contains("instead"));
+    s.step(step("see: { id: pin }")).await.unwrap();
+    assert!(page.chosen().is_empty(), "there was none to close");
+    s.stop().await;
+}
+
 #[tokio::test]
 async fn a_file_outside_the_workspace_or_that_is_not_there_is_never_chosen() {
     let (r, dir) = browser_and_files();
@@ -2095,21 +2255,544 @@ async fn a_video_guide_keeps_the_screen_as_it_is_and_the_screen_after() {
     assert_eq!(steps[0].2, "setText");
     assert_eq!(steps[0].3.as_deref(), Some("1234"), "what the step types");
     assert_eq!(steps[1].1.map(|r| (r.x, r.y)), Some((20.0, 180.0)), "the sign-in button's place");
-    let afters: Vec<Vec<usize>> = c
+    let afters: Vec<(Vec<usize>, bool)> = c
         .events()
         .into_iter()
         .filter_map(|e| match e {
-            Event::GuideAfter { step, .. } => Some(step),
+            Event::GuideAfter { step, new_screen, .. } => Some((step, new_screen)),
             _ => None,
         })
         .collect();
-    assert_eq!(afters, [vec![1], vec![2]], "a picture after each step");
+    assert_eq!(
+        afters,
+        [(vec![1], false), (vec![2], true)],
+        "a picture after each step, and whether it is another screen"
+    );
     // As it is: no ring drawn round the button.
     let (_, _, png) =
         c.artifacts().into_iter().find(|(p, k, _)| *k == ArtifactKind::Guide && p.ends_with("guide/02.png")).unwrap();
     let pic = rehearse_core::picture::Picture::from_png(&png).unwrap();
     let at = |x: u32, y: u32| pic.rgba[((y * pic.width + x) * 4) as usize..][..4].to_vec();
     assert_eq!(at(17, 177), [17, 177, 0, 255], "the screen's own pixel, not a ring");
+}
+
+#[tokio::test]
+async fn a_video_guides_finer_pictures_cover_the_secret_the_step_has_just_typed() {
+    let r = rig_with(|_| {
+        let d = FakeDriver::new(ContractApp::new());
+        let twice = (0..1200u32).flat_map(|y| (0..800u32).flat_map(move |x| [(x / 4) as u8, (y / 8) as u8, 90, 255]));
+        let png = rehearse_core::picture::Picture { width: 800, height: 1200, rgba: twice.collect() }.to_png().unwrap();
+        d.set_finer(png, 2.0);
+        Some(d)
+    });
+    let mut opts = options();
+    opts.guide = Some(rehearse_core::GuideOptions { all_steps: true, crop: false, video: true });
+    opts.workspace.secrets = vec!["pin".into()];
+    let yaml = "name: Sign in\napp: { windows: app.exe }\nvars: { pin: \"1234\" }\nsteps:\n  - setText: { id: pin, to: \"${pin}\" }\n  - tap: { id: signIn }\n";
+    let c = run(&r, yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let picture = |name: &str| {
+        let (_, _, png) = c.artifacts().into_iter().find(|(p, _, _)| p.ends_with(name)).unwrap();
+        rehearse_core::picture::Picture::from_png(&png).unwrap()
+    };
+    let at =
+        |p: &rehearse_core::picture::Picture, x: u32, y: u32| p.rgba[((y * p.width + x) * 4) as usize..][..4].to_vec();
+    let before = picture("guide/01.png");
+    assert_eq!((before.width, before.height), (800, 1200), "drawn finer than the screen");
+    assert_eq!(at(&before, 50, 210), [12, 26, 90, 255], "nothing typed yet, nothing covered");
+    // The field is at (20, 100) on the screen, so at (40, 200) in the picture.
+    assert_eq!(at(&picture("guide/01-after.png"), 50, 210), [40, 40, 40, 255], "the PIN just typed, covered");
+    assert_eq!(
+        at(&picture("guide/02.png"), 25, 105),
+        [6, 13, 90, 255],
+        "where it would be on the screen, left as it was"
+    );
+    let rects: Vec<_> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideStep { rect, .. } => rect.map(|r| (r.x, r.y)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects[1], (40.0, 360.0), "the button, in the picture's pixels");
+}
+
+/// The picture a guide's step has, and a colour in it.
+fn guide_picture(c: &Collect, name: &str) -> rehearse_core::picture::Picture {
+    let (_, _, png) = c.artifacts().into_iter().find(|(p, _, _)| p.ends_with(name)).unwrap();
+    rehearse_core::picture::Picture::from_png(&png).unwrap()
+}
+
+fn colour(p: &rehearse_core::picture::Picture, x: u32, y: u32) -> Vec<u8> {
+    p.rgba[((y * p.width + x) * 4) as usize..][..4].to_vec()
+}
+
+fn guided(all_steps: bool, video: bool) -> RunOptions {
+    let mut opts = options();
+    opts.guide = Some(rehearse_core::GuideOptions { all_steps, crop: false, video });
+    opts
+}
+
+#[tokio::test]
+async fn a_blur_covers_its_elements_in_every_guides_pictures() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    // The guide's blur on each step; the step's own on its step alone.
+    let yaml = "name: X\nguide: { blur: [{ text: Remember me }] }\napp: { windows: app.exe }\nsteps:\n  - setText: { id: pin, to: \"1234\" }\n    say: Enter it.\n    show: { blur: [{ id: pin }] }\n  - tap: { id: signIn }\n    say: Tap it.\n";
+    let c = run(&r, yaml, &guided(false, false)).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let (first, second) = (guide_picture(&c, "guide/01.png"), guide_picture(&c, "guide/02.png"));
+    let plain = |x: u32, y: u32| vec![(x % 256) as u8, (y % 256) as u8, 0, 255];
+    for at in [(60, 110), (200, 120)] {
+        assert_ne!(colour(&first, at.0, at.1), plain(at.0, at.1), "the PIN's field, on its step");
+        assert_eq!(colour(&second, at.0, at.1), plain(at.0, at.1), "and no other");
+    }
+    for p in [&first, &second] {
+        assert_ne!(colour(p, 60, 256), plain(60, 256), "the box's, on each");
+        assert_eq!(colour(p, 60, 500), plain(60, 500), "the rest as it was");
+    }
+    assert!(!c.events().iter().any(|e| matches!(e, Event::Log { message, .. } if message.contains("blur"))));
+}
+
+#[tokio::test]
+async fn a_steps_blur_that_covers_nothing_fails_it_and_a_guides_is_told() {
+    let yaml = |guide: &str, blur: &str| {
+        format!(
+            "name: X\nguide: {{ {guide} }}\napp: {{ windows: app.exe }}\nsteps:\n  - setText: {{ id: pin, to: \"1234\" }}\n    say: Enter it.\n  - tap: {{ id: signIn }}\n    say: Tap it.\n    show: {{ blur: [{{ id: {blur} }}] }}\n"
+        )
+    };
+    for video in [false, true] {
+        let c = run(&rig_showing(Arc::new(Mutex::new(0))), &yaml("title: T", "pim"), &guided(false, video)).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Failed]);
+        assert!(
+            c.failure_message().contains("`blur: id=pim` is on none of the step's pictures"),
+            "{}",
+            c.failure_message()
+        );
+    }
+    // What only the screen after shows is found there: a video has a picture of it.
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &yaml("title: T", "greeting"), &guided(false, true)).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    // For the whole guide: told, as a page it is on may not be in this one.
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &yaml("blur: [{ id: custmer }]", "pin"), &guided(false, false))
+        .await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let told = c.events().into_iter().find_map(|e| match e {
+        Event::Log { message, level: rehearse_protocol::LogLevel::Warning, .. } => Some(message),
+        _ => None,
+    });
+    assert_eq!(told.as_deref(), Some("the guide's `blur: id=custmer` was on no screen, so it covered nothing"));
+    // Without a guide, a run has no pictures to blur, and nothing to say.
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &yaml("title: T", "pim"), &options()).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+}
+
+/// A page with a customer's name, and a dialog over it: while it is open the tree has only the
+/// dialog's elements, as Flutter's has, though the page is seen through its shade.
+#[derive(Debug)]
+struct OverPage {
+    open: bool,
+    driver: Arc<std::sync::OnceLock<Arc<FakeDriver>>>,
+}
+
+impl OverPage {
+    fn screen(open: bool) -> Vec<u8> {
+        let rgba = (0..300u32).flat_map(|y| {
+            (0..400u32).flat_map(move |x| {
+                let name = (20..220).contains(&x) && (20..44).contains(&y) && (x / 2 * 7 + y / 2 * 13) % 11 < 4;
+                let v: u8 = if name { 20 } else { 250 };
+                let over = open && (100..300).contains(&x) && (120..240).contains(&y);
+                let v = if over {
+                    255
+                } else if open {
+                    (f64::from(v) * 0.46) as u8
+                } else {
+                    v
+                };
+                [v, v, v, 255]
+            })
+        });
+        rehearse_core::picture::Picture { width: 400, height: 300, rgba: rgba.collect() }.to_png().unwrap()
+    }
+}
+
+impl rehearse_ports::fake::FakeApp for OverPage {
+    fn tree(&self) -> Vec<rehearse_protocol::Element> {
+        let el = |node: u64, id: &str, label: &str, r: (f64, f64, f64, f64)| rehearse_protocol::Element {
+            node: rehearse_protocol::NodeId(node),
+            id: Some(id.into()),
+            label: Some(label.into()),
+            rect: rehearse_protocol::Rect { x: r.0, y: r.1, width: r.2, height: r.3 },
+            ..Default::default()
+        };
+        if self.open {
+            vec![el(3, "ok", "OK", (200.0, 200.0, 60.0, 30.0))]
+        } else {
+            vec![
+                el(1, "name", "Ada Lovelace", (20.0, 20.0, 200.0, 24.0)),
+                el(2, "ask", "Ask", (20.0, 100.0, 60.0, 30.0)),
+            ]
+        }
+    }
+    fn act(&mut self, _: &Action) -> Result<(), rehearse_ports::DriverError> {
+        self.open = !self.open;
+        if let Some(d) = self.driver.get() {
+            d.set_screen(Self::screen(self.open));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn what_a_dialog_shades_is_covered_though_the_tree_has_it_no_more() {
+    let rig = || {
+        rig_with(|_| {
+            let own = Arc::new(std::sync::OnceLock::new());
+            let d = FakeDriver::new(OverPage { open: false, driver: own.clone() });
+            d.set_screen(OverPage::screen(false));
+            own.set(d.clone()).ok()?;
+            Some(d)
+        })
+    };
+    let steps = "steps:\n  - tap: { id: ask }\n  - tap: { id: ok }\n    say: Tap OK.\n";
+    let blur = format!("name: X\nguide: {{ blur: [{{ id: name }}] }}\napp: {{ windows: app.exe }}\n{steps}");
+    let secret = format!("name: X\napp: {{ windows: app.exe }}\nvars: {{ who: Ada Lovelace }}\n{steps}");
+    for (yaml, secrets) in [(&blur, vec![]), (&secret, vec!["who".to_string()])] {
+        for video in [false, true] {
+            // The step that opened the dialog is not in the guide: what the page had is known all the same.
+            let mut opts = guided(false, video);
+            opts.workspace.secrets.clone_from(&secrets);
+            let c = run(&rig(), yaml, &opts).await;
+            assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+            let p = guide_picture(&c, "guide/02.png");
+            let open = rehearse_core::picture::Picture::from_png(&OverPage::screen(true)).unwrap();
+            let same = (20..220).filter(|x| colour(&p, *x, 32) == colour(&open, *x, 32)).count();
+            assert!(same < 60, "the name read through the shade: {same} of 200 pixels as they were");
+            assert_eq!(colour(&p, 150, 180), [255, 255, 255, 255], "the dialog itself as it is");
+        }
+    }
+}
+
+/// A page with a customer's name that has no id, at a fineness of its own, and a dialog over it that
+/// may say the name too.
+#[derive(Debug)]
+struct Customer {
+    open: bool,
+    /// The dialog's title is the name, too.
+    again: bool,
+    /// The pictures' pixels for each of the screen's: the page's, and with the dialog open.
+    fine: (u32, u32),
+    driver: Arc<std::sync::OnceLock<Arc<FakeDriver>>>,
+}
+
+impl Customer {
+    fn screen(open: bool, fine: u32) -> Vec<u8> {
+        let rgba = (0..300 * fine).flat_map(|y| {
+            (0..400 * fine).flat_map(move |x| {
+                let (x, y) = (x / fine, y / fine);
+                let name = (20..220).contains(&x) && (20..44).contains(&y) && (x / 2 * 7 + y / 2 * 13) % 11 < 4;
+                let over = open && (100..300).contains(&x) && (120..240).contains(&y);
+                let v: f64 = if name { 20.0 } else { 250.0 };
+                let v = if over { 255 } else { (v * if open { 0.46 } else { 1.0 }) as u8 };
+                [v, v, v, 255]
+            })
+        });
+        let (width, height) = (400 * fine, 300 * fine);
+        rehearse_core::picture::Picture { width, height, rgba: rgba.collect() }.to_png().unwrap()
+    }
+
+    fn rig(again: bool, fine: (u32, u32)) -> Rig {
+        rig_with(move |_| {
+            let own = Arc::new(std::sync::OnceLock::new());
+            let d = FakeDriver::new(Customer { open: false, again, fine, driver: own.clone() });
+            d.set_finer(Self::screen(false, fine.0), f64::from(fine.0));
+            own.set(d.clone()).ok()?;
+            Some(d)
+        })
+    }
+}
+
+fn element(node: u64, id: Option<&str>, label: &str, r: (f64, f64, f64, f64)) -> rehearse_protocol::Element {
+    rehearse_protocol::Element {
+        node: rehearse_protocol::NodeId(node),
+        id: id.map(String::from),
+        role: Some("button".into()),
+        label: Some(label.into()),
+        rect: rehearse_protocol::Rect { x: r.0, y: r.1, width: r.2, height: r.3 },
+        ..Default::default()
+    }
+}
+
+impl rehearse_ports::fake::FakeApp for Customer {
+    fn tree(&self) -> Vec<rehearse_protocol::Element> {
+        let mut all = if self.open {
+            vec![element(3, Some("ok"), "OK", (200.0, 200.0, 60.0, 30.0))]
+        } else {
+            vec![
+                element(1, None, "Ada Lovelace", (20.0, 20.0, 200.0, 24.0)),
+                element(2, Some("ask"), "Ask", (20.0, 100.0, 60.0, 30.0)),
+            ]
+        };
+        if self.open && self.again {
+            all.push(element(4, None, "Ada Lovelace", (110.0, 130.0, 100.0, 20.0)));
+        }
+        all
+    }
+    fn act(&mut self, _: &Action) -> Result<(), rehearse_ports::DriverError> {
+        self.open = !self.open;
+        let fine = if self.open { self.fine.1 } else { self.fine.0 };
+        if let Some(d) = self.driver.get() {
+            d.set_finer(Self::screen(self.open, fine), f64::from(fine));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn what_a_dialog_shades_is_covered_at_any_fineness_and_though_the_dialog_says_it_too() {
+    let yaml = "name: X\nguide: { blur: [{ text: Ada Lovelace }] }\napp: { windows: app.exe }\nsteps:\n  - tap: { id: ask }\n    say: Ask.\n  - tap: { id: ok }\n    say: Tap OK.\n";
+    for (again, fine) in [(false, (2, 1)), (false, (1, 2)), (false, (3, 1)), (true, (2, 2)), (true, (2, 1))] {
+        let c = run(&Customer::rig(again, fine), yaml, &guided(false, true)).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        for name in ["guide/01-after.png", "guide/02.png"] {
+            let p = guide_picture(&c, name);
+            let open = rehearse_core::picture::Picture::from_png(&Customer::screen(true, fine.1)).unwrap();
+            assert_eq!(p.width, open.width);
+            let f = fine.1;
+            let same = (20 * f..220 * f).filter(|x| colour(&p, *x, 32 * f) == colour(&open, *x, 32 * f)).count();
+            assert!(same < 60 * f as usize, "{again} {fine:?} {name}: {same} pixels of the name as they were");
+            assert_eq!(colour(&p, 250 * f, 230 * f), [255, 255, 255, 255], "the dialog itself as it is");
+        }
+        // Closed again, the page is as it was, and nothing more of it covered.
+        let after = guide_picture(&c, "guide/02-after.png");
+        assert_eq!(colour(&after, 300 * fine.0, 200 * fine.0), [250, 250, 250, 255]);
+    }
+}
+
+/// A name that moves down the screen each time the screen is read, until it has been read `reads` times.
+#[derive(Debug)]
+struct Sliding {
+    read: std::sync::atomic::AtomicU32,
+    reads: u32,
+}
+
+impl rehearse_ports::fake::FakeApp for Sliding {
+    fn tree(&self) -> Vec<rehearse_protocol::Element> {
+        let n = self.read.fetch_add(1, std::sync::atomic::Ordering::SeqCst).min(self.reads);
+        vec![
+            element(1, Some("name"), "Ada", (20.0, 20.0 + 40.0 * f64::from(n % 10), 100.0, 20.0)),
+            element(2, Some("ok"), "OK", (300.0, 20.0, 60.0, 30.0)),
+        ]
+    }
+    fn act(&mut self, _: &Action) -> Result<(), rehearse_ports::DriverError> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_picture_must_cover_stands_still_for_it_or_there_is_no_picture() {
+    let sliding = |reads: u32| {
+        rig_with(move |_| {
+            let d = FakeDriver::new(Sliding { read: 0.into(), reads });
+            d.set_screen(screen_png(0));
+            Some(d)
+        })
+    };
+    let yaml = "name: X\nguide: { blur: [{ id: name }] }\napp: { windows: app.exe }\nsteps:\n  - tap: { id: ok }\n    say: Tap OK.\n";
+    let plain = |x: u32, y: u32| vec![(x % 256) as u8, (y % 256) as u8, 0, 255];
+    let c = run(&sliding(7), yaml, &guided(false, false)).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let p = guide_picture(&c, "guide/01.png");
+    let covered: Vec<u32> = (0..10).filter(|n| colour(&p, 60, 30 + 40 * n) != plain(60, 30 + 40 * n)).collect();
+    assert_eq!(covered, [7], "covered where it came to rest: the picture is from then");
+    for video in [false, true] {
+        let c = run(&sliding(u32::MAX), yaml, &guided(false, video)).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        assert!(!c.artifacts().iter().any(|(_, k, _)| *k == ArtifactKind::Guide), "no picture of what never rests");
+        let note = c.events().into_iter().find_map(|e| match e {
+            Event::GuideStep { note, rect, .. } => Some((note, rect)),
+            _ => None,
+        });
+        let (note, rect) = note.unwrap();
+        assert!(note.as_deref().is_some_and(|n| n.contains("kept moving")), "{note:?}");
+        assert_eq!(rect, None, "no place in a picture there is none of");
+    }
+}
+
+/// A list's row, its words made of those in it, as Flutter merges them, and a field.
+#[derive(Debug)]
+struct Rows {
+    /// Nothing done to it works.
+    refuses: bool,
+}
+
+impl rehearse_ports::fake::FakeApp for Rows {
+    fn tree(&self) -> Vec<rehearse_protocol::Element> {
+        let mut field = element(3, Some("field"), "Customer", (20.0, 200.0, 200.0, 40.0));
+        field.states.focused = Some(true);
+        field.hint = Some("Such as Grace Hopper".into());
+        vec![
+            element(1, Some("row"), "Ada Lovelace, 3 orders", (20.0, 20.0, 300.0, 60.0)),
+            element(2, Some("name"), "Ada Lovelace", (30.0, 30.0, 120.0, 20.0)),
+            field,
+            element(4, Some("other"), "Ada Lovelace", (20.0, 400.0, 200.0, 40.0)),
+        ]
+    }
+    fn act(&mut self, _: &Action) -> Result<(), rehearse_ports::DriverError> {
+        match self.refuses {
+            false => Ok(()),
+            true => Err(rehearse_ports::DriverError::new(ErrorCode::Internal, "it can't be done")),
+        }
+    }
+}
+
+fn rows(refuses: bool) -> Rig {
+    rig_with(move |_| {
+        let d = FakeDriver::new(Rows { refuses });
+        d.set_screen(screen_png(0));
+        Some(d)
+    })
+}
+
+#[tokio::test]
+async fn the_words_of_what_a_guide_blurs_are_in_none_of_its_own() {
+    let yaml = "name: X\nguide: { blur: [{ id: name }, { id: field }] }\napp: { windows: app.exe }\nsteps:\n  - tap: { id: name }\n  - tap: { id: row }\n    say: \"Open **${label}**.\"\n    show: { callout: \"${label}\", speak: \"Now ${label}.\" }\n  - setText: { id: field, to: Grace }\n  - type: Hopper\n  - tap: { id: other }\n";
+    for video in [false, true] {
+        let c = run(&rows(false), yaml, &guided(true, video)).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        let steps: Vec<Event> = c.events().into_iter().filter(|e| matches!(e, Event::GuideStep { .. })).collect();
+        assert_eq!(steps.len(), 5);
+        for e in &steps[..4] {
+            let all = serde_json::to_string(e).unwrap();
+            assert!(!["Ada", "Lovelace", "Grace", "Hopper"].iter().any(|w| all.contains(w)), "{all}");
+        }
+        let words = |i: usize| match &steps[i] {
+            Event::GuideStep { words, typed, .. } => (words.clone(), typed.clone()),
+            _ => unreachable!(),
+        };
+        assert_eq!(words(0).0, "Tap **the button**.");
+        assert_eq!(words(1).0, "Open **the button**.");
+        assert_eq!(words(2), ("Enter ******* in **the button**.".into(), Some("***".into())));
+        assert_eq!(words(4).0, "Tap **Ada Lovelace**.", "the same words elsewhere, which its picture shows");
+    }
+}
+
+#[tokio::test]
+async fn a_looks_files_keep_their_names_though_a_secret_is_in_them() {
+    let mut opts = guided(false, true);
+    opts.workspace.secrets = vec!["pass".into()];
+    let yaml = "name: demo of X\nguide: { logo: demo/logo.png }\napp: { windows: app.exe }\nvars: { pass: demo }\nsteps:\n  - tap: { id: row }\n    say: Open it.\n";
+    let c = run(&rows(false), yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let started = c.events().into_iter().find(|e| matches!(e, Event::GuideStarted { .. })).unwrap();
+    let told = serde_json::to_string(&started).unwrap();
+    assert!(told.contains("*** of X") && !told.contains("demo"), "what others are told has neither: {told}");
+    let Event::GuideStarted { look, .. } = started else { unreachable!() };
+    assert!(look.logo.is_some_and(|l| l.ends_with("demo/logo.png")), "the guide's writer finds it");
+}
+
+#[tokio::test]
+async fn a_secret_in_a_fields_hint_is_covered() {
+    let yaml = "name: X\napp: { windows: app.exe }\nvars: { who: Grace Hopper }\nsteps:\n  - tap: { id: row }\n    say: Open it.\n";
+    let mut opts = guided(false, false);
+    opts.workspace.secrets = vec!["who".into()];
+    let c = run(&rows(false), yaml, &opts).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    assert_eq!(colour(&guide_picture(&c, "guide/01.png"), 60, 220), [40, 40, 40, 255]);
+}
+
+#[tokio::test]
+async fn a_picture_whose_blur_was_never_found_is_in_no_guide_though_the_step_is_optional() {
+    // The step acts, and its blur is on neither picture; or it can't act, and so it is not known.
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: other }\n    optional: true\n    timeout: 300ms\n    say: Tap it.\n    show: { blur: [{ id: custmer }] }\n";
+    for refuses in [false, true] {
+        let c = run(&rows(refuses), yaml, &guided(false, true)).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        let guide: Vec<String> =
+            c.artifacts().into_iter().filter(|(_, k, _)| *k == ArtifactKind::Guide).map(|(p, _, _)| p).collect();
+        assert_eq!(guide, Vec::<String>::new(), "nothing shows what was to be blurred");
+        let told = c.events().into_iter().find_map(|e| match e {
+            Event::GuideStep { words, picture, .. } => Some((words, picture)),
+            _ => None,
+        });
+        assert_eq!(told, Some(("Tap it.".into(), None)), "its words are the guide's still");
+    }
+    // Found on the screen after, both pictures are there.
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: signIn }\n    optional: true\n    say: Tap it.\n    show: { blur: [{ id: greeting }] }\n";
+    let yaml = yaml.replace("steps:\n", "steps:\n  - setText: { id: pin, to: \"1234\" }\n");
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), &yaml, &guided(false, true)).await;
+    guide_picture(&c, "guide/02.png");
+    guide_picture(&c, "guide/02-after.png");
+}
+
+#[tokio::test]
+async fn what_is_further_down_a_page_is_scrolled_to_before_its_picture() {
+    let marks = |below: f64| async move {
+        let r = rig_with(move |_| {
+            let d = FakeDriver::new(ContractApp::new());
+            d.set_screen(screen_png(0));
+            d.set_below(below);
+            Some(d)
+        });
+        let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - see: { id: pin }\n    say: Look.\n  - setText: { id: pin, to: \"1234\" }\n    say: Enter it.\n";
+        let c = run(&r, yaml, &guided(false, true)).await;
+        assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+        let rects = c.events().into_iter().filter_map(|e| match e {
+            Event::GuideStep { rect, .. } => rect.map(|r| r.y),
+            _ => None,
+        });
+        rects.collect::<Vec<_>>()
+    };
+    let here = marks(0.0).await;
+    let there = marks(5000.0).await;
+    assert_eq!(there[1], here[1], "what it types in is marked where it is by then");
+    assert_eq!(there[0], here[0] + 5000.0, "a step that only looks moves nothing");
+}
+
+#[tokio::test]
+async fn how_a_step_is_shown_goes_with_it_its_words_made_from_the_element() {
+    let r = rig_showing(Arc::new(Mutex::new(0)));
+    let yaml = "name: X\napp: { windows: app.exe }\nvars: { shop: Acme }\nsteps:\n  - setText: { id: pin, to: \"1234\" }\n    say: Enter it.\n    show: { zoom: false, hold: 1500ms, speak: false }\n  - tap: { id: signIn }\n    say: Tap it.\n    show: { zoom: 2, dim: true, callout: { en: \"**${label}** at ${shop}\", de: Los }, speak: \"Now ${label}.\" }\n";
+    let c = run(&r, yaml, &guided(false, true)).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let shows: Vec<rehearse_ports::events::GuideShow> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideStep { show, .. } => Some(show),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((shows[0].zoom, shows[0].hold, shows[0].speak.as_deref()), (Some(1.0), Some(1.5), Some("")));
+    assert_eq!((shows[1].zoom, shows[1].dim), (Some(2.0), true));
+    assert_eq!(shows[1].callout.as_deref(), Some("**Sign in** at Acme"));
+    assert_eq!(shows[1].speak.as_deref(), Some("Now Sign in."));
+    // A recording, in the guide's language; where there is none, that is said, and nothing plays.
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - tap: { id: signIn }\n    say: Tap it.\n    show: { speak: { file: { en: en/tap.wav }, words: \"Now ${label}.\" } }\n  - tap: { id: signIn }\n    say: Again.\n    show: { speak: { file: { xx: xx/tap.wav } } }\n";
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), yaml, &guided(false, true)).await;
+    assert_eq!(c.flow_status(), [FlowStatus::Passed], "{}", c.failure_message());
+    let told: Vec<(Option<String>, Option<String>)> = c
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::GuideStep { show, .. } => Some((show.recording, show.speak)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, [(Some("en/tap.wav".into()), Some("Now Sign in.".into())), (None, None)]);
+    let said = c.events().into_iter().any(
+        |e| matches!(e, Event::Log { message, .. } if message.starts_with("the guide has no recording in ") && message.ends_with("for “Again.”")),
+    );
+    assert!(said, "{:?}", c.events());
+    // A callout points at the step's element: a step with none has nothing for it.
+    let yaml = "name: X\napp: { windows: app.exe }\nsteps:\n  - scroll: { direction: down }\n    say: Scroll.\n    show: { callout: Here }\n";
+    let c = run(&rig_showing(Arc::new(Mutex::new(0))), yaml, &guided(false, true)).await;
+    assert!(
+        c.failure_message()
+            .contains("`show: callout` points at the element a step touches, and this `scroll` names none"),
+        "{}",
+        c.failure_message()
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -69,7 +69,7 @@ export function demoClient(): StudioClient {
     words: async () => ({
       verbs: SCHEMA_COMPLETION.verbs,
       selectorKeys: SCHEMA_COMPLETION.selectorKeys.map((k) => k.name),
-      modifiers: ["on", "timeout", "when", "label", "optional"],
+      modifiers: ["on", "timeout", "settle", "when", "label", "optional", "say", "show"],
     }),
     screen: async (app, seen) => {
       const s = view(till.getScreen(app));
@@ -136,6 +136,12 @@ export function demoClient(): StudioClient {
     },
     runFile: async (_, path) => (await fetch(path)).blob(),
     show: async () => {},
+    guides: async () => ({ guides: [], drawing: null }),
+    lookAt: async () => {
+      throw new Error("The demo has no guides.");
+    },
+    drawGuide: async () => {},
+    stopDrawing: async () => {},
     reportPdf: async () => "report.pdf",
     devices: async () => ({ attached: ["android: emulator-5554"], emulators: ["Pixel_8"], problem: null, left: [] }),
     startDevice: async () => "emulator-5556",

@@ -12,6 +12,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
 import { Checkbox } from "./ui/checkbox";
+import { Glide } from "./ui/glide";
 import { Label } from "./ui/label";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
@@ -171,7 +172,8 @@ export function RunsSidebar({
           <Label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs font-normal text-muted-foreground">
             <Checkbox checked={sessions} onCheckedChange={(c) => setSessions(c === true)} /> Show sessions too
           </Label>
-          <div className="space-y-0.5">
+          <div className="relative space-y-0.5">
+            <Glide to="[data-on=true]" className="rounded-md bg-sidebar-accent" />
             {runs === null && (
               <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
                 <Spinner className="h-3 w-3 text-indigo-500" /> Reading past runs…
@@ -190,12 +192,13 @@ export function RunsSidebar({
                 <button
                   type="button"
                   key={r.run}
+                  data-on={selected}
                   onClick={() => setChosen(r.run)}
                   title={`${when(r.time)}\n${meta}`}
                   className={cn(
-                    "block w-full cursor-pointer rounded-md px-2 py-1.5 text-left transition-colors",
+                    "relative block w-full cursor-pointer rounded-md px-2 py-1.5 text-left transition-colors",
                     selected
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                      ? "text-sidebar-accent-foreground"
                       : "text-sidebar-foreground/90 hover:bg-sidebar-accent/60",
                   )}
                 >
@@ -266,10 +269,11 @@ interface Props {
   history: RunsState;
   flows: string[];
   onOpenFlow: (path: string) => void;
+  onLook: (guide: string) => void;
 }
 
 /** Two-pane inspector for the selected run: Flows & steps on the left, Step detail on the right. */
-export function HistoryView({ client, studio, history, flows, onOpenFlow }: Props) {
+export function HistoryView({ client, studio, history, flows, onOpenFlow, onLook }: Props) {
   const { runs, full, loadingRun, step, setStep, problem, summary } = history;
 
   /** The flows a past run ran that are still here to run again. */
@@ -288,9 +292,9 @@ export function HistoryView({ client, studio, history, flows, onOpenFlow }: Prop
     );
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col gap-2.5 p-3">
+    <main className="enter flex min-h-0 flex-1 flex-col gap-2.5 p-3">
       {problem && <div className="shrink-0 text-xs text-rose-600 dark:text-rose-400">{problem}</div>}
-      <RunBanner studio={studio} />
+      <RunBanner studio={studio} onLook={onLook} />
 
       <PanelGroup direction="horizontal" className="min-h-0 flex-1">
         <Panel defaultSize={54} minSize={30}>
@@ -337,7 +341,7 @@ export function HistoryView({ client, studio, history, flows, onOpenFlow }: Prop
                 </div>
               )}
               {full?.flows.map((f) => (
-                <div key={f.index} className="space-y-1.5">
+                <div key={`${full.run} ${f.index}`} className="enter space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="flex min-w-0 items-center gap-2">
                       <Badge variant={f.status === "passed" ? "success" : "destructive"}>{f.status ?? "unfinished"}</Badge>
@@ -517,7 +521,7 @@ function StepDetail({ client, run, step }: { client: StudioClient; run: string; 
   }, [client, run, image, treeFile]);
 
   return (
-    <div className="space-y-3 text-xs">
+    <div className="enter space-y-3 text-xs">
       <div className="break-words font-mono">{step.text}</div>
       {step.failure && (
         <div className="whitespace-pre-wrap break-words rounded-md border border-rose-500/25 bg-rose-500/10 p-2 text-rose-700 dark:text-rose-300">
@@ -529,7 +533,7 @@ function StepDetail({ client, run, step }: { client: StudioClient; run: string; 
           ))}
         </div>
       )}
-      {picture && <img src={picture} alt="The screen at this step" className="max-h-[600px] max-w-full rounded-md border border-border" />}
+      {picture && <img src={picture} alt="The screen at this step" className="enter-pop max-h-[600px] max-w-full rounded-md border border-border" />}
       {(step.logs?.length ?? 0) > 0 && (
         <div>
           <div className="mb-1 font-medium">Log</div>

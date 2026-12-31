@@ -24,6 +24,7 @@ rehearse-process = { path = "crates/rehearse-process" }
 rehearse-host = { path = "crates/rehearse-host" }
 rehearse-mcp = { path = "crates/rehearse-mcp" }
 rehearse-video = { path = "crates/rehearse-video" }
+rehearse-voice = { path = "crates/rehearse-voice" }
 
 # Others, each version named once.
 anyhow = "1"

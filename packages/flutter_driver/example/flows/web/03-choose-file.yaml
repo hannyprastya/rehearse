@@ -1,0 +1,17 @@
+# Files for a Flutter app on the web. The app's own driver taps the button; the
+# browser holds back the chooser that opens, and gives it the workspace's files.
+name: files chosen in a Flutter app on the web
+app:
+  web: build/web
+steps:
+  - flow: flows/shared/sign-in.yaml
+  # Through a plugin, `file_selector`.
+  - chooseFile: { id: chooseFile, file: flows/web/files/one.csv }
+  - see: { id: picked, text: "Chose one.csv: the first file" }
+  # From a file field that was never added to the page, which takes several.
+  - chooseFile: { text: Choose files, file: [flows/web/files/one.csv, flows/web/files/two.csv] }
+  - see: { id: picked, text: "Chose one.csv: the first file, two.csv: the second file" }
+  # A page's own file field, inside a platform view: the browser taps this one itself.
+  - tap: { id: openWeb }
+  - chooseFile: { id: field, file: flows/web/files/two.csv }
+  - see: { id: webSaid, text: "Web view said: two.csv" }

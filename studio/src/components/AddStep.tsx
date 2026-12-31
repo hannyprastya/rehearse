@@ -65,7 +65,7 @@ export function AddStep({ studio, onClose }: { studio: Studio; onClose: () => vo
 
   return (
     <form
-      className="shrink-0 space-y-2 border-b border-border/60 bg-card p-2.5 text-xs"
+      className="enter-strip shrink-0 space-y-2 border-b border-border/60 bg-card p-2.5 text-xs"
       onSubmit={(e) => {
         e.preventDefault();
         if (ready && studio.running && !studio.busy) studio.runAndAdd(make());

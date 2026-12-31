@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, Download, FileDown, FileText, FolderOpen, PlayCircle } from "lucide-react";
+import { ChevronDown, Download, FileDown, FileText, FolderOpen, Palette, PlayCircle } from "lucide-react";
 import type { StudioClient } from "../api/client";
 import { notifySuccess } from "../lib/notify";
 import { Spinner } from "./ui/activity";
@@ -81,10 +81,13 @@ export function GuideLinks({
   client,
   guides,
   fail,
+  onLook,
 }: {
   client: StudioClient;
   guides: string[];
   fail: (e: unknown) => void;
+  /** Goes to where a video's look is chosen, given its guide's folder. */
+  onLook?: (guide: string) => void;
 }) {
   if (guides.length === 0) return null;
   return (
@@ -94,6 +97,11 @@ export function GuideLinks({
           <Button size="xs" variant="outline" onClick={() => client.show(null, g).catch(fail)} title={`guides/${g}`}>
             {g.endsWith(".mp4") ? <PlayCircle className="h-3 w-3" /> : <FileText className="h-3 w-3" />} Open
           </Button>
+          {onLook && g.endsWith("/guide.mp4") && (
+            <Button size="xs" variant="outline" onClick={() => onLook(g.slice(0, -"/guide.mp4".length))} title="Choose its colours, captions and the rest, without running the flow again">
+              <Palette className="h-3 w-3" /> Change its look
+            </Button>
+          )}
           <span className="truncate font-mono">guides/{g}</span>
         </div>
       ))}

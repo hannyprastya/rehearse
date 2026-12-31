@@ -5,7 +5,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
-use crate::{Dur, FlowError, Step, StepKind, Text};
+use crate::{Captions, Dur, FlowError, Music, OrOff, Speak, Step, StepKind, Text, VoiceSpec};
 
 /// A program and its arguments, with no shell between them. Where the
 /// operating systems must differ: `{ windows: […], unix: […] }`.
@@ -762,53 +762,118 @@ fn check_step(
     }
 }
 
-/// A guide's title and opening, from a flow's `guide:`, and how its video
-/// looks; in the workspace's `guide:`, the look every guide starts from.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GuideSpec {
-    /// Its heading; the flow's name when none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// Markdown before the first step.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intro: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frame: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pointer: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub font: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pace: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title_card: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub logo: Option<String>,
+/// Words in every language, or per language: `{ en: All set, de: Fertig }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "words, or words per language: { en: ..., de: ... }")]
+pub enum Words {
+    Same(String),
+    PerLanguage(BTreeMap<String, String>),
+}
+
+impl Words {
+    /// The words for `locale` (`de-DE`): its own, else its language's, else English, else the first there are.
+    pub fn in_language(&self, locale: &str) -> &str {
+        match self {
+            Words::Same(w) => w,
+            Words::PerLanguage(by) => pick_language(by, locale).unwrap_or_default(),
+        }
+    }
+}
+
+/// The words for a locale, from those per language.
+pub fn pick_language<'w>(by: &'w BTreeMap<String, String>, locale: &str) -> Option<&'w str> {
+    let lang = locale.split(['-', '_']).next().unwrap_or(locale);
+    by.get(locale).or_else(|| by.get(lang)).or_else(|| by.get("en")).or_else(|| by.values().next()).map(String::as_str)
+}
+
+/// The keys of a video's look, in one place: a flow's or workspace's `guide:` ([`GuideSpec`]), what the
+/// two come to ([`GuideLook`]), and how one goes over the other.
+macro_rules! look {
+    ($($(#[$doc:meta])* $name:ident: $of:ty,)*) => {
+        /// A guide's title and opening, from a flow's `guide:`, and how its video
+        /// looks; in the workspace's `guide:`, the look every guide starts from.
+        #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        pub struct GuideSpec {
+            /// Its heading; the flow's name when none.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub title: Option<String>,
+            /// Markdown before the first step.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub intro: Option<String>,
+            /// What none of its pictures shows, on any screen. A flow's and the workspace's both hold.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub blur: Vec<crate::Selector>,
+            $($(#[$doc])* #[serde(default, skip_serializing_if = "Option::is_none")] pub $name: Option<$of>,)*
+        }
+
+        /// How a video guide looks. Each is chosen by the flow, else the workspace, else as said.
+        #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct GuideLook {
+            $($(#[$doc])* #[serde(default, skip_serializing_if = "Option::is_none")] pub $name: Option<$of>,)*
+        }
+
+        impl GuideSpec {
+            /// How its video looks (see [`GuideLook`]).
+            pub fn look(&self) -> GuideLook {
+                GuideLook { $($name: self.$name.clone(),)* }
+            }
+        }
+
+        impl GuideLook {
+            /// This look, with what it leaves unsaid taken from `under`.
+            pub fn over(&self, under: &GuideLook) -> GuideLook {
+                let mut look = GuideLook { $($name: self.$name.clone().or_else(|| under.$name.clone()),)* };
+                if let (Some(ours), Some(theirs)) = (&self.captions, &under.captions) {
+                    look.captions = Some(ours.over(theirs));
+                }
+                look
+            }
+        }
+    };
+}
+
+look! {
+    /// The design: `guide` (calm, the default), `promo` (lively), or a folder of the workspace with a `style.css`.
+    style: String,
+    /// Around the screen: `phone`, `browser`, `window`, `none`, or `auto` (the platform's).
+    frame: String,
+    /// What touches: `finger`, `cursor`, `none`, or `auto` (a finger on a phone).
+    pointer: String,
+    /// `light` or `dark`; the style's own when none.
+    theme: String,
+    /// The highlight's and the captions' colour: `#4f46e5`.
+    accent: String,
+    /// Behind it all: a colour (`#101426`), or a picture from the workspace's folder.
+    background: String,
+    /// A font family for the words.
+    font: String,
+    /// Where the words are, and how they are set.
+    captions: Captions,
+    /// `1080p` (the default), `720p`, `1440p`, `2160p`, `square` or `vertical`.
+    size: String,
+    /// Frames a second: 30 (the default) or 60.
+    fps: u32,
+    /// Seconds a step holds; with none, by its words.
+    pace: f64,
+    /// The title card before the steps: on unless `false`.
+    title_card: bool,
+    /// The end card after them: on unless `false`.
+    end_card: bool,
+    /// The end card's words; "Done" in English when none.
+    done: Words,
+    /// A picture for the title card, from the workspace's folder.
+    logo: String,
+    /// Music under it all.
+    music: OrOff<Music>,
+    /// Who speaks the words.
+    voice: OrOff<VoiceSpec>,
+    /// What is heard over the title card, in place of the title and the intro.
+    speak: Speak,
 }
 
 impl GuideSpec {
-    /// How its video looks (see [`GuideLook`]).
-    pub fn look(&self) -> GuideLook {
-        GuideLook {
-            frame: self.frame.clone(),
-            pointer: self.pointer.clone(),
-            theme: self.theme.clone(),
-            accent: self.accent.clone(),
-            font: self.font.clone(),
-            size: self.size.clone(),
-            pace: self.pace,
-            title_card: self.title_card,
-            logo: self.logo.clone(),
-        }
-    }
-
     /// What it holds that makes no sense, said for a person.
     pub fn check(&self) -> Result<(), String> {
         let one_of = |v: &Option<String>, key: &str, ok: &[&str]| match v {
@@ -818,70 +883,84 @@ impl GuideSpec {
         one_of(&self.frame, "frame", &["auto", "phone", "browser", "window", "none"])?;
         one_of(&self.pointer, "pointer", &["auto", "finger", "cursor", "none"])?;
         one_of(&self.theme, "theme", &["light", "dark"])?;
-        one_of(&self.size, "size", &["1080p", "720p", "square", "vertical"])?;
-        if let Some(a) = &self.accent {
-            let hex = a.strip_prefix('#').unwrap_or("");
-            if !(hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())) {
-                return Err(format!("guide: `accent: {a}` is a colour such as \"#4f46e5\""));
+        self.captions.as_ref().map_or(Ok(()), Captions::check)?;
+        one_of(&self.size, "size", &GuideLook::SIZES.map(|(name, _)| name))?;
+        if let Some(a) = self.accent.as_ref().filter(|a| !is_colour(a)) {
+            return Err(format!("guide: `accent: {a}` is a colour such as \"#4f46e5\""));
+        }
+        if let Some(b) = self.background.as_ref().filter(|b| b.starts_with('#') && !is_colour(b)) {
+            return Err(format!("guide: `background: {b}` is a colour such as \"#101426\", or a picture's file"));
+        }
+        if let Some(s) = &self.style {
+            let up = std::path::Path::new(s).components().any(|c| !matches!(c, std::path::Component::Normal(_)));
+            if s.is_empty() || up {
+                return Err(format!(
+                    "guide: `style: {s}` is {}, or a folder inside the workspace, such as styles/acme",
+                    GuideLook::STYLES.join(", ")
+                ));
             }
+        }
+        if self.fps.is_some_and(|f| f != 30 && f != 60) {
+            return Err("guide: `fps` is 30 or 60".into());
         }
         if self.pace.is_some_and(|p| !(1.0..=30.0).contains(&p)) {
             return Err("guide: `pace` is seconds a step, 1 to 30".into());
         }
-        Ok(())
+        self.music.as_ref().and_then(OrOff::on).map_or(Ok(()), Music::check)?;
+        self.voice.as_ref().and_then(OrOff::on).map_or(Ok(()), VoiceSpec::check)?;
+        self.speak.as_ref().map_or(Ok(()), Speak::check_opening)?;
+        crate::show::check_blur(&self.blur).map_err(|e| format!("guide: {e}"))
     }
 }
 
-/// How a video guide looks. Each is chosen by the flow, else the workspace, else as said.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GuideLook {
-    /// Around the screen: `phone`, `browser`, `window`, `none`, or `auto` (the platform's).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frame: Option<String>,
-    /// What touches: `finger`, `cursor`, `none`, or `auto` (a finger on a phone).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pointer: Option<String>,
-    /// `light` (the default) or `dark`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub theme: Option<String>,
-    /// The highlight's and the captions' colour: `#4f46e5`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accent: Option<String>,
-    /// A font family for the words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub font: Option<String>,
-    /// `1080p` (the default), `720p`, `square` or `vertical`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
-    /// Seconds a step holds; with none, by its words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pace: Option<f64>,
-    /// The title card before the steps: on unless `false`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title_card: Option<bool>,
-    /// A picture for the title and end cards, from the workspace's folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub logo: Option<String>,
+/// `#rrggbb`.
+fn is_colour(s: &str) -> bool {
+    s.strip_prefix('#').is_some_and(|hex| hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 impl GuideLook {
+    /// The designs Rehearse has.
+    pub const STYLES: &'static [&'static str] = &["guide", "promo"];
+    /// The sizes a video may have, in pixels, the first when none is chosen.
+    pub const SIZES: [(&'static str, (u32, u32)); 6] = [
+        ("1080p", (1920, 1080)),
+        ("720p", (1280, 720)),
+        ("1440p", (2560, 1440)),
+        ("2160p", (3840, 2160)),
+        ("square", (1080, 1080)),
+        ("vertical", (1080, 1920)),
+    ];
+
+    /// The video's width and height.
+    pub fn pixels(&self) -> (u32, u32) {
+        let of = |(name, _): &&(&str, _)| Some(*name) == self.size.as_deref();
+        Self::SIZES.iter().find(of).unwrap_or(&Self::SIZES[0]).1
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == GuideLook::default()
     }
 
-    /// This look, with what it leaves unsaid taken from `under`.
-    pub fn over(&self, under: &GuideLook) -> GuideLook {
-        GuideLook {
-            frame: self.frame.clone().or_else(|| under.frame.clone()),
-            pointer: self.pointer.clone().or_else(|| under.pointer.clone()),
-            theme: self.theme.clone().or_else(|| under.theme.clone()),
-            accent: self.accent.clone().or_else(|| under.accent.clone()),
-            font: self.font.clone().or_else(|| under.font.clone()),
-            size: self.size.clone().or_else(|| under.size.clone()),
-            pace: self.pace.or(under.pace),
-            title_card: self.title_card.or(under.title_card),
-            logo: self.logo.clone().or_else(|| under.logo.clone()),
+    /// The folder of a style of one's own, when it is one.
+    pub fn own_style(&self) -> Option<&str> {
+        self.style.as_deref().filter(|s| !Self::STYLES.contains(s))
+    }
+
+    /// The look with its files' names whole: each is given from the workspace's folder, `base`.
+    pub fn from_folder(mut self, base: &std::path::Path) -> GuideLook {
+        let whole = |name: String| base.join(name).to_string_lossy().into_owned();
+        if self.own_style().is_some() {
+            self.style = self.style.map(whole);
         }
+        self.background = self.background.map(|b| if b.starts_with('#') { b } else { whole(b) });
+        self.logo = self.logo.map(whole);
+        if let Some(OrOff::On(m)) = &mut self.music {
+            m.file = whole(std::mem::take(&mut m.file));
+        }
+        self.speak = self.speak.map(|s| match s {
+            Speak::Recorded(r) => Speak::Recorded(r.renamed(whole)),
+            words => words,
+        });
+        self
     }
 }

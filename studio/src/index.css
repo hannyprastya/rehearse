@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./motion.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -146,9 +147,8 @@
 }
 
 .cm-step-play {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-grid;
+  place-items: center;
   width: 18px;
   height: 1.4em;
   border: 0;
@@ -170,9 +170,43 @@
   opacity: 0.35;
 }
 
+/* What the step came to, and under the pointer the button to run it again. */
+.cm-step-play svg {
+  grid-area: 1 / 1;
+}
+
+.cm-step-play[data-status]:disabled {
+  opacity: 1;
+}
+
+.cm-step-sign path {
+  stroke-dasharray: 1;
+}
+
+.cm-step-play:hover:not(:disabled) .cm-step-sign,
+.cm-step-play:not(:hover) .cm-step-sign ~ .cm-step-go,
+.cm-step-play:disabled .cm-step-sign ~ .cm-step-go {
+  visibility: hidden;
+}
+
+.cm-step-play[data-fresh] .cm-step-sign {
+  animation: cm-step-pop 320ms var(--ago, 0s) var(--ease-over) backwards;
+}
+
+.cm-step-play[data-fresh] .cm-step-sign path {
+  animation: draw 320ms var(--ago, 0s) var(--ease-out) backwards;
+}
+
+@keyframes cm-step-pop {
+  from { transform: scale(0.4); }
+}
+
 .cm-step-play[data-status="running"] {
   color: #6366f1;
-  animation: cm-step-spin 0.9s linear infinite;
+}
+
+.cm-step-play[data-status="running"] .cm-step-sign {
+  animation: ring 0.9s linear infinite;
 }
 
 .cm-step-play[data-status="passed"] {
@@ -187,14 +221,16 @@
   color: #f59e0b;
 }
 
-@keyframes cm-step-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+.cm-step-run-line {
+  position: absolute;
+  background: color-mix(in oklab, #6366f1 12%, transparent);
+  box-shadow: inset 2px 0 0 #6366f1;
+  opacity: 0;
+  transition: top 260ms var(--ease-over), height 260ms var(--ease-over), opacity 200ms ease;
 }
 
-.cm-step-running-line {
-  background: color-mix(in oklab, #6366f1 12%, transparent) !important;
-  box-shadow: inset 2px 0 0 #6366f1;
+.cm-step-run-line[data-on="true"] {
+  opacity: 1;
 }
 
 .cm-step-running-badge {
@@ -270,6 +306,10 @@
   line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.cm-step-failure[data-fresh] {
+  animation: enter-strip 260ms var(--ease-out) backwards, shake 360ms 120ms ease;
 }
 
 .dark .cm-step-failure {

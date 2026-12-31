@@ -236,6 +236,12 @@ pub struct FittingStep {
     pub needs: Option<&'static str>,
 }
 
+/// The step that gives files to the chooser a tap on this opens, in the tap's place.
+pub(crate) fn choose_file_for(tap: &Step, tapped: &Selector) -> FittingStep {
+    let choose = ChooseFile { selector: tapped.clone(), files: vec![Text(String::new())] };
+    FittingStep { step: Step { kind: StepKind::ChooseFile(choose), ..tap.clone() }, needs: Some("file") }
+}
+
 /// The steps that fit an element, the likeliest first.
 fn fitting(app: &str, on: Option<&str>, e: &Element, selector: &Selector) -> Vec<FittingStep> {
     let does = |a: &str| e.actions.iter().any(|x| x == a);

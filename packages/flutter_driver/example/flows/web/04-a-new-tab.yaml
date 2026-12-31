@@ -1,0 +1,13 @@
+# What a browser lets a page do only just after a person did something on it:
+# open a new tab, here. The app's own driver taps inside the page, where the
+# browser sees no person, so it is told of one before each tap.
+name: a new tab, which a browser opens for a person only
+app:
+  web: build/web
+steps:
+  - flow: flows/shared/sign-in.yaml
+  - tap: { id: newTab }
+  - see: { id: tab, text: "New tab: opened" }
+  # The app goes on behind it.
+  - doubleTap: { id: greeting }
+  - see: { id: status, text: Waved }

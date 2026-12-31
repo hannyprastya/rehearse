@@ -40,6 +40,21 @@ pub fn give_key(ws: &mut Workspace, base: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A key by its variable's name: as set in the environment, else as `.env` has it.
+pub fn key(base: &Path, name: &str) -> Result<Option<String>, String> {
+    let some = |v: String| Some(v).filter(|v| !v.is_empty());
+    if let Some(set) = std::env::var(name).ok().and_then(some) {
+        return Ok(Some(set));
+    }
+    let file = base.join(FILE);
+    if !file.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut found = parse(&text, &[name.to_string()]).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(found.remove(name).and_then(some))
+}
+
 /// The environment variables flows may read: as set, else as `.env` has them.
 /// One set to nothing counts as not set.
 pub fn variables(ws: &Workspace, base: &Path) -> BTreeMap<String, Option<String>> {

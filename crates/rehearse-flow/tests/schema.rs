@@ -143,6 +143,11 @@ steps:
   - { on: a, hideKeyboard: }
   - { on: a, paste: }
   - { on: a, see: { id: x }, when: { platform: android }, label: L, optional: true, timeout: 3s, settle: 1s }
+  - { on: a, tap: { id: x }, say: { t: guide.pay }, show: { speak: Now pay., callout: { en: Card, de-DE: Karte } } }
+  - { on: a, tap: { id: x }, say: Pay., show: { speak: false } }
+  - { on: a, tap: { id: x }, say: Pay., show: { speak: { file: audio/pay.wav } } }
+  - { on: a, tap: { id: x }, say: Pay., show: { speak: { file: { en: en/pay.wav, de: de/pay.wav }, words: { t: guide.pay } } } }
+guide: { speak: { file: audio/hello.wav, words: Hello. } }
 "#;
     let e = errors(&schema::flow(), &yaml(flow));
     assert!(e.is_empty(), "{e:#?}");
@@ -166,5 +171,18 @@ fn what_the_parser_refuses_the_schema_refuses() {
     bad("  - network: sideways\n");
     bad("  - system: { wait: 1s }\n");
     bad("  - permissions: { camera: maybe }\n");
+    bad("  - tap: { id: x }\n    say: Pay.\n    show: { speak: true }\n");
+    bad("  - tap: { id: x }\n    say: Pay.\n    show: { speak: { file: a.wav, volume: 1 } }\n");
     assert!(!errors(&schema::workspace(), &yaml("flowz: []")).is_empty());
+    for (voice, fine) in [
+        ("{ voice: abc }", true),
+        ("{ provider: system }", true),
+        ("{ provider: openai, url: http://localhost:8880/v1, model: kokoro, voice: af_heart }", true),
+        ("{ provider: elevenlabs }", false),
+        ("{ provider: other, voice: abc }", false),
+    ] {
+        let text = format!("guide: {{ voice: {voice} }}");
+        assert_eq!(errors(&schema::workspace(), &yaml(&text)).is_empty(), fine, "{voice}");
+        assert_eq!(rehearse_flow::Workspace::from_yaml(&text).is_ok(), fine, "{voice}");
+    }
 }

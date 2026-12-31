@@ -75,6 +75,31 @@ pub(crate) enum Touch {
     },
 }
 
+/// How long after a session's tap a file chooser may open and still be told of with it. Most open during
+/// the tap; an app may look something up first. Each of a session's taps waits this long.
+const CHOOSER_SOON: Duration = Duration::from_millis(200);
+
+/// The file choosers of a session, which has someone to ask for the file.
+#[derive(Debug, Default)]
+pub(crate) struct Choosers {
+    /// The step under way is a tap that is to hold one back.
+    pub watched: bool,
+    /// It opened one.
+    pub opened: bool,
+    /// The one open, until the next step answers it or closes it.
+    pub open: Option<Open>,
+}
+
+/// A file chooser held back.
+#[derive(Debug, Clone)]
+pub(crate) struct Open {
+    pub app: String,
+    /// The selectors that name what was tapped: as the step gave it, and as a flow writes it.
+    pub tapped: [Selector; 2],
+    /// What was tapped, described: it may be gone since, as a menu's item is.
+    pub element: Option<String>,
+}
+
 impl From<Action> for Touch {
     fn from(a: Action) -> Self {
         Touch::Act(a)
@@ -250,14 +275,12 @@ impl FlowRun<'_> {
         };
 
         // A video guide's step: the screen once it has acted.
-        if result.is_ok() {
-            self.guide_after(&path).await;
-        } else {
-            self.guide_after = None;
+        let mut result = result;
+        if let Err(f) = self.guide_after(&path, result.is_ok()).await {
+            result = Err(f);
         }
         let logs = self.report_events(Some(&path));
         self.step_logs.extend(logs);
-        let mut result = result;
         // An app that stopped answering: the system may say so too (Android's
         // "isn't responding" dialog), and the failure names it.
         if let Err(f) = &mut result {
@@ -630,6 +653,11 @@ impl FlowRun<'_> {
             let el = found.element.ok_or_else(|| fail(ErrorCode::NoMatch, "nothing matched"))?;
             let touch = action(&el).into();
             let done = match touch {
+                Touch::Act(a) if self.choosers.watched => {
+                    let d = self.driver(app)?;
+                    let held = d.hold_chooser(Some(el.node), CHOOSER_SOON, d.act(a));
+                    self.call(app, CALL_LIMIT * 2, held).await.map(|opened| self.choosers.opened = opened)
+                }
                 Touch::Act(a) => self.act(app, a).await,
                 Touch::ChooseFiles { node, files } => {
                     let d = self.driver(app)?;

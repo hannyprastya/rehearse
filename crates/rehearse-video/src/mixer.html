@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+'use strict';
+// How the music gives way to speech: to this share of its volume, this long before and after.
+const LOW = .3, BEFORE = .25, AFTER = .6;
+// It comes in and goes out over these seconds.
+const FADE_IN = .6, FADE_OUT = 1.6;
+
+// The music's volume at t, 0 to 1: down while something is said, and not up again for a short gap.
+function level(t, total, speech) {
+  const ramp = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+  let said = 0;
+  for (const s of speech) said = Math.max(said, Math.min(ramp((t - (s.at - BEFORE)) / BEFORE), 1 - ramp((t - (s.at + s.seconds)) / AFTER)));
+  return (1 - (1 - LOW) * said) * ramp(t / FADE_IN) * ramp((total - t) / FADE_OUT);
+}
+
+// A file's sound; `name` is what a person calls it.
+async function load(ctx, { url, name }) {
+  const bytes = await (await fetch(url)).arrayBuffer();
+  try { return await ctx.decodeAudioData(bytes); }
+  catch { throw new Error(`${name} is not a sound the browser can play`); }
+}
+
+// How long each file sounds, in seconds.
+window.lengths = async (files) => {
+  const ctx = new OfflineAudioContext(1, 1, 48000), out = [];
+  for (const f of files) out.push((await load(ctx, f)).duration);
+  return out;
+};
+
+window.mix = async (what) => {
+  const { rate, channels, seconds, music, speech } = what;
+  const ctx = new OfflineAudioContext(channels, Math.max(1, Math.ceil(seconds * rate)), rate);
+  const play = (buffer, at, to) => {
+    const s = ctx.createBufferSource();
+    s.buffer = buffer;
+    s.connect(to);
+    s.start(at);
+    return s;
+  };
+  for (const s of speech) play(await load(ctx, s), s.at, ctx.destination);
+  if (music) {
+    const gain = ctx.createGain(), steps = Math.max(2, Math.ceil(seconds * 50));
+    const curve = Float32Array.from({ length: steps }, (_, i) => music.volume * level(i / (steps - 1) * seconds, seconds, speech));
+    gain.gain.setValueCurveAtTime(curve, 0, seconds);
+    gain.connect(ctx.destination);
+    play(await load(ctx, music), 0, gain).loop = true;
+  }
+  const mixed = await ctx.startRendering();
+  const sides = Array.from({ length: channels }, (_, c) => mixed.getChannelData(c));
+  // Speech over music may go over the top: all of it lower, rather than its peaks cut off.
+  let peak = 0;
+  for (const side of sides) for (const v of side) peak = Math.max(peak, Math.abs(v));
+  const by = peak > .98 ? .98 / peak : 1;
+
+  const common = { sampleRate: rate, numberOfChannels: channels };
+  let config = null;
+  for (const c of [{ codec: 'mp4a.40.2', bitrate: 160000, aac: { format: 'adts' } }, { codec: 'opus', bitrate: 128000 }]) {
+    if (window.AudioEncoder && (await AudioEncoder.isConfigSupported({ ...common, ...c })).supported) { config = { ...common, ...c }; break; }
+  }
+  if (!config) throw new Error('this browser encodes neither AAC nor Opus');
+  const packets = [];
+  let failed = null;
+  const encoder = new AudioEncoder({
+    output: (chunk) => {
+      const bytes = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(bytes);
+      packets.push([chunk.timestamp / 1e6, btoa(String.fromCharCode(...bytes))]);
+    },
+    error: (e) => { failed = e; },
+  });
+  encoder.configure(config);
+  for (let from = 0; from < mixed.length && !failed; from += rate / 10) {
+    const frames = Math.min(rate / 10, mixed.length - from), data = new Float32Array(frames * channels);
+    sides.forEach((side, c) => { for (let i = 0; i < frames; i++) data[c * frames + i] = side[from + i] * by; });
+    encoder.encode(new AudioData({ format: 'f32-planar', ...common, numberOfFrames: frames, timestamp: from / rate * 1e6, data }));
+    while (encoder.encodeQueueSize > 50 && !failed) await new Promise((r) => setTimeout(r, 1));
+  }
+  await encoder.flush();
+  if (failed) throw failed;
+  packets.sort((a, b) => a[0] - b[0]);
+  return { codec: config.codec, packets };
+};
+</script>

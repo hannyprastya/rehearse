@@ -1,0 +1,38 @@
+# What a guide's video is spoken with where nothing is sent: each OS has a
+# program of its own for it, and says a line here with it.
+# Apart from CI, and only for a change to the voices: GitHub has too few Macs,
+# and a job that got none in a quarter of an hour fails whatever the change.
+name: Voice
+
+on:
+  pull_request:
+    paths: [crates/rehearse-voice/**, .github/workflows/voice.yml]
+  push:
+    branches: [main]
+    paths: [crates/rehearse-voice/**, .github/workflows/voice.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voice-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  voice:
+    name: the machine's voice (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes espeak-ng
+      - run: cargo test -p rehearse-voice --test system -- --ignored --nocapture

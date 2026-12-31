@@ -11,6 +11,7 @@ import {
   newFlow,
   removeSteps,
   replaceStep,
+  setUnder,
   stepsFile,
   stepsOf,
   withArgument,
@@ -200,5 +201,83 @@ describe("addSecret", () => {
     expect(addSecret("vars:\n  c: 1\nenv: []\nsecrets: [pin]\n", "pin")).toBe(
       'vars:\n  pin: "${env.PIN}"\n  c: 1\nenv: [PIN]\nsecrets: [pin]\n',
     );
+  });
+});
+
+describe("setUnder", () => {
+  const flow = `name: Pay # the flow
+app: { web: site }
+
+# what the reader does
+steps:
+  - tap: { id: pay }
+`;
+
+  it("puts a new map before the steps, and the comment over them stays theirs", () => {
+    expect(setUnder(flow, "guide", "accent", "#4f46e5")).toBe(`name: Pay # the flow
+app: { web: site }
+guide:
+  accent: "#4f46e5"
+
+# what the reader does
+steps:
+  - tap: { id: pay }
+`);
+    expect(setUnder("steps:\n  - tap: { id: a }\n", "guide", "fps", 60)).toBe("guide:\n  fps: 60\nsteps:\n  - tap: { id: a }\n");
+  });
+
+  it("puts it at the end where there are no steps", () => {
+    expect(setUnder("name: x\n", "guide", "theme", "dark")).toBe("name: x\nguide:\n  theme: dark\n");
+    expect(setUnder("", "guide", "theme", "dark")).toBe("guide:\n  theme: dark\n");
+  });
+
+  it("sets, adds and takes out one key of a block, and leaves the rest", () => {
+    const text = `guide:
+  title: Paying # its heading
+  # the brand's
+  accent: "#112233" # blue
+  music:
+    file: bed.mp3
+    volume: 0.2
+
+name: x
+`;
+    const changed = setUnder(text, "guide", "accent", "#445566");
+    expect(changed).toBe(text.replace('"#112233"', '"#445566"'));
+    expect(setUnder(text, "guide", "music", { file: "new.mp3", volume: 0.5 })).toBe(
+      text.replace("  music:\n    file: bed.mp3\n    volume: 0.2\n", "  music: { file: new.mp3, volume: 0.5 }\n"),
+    );
+    expect(setUnder(text, "guide", "music", undefined)).toBe(text.replace("  music:\n    file: bed.mp3\n    volume: 0.2\n", ""));
+    expect(setUnder(text, "guide", "fps", 60)).toBe(text.replace("volume: 0.2\n", "volume: 0.2\n  fps: 60\n"));
+    expect(setUnder(text, "guide", "fps", undefined)).toBe(text);
+  });
+
+  it("does the same in a map on one line", () => {
+    const text = "guide: { title: Paying, theme: dark } # short\nsteps: []\n";
+    expect(setUnder(text, "guide", "theme", "light")).toBe(text.replace("dark", "light"));
+    expect(setUnder(text, "guide", "size", "square")).toBe(text.replace("dark }", "dark, size: square }"));
+    expect(setUnder(text, "guide", "title", undefined)).toBe(text.replace("title: Paying, ", ""));
+    expect(setUnder(text, "guide", "theme", undefined)).toBe(text.replace(", theme: dark", ""));
+    expect(setUnder("guide: {}\nname: x\n", "guide", "fps", 60)).toBe("guide: { fps: 60 }\nname: x\n");
+    expect(setUnder("guide:\nname: x\n", "guide", "fps", 60)).toBe("guide: { fps: 60 }\nname: x\n");
+  });
+
+  it("takes out a map with nothing left in it", () => {
+    expect(setUnder("name: x\nguide:\n  theme: dark\nsteps: []\n", "guide", "theme", undefined)).toBe("name: x\nsteps: []\n");
+    expect(setUnder("name: x\nguide: { theme: dark }\n", "guide", "theme", undefined)).toBe("name: x\n");
+  });
+
+  it("writes how a step is shown, in the step's own lines", () => {
+    const step = 'tap: { id: pay }\nsay: Tap **Pay**. # as it is';
+    const shown = setUnder(step, "show", "zoom", 2, true);
+    expect(shown).toBe(`${step}\nshow: { zoom: 2 }`);
+    expect(setUnder(shown, "show", "dim", true, true)).toBe(`${step}\nshow: { zoom: 2, dim: true }`);
+    expect(setUnder(shown, "show", "zoom", undefined, true)).toBe(step);
+    const text = replaceStep(FLOW, 1, setUnder(stepsOf(FLOW)[1].text, "show", "callout", "Four digits: yes", true));
+    expect(text).toContain('    timeout: 20s\n    show: { callout: "Four digits: yes" }\n  - repeat:');
+  });
+
+  it("says so where it can't", () => {
+    expect(() => setUnder("guide: [a]\n", "guide", "theme", "dark")).toThrow("change it in the YAML");
   });
 });

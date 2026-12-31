@@ -213,9 +213,96 @@
           "pattern": "^#[0-9a-fA-F]{6}$",
           "type": "string"
         },
+        "background": {
+          "description": "Behind the screen: a colour such as #101426, or a picture from the workspace's folder",
+          "type": "string"
+        },
+        "blur": {
+          "description": "What none of its pictures shows, on any screen",
+          "items": {
+            "$ref": "#/$defs/selector"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "captions": {
+          "oneOf": [
+            {
+              "description": "Where the words are: beside a phone and below the rest, when auto",
+              "enum": [
+                "auto",
+                "bottom",
+                "top",
+                "side",
+                "none"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "description": "Where the words are: beside a phone and below the rest, when auto",
+                  "enum": [
+                    "auto",
+                    "bottom",
+                    "top",
+                    "side",
+                    "none"
+                  ]
+                },
+                "count": {
+                  "description": "The step's number, of how many",
+                  "type": "boolean"
+                },
+                "size": {
+                  "description": "1 is the style's own",
+                  "maximum": 1.6,
+                  "minimum": 0.6,
+                  "type": "number"
+                },
+                "style": {
+                  "description": "bar (a dark bar), title (no box), lower (to the left, under the app's edge) or card (a light card); the video's style has its own when none",
+                  "enum": [
+                    "bar",
+                    "title",
+                    "lower",
+                    "card"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "done": {
+          "oneOf": [
+            {
+              "description": "The end card's words; Done in English when none",
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Words per language: { en: …, de: … }",
+              "type": "object"
+            }
+          ]
+        },
+        "endCard": {
+          "description": "The end card after them",
+          "type": "boolean"
+        },
         "font": {
           "description": "A font family for the words",
           "type": "string"
+        },
+        "fps": {
+          "description": "Frames a second; 30 when none",
+          "enum": [
+            30,
+            60
+          ]
         },
         "frame": {
           "description": "Around the screen in a video",
@@ -232,8 +319,35 @@
           "type": "string"
         },
         "logo": {
-          "description": "A picture for the title and end cards, from the workspace's folder",
+          "description": "A picture for the title card, from the workspace's folder",
           "type": "string"
+        },
+        "music": {
+          "description": "Music under the video",
+          "oneOf": [
+            {
+              "const": false
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "description": "A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC",
+                  "type": "string"
+                },
+                "volume": {
+                  "description": "0.25 when none; lower by itself while a voice speaks",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "file"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "pace": {
           "description": "Seconds a step holds; by its words when none",
@@ -251,14 +365,118 @@
           ]
         },
         "size": {
+          "description": "The video's; 1080p when none",
           "enum": [
             "1080p",
             "720p",
+            "1440p",
+            "2160p",
             "square",
             "vertical"
           ]
         },
+        "speak": {
+          "oneOf": [
+            {
+              "description": "What a video says over its title card, in place of the title and the intro",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "t": {
+                  "description": "A key from the app's translation files",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "t"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Words per language: { en: …, de: … }",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+              },
+              "type": "object"
+            },
+            {
+              "const": false
+            },
+            {
+              "additionalProperties": false,
+              "description": "A recording of your own",
+              "properties": {
+                "file": {
+                  "oneOf": [
+                    {
+                      "description": "A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "A file per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "words": {
+                  "oneOf": [
+                    {
+                      "description": "What it says, for the subtitles, where that is not what the guide shows",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "t": {
+                          "description": "A key from the app's translation files",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "t"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Words per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "file"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "style": {
+          "description": "The video's design: guide (calm, the default), promo (lively), or a folder of the workspace with a style.css",
+          "type": "string"
+        },
         "theme": {
+          "description": "The style's own when none",
           "enum": [
             "light",
             "dark"
@@ -271,6 +489,110 @@
         "titleCard": {
           "description": "The title card before the steps",
           "type": "boolean"
+        },
+        "voice": {
+          "description": "Who speaks a video's words, which go to this provider",
+          "oneOf": [
+            {
+              "const": false
+            },
+            {
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "voice"
+                  ]
+                },
+                {
+                  "properties": {
+                    "provider": {
+                      "const": "system"
+                    }
+                  },
+                  "required": [
+                    "provider"
+                  ]
+                }
+              ],
+              "properties": {
+                "keyEnv": {
+                  "description": "The environment variable the key is read from: ELEVENLABS_API_KEY, GOOGLE_API_KEY or OPENAI_API_KEY when none",
+                  "type": "string"
+                },
+                "model": {
+                  "description": "eleven_multilingual_v2 when none, at ElevenLabs; at Google only for the voices of a model",
+                  "type": "string"
+                },
+                "provider": {
+                  "description": "elevenlabs when none; google: Google Cloud's text to speech; system: a voice this machine has, nothing sent; openai: a server that speaks OpenAI's speech API, at url",
+                  "enum": [
+                    "elevenlabs",
+                    "google",
+                    "openai",
+                    "system"
+                  ]
+                },
+                "settings": {
+                  "additionalProperties": false,
+                  "description": "All but speed and pitch are ElevenLabs' alone",
+                  "properties": {
+                    "pitch": {
+                      "description": "In semitones, Google's voices alone; 0 is the voice's own",
+                      "maximum": 20,
+                      "minimum": -20,
+                      "type": "number"
+                    },
+                    "similarity": {
+                      "description": "How close to the voice it was made from",
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "speed": {
+                      "description": "1 is the voice's own; 0.7 to 1.2 at ElevenLabs",
+                      "maximum": 2,
+                      "minimum": 0.5,
+                      "type": "number"
+                    },
+                    "stability": {
+                      "description": "0 (varied) to 1 (even)",
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "style": {
+                      "description": "How much of the voice's own style",
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "url": {
+                  "description": "The API's address: one of ElevenLabs' or Google's regions, or a server's, /v1 included",
+                  "type": "string"
+                },
+                "voice": {
+                  "oneOf": [
+                    {
+                      "description": "The voice's name (Google's whole: de-DE-Neural2-F), or its id at ElevenLabs; the machine's own for the language when none",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "A voice per language: { en: …, de: … }",
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ]
         }
       },
       "type": "object"
@@ -453,6 +775,172 @@
       },
       "type": "object"
     },
+    "show": {
+      "additionalProperties": false,
+      "description": "How a guide shows the step",
+      "minProperties": 1,
+      "properties": {
+        "blur": {
+          "description": "What the step's pictures don't show",
+          "items": {
+            "$ref": "#/$defs/selector"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "callout": {
+          "oneOf": [
+            {
+              "description": "Words beside the element, in a video",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "t": {
+                  "description": "A key from the app's translation files",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "t"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Words per language: { en: …, de: … }",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "dim": {
+          "description": "Darken all but the element, in a video",
+          "type": "boolean"
+        },
+        "hold": {
+          "description": "A length of time: 500ms, 10s, 2m",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
+          "type": "string"
+        },
+        "speak": {
+          "oneOf": [
+            {
+              "description": "What a video says in place of `say`",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "t": {
+                  "description": "A key from the app's translation files",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "t"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Words per language: { en: …, de: … }",
+              "minProperties": 1,
+              "propertyNames": {
+                "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+              },
+              "type": "object"
+            },
+            {
+              "const": false
+            },
+            {
+              "additionalProperties": false,
+              "description": "A recording of your own",
+              "properties": {
+                "file": {
+                  "oneOf": [
+                    {
+                      "description": "A sound file from the workspace's folder: MP3, M4A, WAV, OGG or FLAC",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "A file per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "words": {
+                  "oneOf": [
+                    {
+                      "description": "What it says, for the subtitles, where that is not what the guide shows",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "t": {
+                          "description": "A key from the app's translation files",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "t"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Words per language: { en: …, de: … }",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "file"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "zoom": {
+          "description": "How close a video looks at the element: 1 to 3, or false for the whole screen",
+          "oneOf": [
+            {
+              "maximum": 3,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "const": false
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "step": {
       "oneOf": [
         {
@@ -493,6 +981,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -501,6 +993,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "tap": {
               "additionalProperties": false,
@@ -744,6 +1239,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -752,6 +1251,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -905,6 +1407,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -913,6 +1419,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -966,6 +1475,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -974,6 +1487,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "swipe": {
               "oneOf": [
@@ -1069,6 +1585,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1192,6 +1712,9 @@
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
             },
+            "show": {
+              "$ref": "#/$defs/show"
+            },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
@@ -1244,6 +1767,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1349,6 +1876,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1511,6 +2041,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1519,6 +2053,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1572,6 +2109,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1580,6 +2121,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1649,6 +2193,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1657,6 +2205,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1714,6 +2265,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1722,6 +2277,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -1775,6 +2333,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -1874,6 +2436,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2018,6 +2583,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2026,6 +2595,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2176,6 +2748,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2184,6 +2760,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2237,6 +2816,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2269,6 +2852,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2352,6 +2938,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2360,6 +2950,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2413,6 +3006,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2421,6 +3018,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2485,6 +3085,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2493,6 +3097,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2623,6 +3230,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2631,6 +3242,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2706,6 +3320,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2714,6 +3332,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2791,6 +3412,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2799,6 +3424,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -2879,6 +3507,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -2887,6 +3519,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3026,6 +3661,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3034,6 +3673,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3087,6 +3729,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3119,6 +3765,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3176,6 +3825,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3184,6 +3837,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3241,6 +3897,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3249,6 +3909,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3324,6 +3987,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3332,6 +3999,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3385,6 +4055,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3393,6 +4067,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "stop": {
               "oneOf": [
@@ -3468,6 +4145,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3476,6 +4157,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3540,6 +4224,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3548,6 +4236,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3622,6 +4313,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3630,6 +4325,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3694,6 +4392,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3702,6 +4404,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3766,6 +4471,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3774,6 +4483,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3856,6 +4568,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3864,6 +4580,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -3917,6 +4636,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -3925,6 +4648,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4031,6 +4757,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4039,6 +4769,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4095,6 +4828,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4103,6 +4840,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4156,6 +4896,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4164,6 +4908,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4253,6 +5000,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4261,6 +5012,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4338,6 +5092,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4346,6 +5104,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4410,6 +5171,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4418,6 +5183,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4482,6 +5250,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4490,6 +5262,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4591,6 +5366,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4599,6 +5378,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "timeout": {
               "description": "A length of time: 500ms, 10s, 2m",
@@ -4652,6 +5434,10 @@
                     "type": "string"
                   },
                   "description": "Words per language: { en: …, de: … }",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z]{2,3}([-_]|$)"
+                  },
                   "type": "object"
                 }
               ]
@@ -4660,6 +5446,9 @@
               "description": "A length of time: 500ms, 10s, 2m",
               "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)$",
               "type": "string"
+            },
+            "show": {
+              "$ref": "#/$defs/show"
             },
             "system": {
               "oneOf": [

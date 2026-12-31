@@ -27,6 +27,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("rehearse-results", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-fake-app", &["rehearse-protocol", "rehearse-ports"]),
     ("rehearse-video", &["rehearse-process"]),
+    ("rehearse-voice", &[]),
     // An example app with no Rehearse inside: it may depend on none of it.
     ("plain-windows", &[]),
     ("rehearse-host", &["rehearse-core", "rehearse-flow", "rehearse-ports", "rehearse-process", "rehearse-protocol"]),
@@ -47,6 +48,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "rehearse-host",
             "rehearse-mcp",
             "rehearse-video",
+            "rehearse-voice",
         ],
     ),
     ("xtask", &[]),
@@ -151,6 +153,8 @@ fn driver() -> Result<()> {
         // The engine from the build itself: from Google's CDN, each launch would wait on the internet.
         &["build", "web", "--no-web-resources-cdn", "-t", "lib/main_rehearse.dart"],
     )?;
+    let browser = ["test", "-p", "rehearse-platform-desktop", "--lib", "--", "--ignored", "browser_"];
+    run("the browser's driver, on a page of its own", &browser)?;
     let android = android_device();
     let mut tests = vec!["test", "-p", "rehearse-cli", "--test", "flutter", "--", "--ignored"];
     if android {

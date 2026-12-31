@@ -1,22 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Circle, PanelLeftClose, Play, RefreshCw, Search, Smartphone } from "lucide-react";
+import { Circle, PanelLeftClose, Play, RefreshCw, Search, Smartphone, X } from "lucide-react";
 import type { ElementView, Step } from "../api/types";
 import { askedFirst, verbIn } from "../lib/fitting";
+import type { AimNow } from "../lib/useAim";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
 import { forApp } from "./AddStep";
 import { describe } from "./describe";
 import { ElementSteps } from "./ElementSteps";
+import { GivenForm } from "./GivenForm";
 import { Spinner, useElapsed } from "./ui/activity";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
+import { Logo } from "./ui/logo";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 interface Props {
   studio: Studio;
+  /** Where the running step is on the screen, when that is plain. */
+  aim: AimNow | null;
   hovered: string | null;
   selected: string | null;
   onHover: (ref: string | null) => void;
@@ -51,6 +56,7 @@ function useSize() {
 
 export function LiveScreen({
   studio,
+  aim,
   hovered,
   selected,
   onHover,
@@ -83,9 +89,25 @@ export function LiveScreen({
     [screen],
   );
 
+  /** Where the screen was touched just now, by a step or by the person recording, in the picture's own size. */
+  const [touched, setTouched] = useState<Array<{ id: number; x: number; y: number }>>([]);
+  const touches = useRef(0);
+  const touch = (x: number, y: number) => setTouched((all) => [...all, { id: touches.current++, x, y }]);
+
+  // Kept once the step is over, so that the next one's glides from there.
+  const lastAim = useRef<AimNow | null>(null);
+  if (aim) lastAim.current = aim;
+  const stepping = aim?.touches && aim.status === "running" ? aim.index : null;
+  useEffect(() => {
+    if (stepping === null || !lastAim.current) return;
+    const { x, y, width, height } = lastAim.current.element.rect;
+    touch(x + width / 2, y + height / 2);
+  }, [stepping]);
+
   /** A click on an element: what it means depends on what the person is doing. */
   function click(el: ElementView, check: boolean) {
     if (pointing !== null) return studio.pointAt(el.selector);
+    studio.leaveChooser();
     if (!recording) return onSelect(el.ref);
     if (studio.busy) return;
     const fits = (v: string) => el.steps.find((f) => verbIn(f.step) === v)?.step;
@@ -214,7 +236,7 @@ export function LiveScreen({
       </div>
 
       {screen && studio.stale && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+        <div className="enter-strip flex shrink-0 items-center justify-between gap-2 border-b border-border bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
           <span className="min-w-0 break-words">This is what the app last showed. {studio.stale}</span>
           <Button size="xs" variant="outline" disabled={studio.busy} onClick={studio.start}>
             Restart it
@@ -222,8 +244,8 @@ export function LiveScreen({
         </div>
       )}
       {pointing !== null && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-indigo-500/10 px-3 py-1.5 text-xs">
-          Click the element step {pointing + 1} is for.
+        <div className="enter-strip flex shrink-0 items-center justify-between gap-2 border-b border-border bg-indigo-500/10 px-3 py-1.5 text-xs">
+          {pointing.cover ? `Click what the pictures of step ${pointing.step + 1} are to cover.` : `Click the element step ${pointing.step + 1} is for.`}
           <Button size="xs" variant="outline" onClick={() => studio.setPointing(null)}>
             Cancel
           </Button>
@@ -231,7 +253,7 @@ export function LiveScreen({
       )}
       <div className="relative min-h-0 flex-1 bg-muted/40 p-3" onClick={() => onSelect(null)}>
         {screen && studio.busy && (
-          <div className="pointer-events-none absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-indigo-500/35 bg-background/90 px-3 py-1 text-xs font-medium text-indigo-700 shadow-md backdrop-blur dark:text-indigo-300">
+          <div className="enter-strip pointer-events-none absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-indigo-500/35 bg-background/90 px-3 py-1 text-xs font-medium text-indigo-700 shadow-md backdrop-blur dark:text-indigo-300">
             <Spinner className="h-3 w-3 text-indigo-500" />
             <span>{studio.starting ? "Starting app…" : studio.agentBusy ? "Agent working…" : "Running step…"}</span>
           </div>
@@ -239,9 +261,14 @@ export function LiveScreen({
         <div ref={room} className="flex h-full w-full items-start justify-center overflow-hidden">
           {screen && scale > 0 ? (
             <div
-              className="relative shrink-0 select-none overflow-hidden rounded-md bg-white shadow-lg ring-1 ring-border"
+              className="enter-pop relative shrink-0 select-none overflow-hidden rounded-md bg-white shadow-lg ring-1 ring-border"
               style={{ width: screen.width * scale, height: screen.height * scale }}
               onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => {
+                if (!recording || studio.busy || pointing !== null) return;
+                const at = e.currentTarget.getBoundingClientRect();
+                touch((e.clientX - at.left) / scale, (e.clientY - at.top) / scale);
+              }}
               onWheel={(e) => wheel(e.deltaY)}
             >
               {screen.picture && (
@@ -269,6 +296,28 @@ export function LiveScreen({
                   onClick={(e) => click(el, e.altKey)}
                 />
               ))}
+              {lastAim.current && (
+                <div
+                  aria-hidden="true"
+                  data-on={aim !== null}
+                  data-status={lastAim.current.status}
+                  className="aim pointer-events-none absolute top-0 left-0 rounded-md"
+                  style={{
+                    transform: `translate(${lastAim.current.element.rect.x * scale - 3}px, ${lastAim.current.element.rect.y * scale - 3}px)`,
+                    width: lastAim.current.element.rect.width * scale + 6,
+                    height: lastAim.current.element.rect.height * scale + 6,
+                  }}
+                />
+              )}
+              {touched.map((t) => (
+                <span
+                  key={t.id}
+                  aria-hidden="true"
+                  className="ripple pointer-events-none absolute"
+                  style={{ left: t.x * scale, top: t.y * scale }}
+                  onAnimationEnd={() => setTouched((all) => all.filter((o) => o.id !== t.id))}
+                />
+              ))}
             </div>
           ) : (
             <Waiting studio={studio} />
@@ -277,7 +326,26 @@ export function LiveScreen({
       </div>
 
       <div className="min-h-28 shrink-0 border-t border-border px-3 py-2.5">
-        {selectedElement ? (
+        {studio.chooser ? (
+          <div className="space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs">
+                <div className="font-semibold">The app asks for a file</div>
+                <div className="text-muted-foreground">Name the one to give it. The step goes in the flow in place of the tap.</div>
+              </div>
+              <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={studio.leaveChooser} title="Close">
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <GivenForm
+              asking={studio.chooser}
+              busy={studio.busy}
+              onRun={studio.runAndAdd}
+              onAdd={(s) => (studio.add(s), studio.leaveChooser())}
+              onClose={studio.leaveChooser}
+            />
+          </div>
+        ) : selectedElement ? (
           <ElementSteps
             key={selectedElement.ref}
             element={selectedElement}
@@ -319,7 +387,7 @@ function Waiting({ studio }: { studio: Studio }) {
     <div className="flex max-h-full max-w-sm flex-col items-center gap-3 overflow-y-auto pt-16 text-center text-xs text-muted-foreground">
       {starting ? (
         <>
-          <Spinner className="h-5 w-5 text-indigo-500" />
+          <Logo state="busy" className="mb-1 h-9 text-foreground" />
           <div className="font-medium text-foreground">
             Starting the app… <span className="font-mono text-muted-foreground tabular-nums">{elapsed}</span>
           </div>

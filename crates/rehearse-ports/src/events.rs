@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+pub use rehearse_flow::GuideLook;
 use rehearse_protocol::{ErrorCode, LogLevel};
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +112,29 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+/// How a video shows a guide's step: its `show:`, words made and times in seconds.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GuideShow {
+    /// How close, 1 (the whole screen) to 3; as the style does by itself when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    /// How long the screen after it stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<f64>,
+    /// Markdown, beside the element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callout: Option<String>,
+    /// All but the element darkened.
+    pub dim: bool,
+    /// What is heard instead of the step's words; nothing, when empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speak: Option<String>,
+    /// A sound file of the workspace's, played for the step: it says `speak`, else the step's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
@@ -154,9 +178,10 @@ pub enum Event {
         intro: Option<String>,
         /// The language it is written in: the run's `--locale`, else the app's.
         locale: String,
-        /// How its video looks: the flow's `guide:`, over the workspace's.
-        #[serde(default)]
-        look: rehearse_flow::GuideLook,
+        /// How its video looks: the flow's `guide:`, over the workspace's. For the guide's writer
+        /// alone, as it names files of this machine by their whole paths.
+        #[serde(skip)]
+        look: Box<GuideLook>,
     },
     /// A step of the guide: its words, and its picture (an artifact of kind
     /// `guide`), taken before the step acted, its element ringed.
@@ -181,12 +206,21 @@ pub enum Event {
         /// What the step types, for a video to type it out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         typed: Option<String>,
+        /// How a video shows it, as its `show:` says.
+        #[serde(default)]
+        show: GuideShow,
     },
     /// For a video guide: the screen once a guide's step has acted.
     GuideAfter {
         flow: usize,
         step: StepPath,
         picture: String,
+        /// The step led to another screen, and didn't change a part of the one it was on.
+        #[serde(default)]
+        new_screen: bool,
+        /// The part of the picture that changed, in its pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        area: Option<rehearse_protocol::Rect>,
     },
     SetupStarted {
         flow: usize,

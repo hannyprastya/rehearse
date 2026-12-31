@@ -879,8 +879,8 @@ final class Surface {
 
   // Pictures ----------------------------------------------------------------
 
-  /// What the app drew, as a PNG in the screen's pixels.
-  Future<Uint8List> screenshot() async {
+  /// What the app drew, as a PNG: in the screen's pixels, or drawn [scale] times finer.
+  Future<Uint8List> screenshot([double scale = 1]) async {
     final view = _firstView();
     // The render view's own layer: the root of what the app draws. Reading a
     // render object's layer is meant for the object itself, but it is the
@@ -891,8 +891,9 @@ final class Surface {
       throw const DriverException(p.ErrorCodes.unsupported, 'nothing has been drawn yet');
     }
     // The layer scales by the pixel ratio itself, so bounds in the screen's
-    // pixels at a ratio of 1 give the picture at full size.
-    final image = await layer.toImage(Offset.zero & view.flutterView.physicalSize);
+    // pixels at a ratio of 1 give the picture at full size, and a higher one
+    // draws the same layers again with more pixels: finer, not enlarged.
+    final image = await layer.toImage(Offset.zero & view.flutterView.physicalSize, pixelRatio: scale);
     try {
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
       if (png == null) throw const DriverException(p.ErrorCodes.internal, 'the picture could not be encoded');

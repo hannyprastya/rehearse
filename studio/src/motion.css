@@ -1,0 +1,233 @@
+/*
+ * How Studio moves. Each movement says something: where the run is, what a step came to, where a
+ * panel went. None holds anything up: a run never waits for one. All of it goes at once for a
+ * person who asked their system for less motion (the end of this file).
+ */
+:root {
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* A little past its place, and back. */
+  --ease-over: cubic-bezier(0.25, 1.15, 0.4, 1);
+  --run: #6366f1;
+  --ok: #10b981;
+  --bad: #f43f5e;
+  --warn: #f59e0b;
+}
+
+/* The colour behind the one that is on: ui/glide.tsx */
+.glide {
+  transition:
+    transform 280ms var(--ease-over),
+    width 280ms var(--ease-over),
+    height 280ms var(--ease-over),
+    opacity 160ms ease;
+}
+
+/* What comes in: a page, a strip that says something, a card. */
+.enter {
+  animation: enter 260ms var(--ease-out) backwards;
+}
+.enter-strip {
+  animation: enter-strip 240ms var(--ease-out) backwards;
+}
+.enter-pop {
+  animation: enter-pop 320ms var(--ease-out) backwards;
+}
+@keyframes enter {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes enter-strip {
+  from { opacity: 0; transform: translateY(-5px); }
+}
+@keyframes enter-pop {
+  from { opacity: 0; transform: scale(0.975); }
+}
+
+/* Menus grow from what opened them; a dialog comes forward, and its page dims. */
+.menu[data-state="open"] {
+  animation: menu-in 160ms var(--ease-out);
+}
+.menu[data-state="closed"] {
+  animation: menu-out 110ms ease-in forwards;
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: scale(0.95) translateY(-4px); }
+}
+@keyframes menu-out {
+  to { opacity: 0; transform: scale(0.97); }
+}
+.dialog-shade {
+  animation: fade-in 200ms ease;
+}
+.dialog-card {
+  animation: dialog-in 280ms var(--ease-over);
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+}
+.tab-page[data-state="active"] {
+  animation: fade-in 180ms ease;
+}
+
+/* A panel folded away or brought back slides; one that is dragged stays under the pointer. */
+[data-panel] {
+  transition: flex-grow 280ms var(--ease-out);
+}
+[data-panel-group]:has(> [data-resize-handle-state="drag"]) > [data-panel] {
+  transition: none;
+}
+
+/* The mark: ui/logo.tsx */
+.logo path {
+  fill: currentColor;
+  transition: fill 300ms ease, opacity 300ms ease;
+}
+.logo[data-state="busy"] path {
+  animation: logo-block 1.15s ease-in-out infinite;
+}
+.logo path:nth-child(2) { animation-delay: 0.12s; transition-delay: 40ms; }
+.logo path:nth-child(3) { animation-delay: 0.24s; transition-delay: 80ms; }
+.logo path:nth-child(4) { animation-delay: 0.36s; transition-delay: 120ms; }
+.logo path:nth-child(5) { animation-delay: 0.48s; transition-delay: 160ms; }
+.logo[data-state="passed"] path { fill: var(--ok); }
+.logo[data-state="failed"] path { fill: var(--bad); }
+@keyframes logo-block {
+  0%, 65%, 100% { opacity: 0.25; }
+  25% { opacity: 1; fill: var(--run); }
+}
+
+/* The line under the header: how far the run is, and how it ended. */
+.run-line {
+  opacity: 0;
+  transition: opacity 500ms ease;
+}
+.run-line[data-on="true"] {
+  opacity: 1;
+  transition-duration: 120ms;
+}
+.run-line-fill {
+  transform-origin: left;
+  background: var(--run);
+  transition: transform 420ms var(--ease-out), background-color 250ms ease;
+}
+.run-line[data-end="passed"] .run-line-fill { background: var(--ok); }
+.run-line[data-end="failed"] .run-line-fill { background: var(--bad); }
+
+/* What came of a step: ui/mark.tsx */
+.mark-ring {
+  fill: var(--muted-foreground);
+  opacity: 0.35;
+  stroke: transparent;
+  stroke-width: 2.6;
+  transform: scale(0.55);
+  transform-origin: center;
+  transition: transform 220ms var(--ease-over), fill 160ms ease, opacity 160ms ease;
+}
+.mark[data-status="running"] .mark-ring {
+  fill: transparent;
+  opacity: 1;
+  stroke: var(--run);
+  stroke-dasharray: 32 22;
+  animation: ring 800ms linear infinite;
+}
+.mark[data-status="passed"] .mark-ring { fill: var(--ok); }
+.mark[data-status="failed"] .mark-ring { fill: var(--bad); }
+.mark[data-status="warned"] .mark-ring { fill: var(--warn); }
+.mark:is([data-status="passed"], [data-status="failed"], [data-status="warned"]) .mark-ring {
+  opacity: 1;
+  transform: none;
+}
+.mark-sign {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  animation: draw 260ms 70ms var(--ease-out) backwards;
+}
+@keyframes ring {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes draw {
+  from { stroke-dashoffset: 1; }
+}
+.step-failed {
+  animation: shake 360ms ease;
+}
+@keyframes shake {
+  20%, 60% { transform: translateX(-4px); }
+  40%, 80% { transform: translateX(4px); }
+}
+
+/* On the app's screen: the element the running step is for, and where it was touched. */
+.aim {
+  border: 2px solid var(--run);
+  background: color-mix(in oklab, var(--run) 12%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--run) 14%, transparent);
+  opacity: 0;
+  transition:
+    transform 320ms var(--ease-over),
+    width 320ms var(--ease-over),
+    height 320ms var(--ease-over),
+    opacity 220ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+.aim[data-on="true"] { opacity: 1; }
+.aim[data-status="passed"], .aim[data-status="warned"] {
+  border-color: var(--ok);
+  background: color-mix(in oklab, var(--ok) 14%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ok) 16%, transparent);
+}
+.aim[data-status="failed"] {
+  border-color: var(--bad);
+  background: color-mix(in oklab, var(--bad) 14%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--bad) 16%, transparent);
+}
+.ripple {
+  width: 22px;
+  height: 22px;
+  margin: -11px;
+  border: 3px solid var(--run);
+  border-radius: 50%;
+  animation: ripple 620ms ease-out forwards;
+}
+@keyframes ripple {
+  from { opacity: 1; transform: scale(0.3); }
+  to { opacity: 0; transform: scale(3.6); }
+}
+
+/* Dark or light: the page is uncovered from the button (lib/theme.ts), not faded through. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* Less motion: everything is where it goes at once. What only says that something runs still turns, slowly. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+  .animate-spin,
+  .mark[data-status="running"] .mark-ring,
+  .cm-step-play[data-status="running"] .cm-step-sign {
+    animation-duration: 2.4s !important;
+    animation-iteration-count: infinite !important;
+  }
+  .activity-indeterminate-bar {
+    width: 100%;
+    animation: none !important;
+  }
+}

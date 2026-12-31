@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Label } from "./ui/label";
+import { Mark } from "./ui/mark";
 
 /** Header actions for the Runs view: a compact Run menu (plans, all, choose), Options, and Make a guide. */
 export function RunControls({ studio, flows }: { studio: Studio; flows: string[] }) {
@@ -292,7 +293,7 @@ function ChooseFlows({
 }
 
 /** Live progress strip while flows are running, or a dismissible notice when guides/errors need attention. */
-export function RunBanner({ studio }: { studio: Studio }) {
+export function RunBanner({ studio, onLook }: { studio: Studio; onLook: (guide: string) => void }) {
   const { batch } = studio;
   const running = batch?.running === true;
   const elapsed = useElapsed(running, batch?.plan ?? "flows");
@@ -302,7 +303,7 @@ export function RunBanner({ studio }: { studio: Studio }) {
   if (batch.running) {
     const done = batch.flows.filter((f) => f.status).length;
     return (
-      <div className="shrink-0 rounded-xl border border-indigo-500/35 bg-card px-3.5 py-2.5 text-xs shadow-xs">
+      <div className="enter-strip shrink-0 rounded-xl border border-indigo-500/35 bg-card px-3.5 py-2.5 text-xs shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-medium">
             <Spinner className="h-3.5 w-3.5 text-indigo-500" />
@@ -319,17 +320,8 @@ export function RunBanner({ studio }: { studio: Studio }) {
         {batch.flows.length > 0 && (
           <div className="mt-2 max-h-32 space-y-1 overflow-y-auto">
             {batch.flows.map((f) => (
-              <div key={f.file} className="flex items-start gap-2">
-                {!f.status ? (
-                  <Spinner className="mt-0.5 h-3 w-3 text-indigo-500" />
-                ) : (
-                  <span
-                    className={cn(
-                      "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                      f.status === "passed" ? "bg-emerald-500" : "bg-rose-500",
-                    )}
-                  />
-                )}
+              <div key={f.file} className="enter flex items-start gap-2">
+                <Mark status={!f.status ? "running" : f.status === "passed" ? "passed" : "failed"} className="mt-0.5" />
                 <span className={cn("font-mono", !f.status && "font-medium text-foreground")}>{f.file}</span>
                 <span className="min-w-0 break-words text-muted-foreground">
                   {f.status ?? "running…"}
@@ -376,7 +368,7 @@ export function RunBanner({ studio }: { studio: Studio }) {
             {line}
           </div>
         ))}
-        {batch.guides && <GuideLinks client={studio.client} guides={batch.guides} fail={studio.fail} />}
+        {batch.guides && <GuideLinks client={studio.client} guides={batch.guides} fail={studio.fail} onLook={onLook} />}
       </div>
       <Button variant="ghost" size="icon" className="h-5 w-5 shrink-0" onClick={studio.dismissBatch} title="Dismiss">
         <X className="h-3.5 w-3.5" />

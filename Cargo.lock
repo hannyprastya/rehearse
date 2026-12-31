@@ -1523,7 +1523,9 @@ name = "rehearse-cli"
 version = "1.2.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "clap",
+ "png",
  "regex",
  "rehearse-core",
  "rehearse-flow",
@@ -1538,6 +1540,7 @@ dependencies = [
  "rehearse-remote",
  "rehearse-results",
  "rehearse-video",
+ "rehearse-voice",
  "serde_json",
  "serde_yaml_ng",
  "tempfile",
@@ -1740,6 +1743,7 @@ dependencies = [
 name = "rehearse-results"
 version = "1.2.0"
 dependencies = [
+ "png",
  "rehearse-ports",
  "rehearse-protocol",
  "serde",
@@ -1756,6 +1760,18 @@ dependencies = [
  "muxide",
  "openh264",
  "rehearse-process",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "rehearse-voice"
+version = "1.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "reqwest",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

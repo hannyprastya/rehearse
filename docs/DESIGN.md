@@ -49,7 +49,7 @@ What `rehearse test flows/sale.yaml` does, in order.
 
 1. **Read.** The workspace file (`rehearse.yaml`), then the flow, are read and checked. A flow that fails says which line and why, and nothing starts.
 2. **Choose where.** The platform is `--platform`, else the workspace's `platform:`, else the one the flow's apps all have a build for on this machine, its attached Android devices and its booted iOS simulators. When that leaves more than one (a desktop build, and a phone attached), the run stops before anything starts, names the flows and the platforms, and asks for one: exit 2. It never guesses. A flow's apps run on one device unless they name others (Several Apps, Several People).
-3. **Prepare the devices** (Android), each on its own: animations off, the spell checker and autofill off (so typed text arrives as typed, with no suggestions over the screen; the keyboard's own suggestion strip has no setting), the screen kept on for half an hour without a touch and the screen saver off (so a long flow finds it as it left it), the users its apps name made where there are none (see Several Apps, Several People), and the screen lock the flow declares (`devices: { phone: { pin: "2580" } }`). A screen that is locked is unlocked with that PIN, and each launch wakes the device and waits for its lock screen to be gone: an app started behind it draws nothing. The core writes down what it changed and puts it back at the end, however the flow ended: the animations, the spell checker and autofill, the screen's own timing, the users it made removed, the lock taken off, airplane mode off if a step turned it on. A device that already has a lock is left alone, and the run stops unless the flow's PIN is that lock's.
+3. **Prepare the devices** (Android), each on its own: animations off, the spell checker and autofill off (so typed text arrives as typed, with no suggestions over the screen; the keyboard's own suggestion strip has no setting), the screen kept on for half an hour without a touch and the screen saver off (so a long flow finds it as it left it), the users its apps name made where there are none (see Several Apps, Several People), and the screen lock the flow declares (`devices: { phone: { pin: "2580" } }`). A screen that is locked is unlocked with that PIN, and each launch wakes the device and waits for its lock screen to be gone, opening it with the PIN again where it has locked since (while `setup:` ran, say): an app started behind it draws nothing. The core writes down what it changed and puts it back at the end, however the flow ended: the animations, the spell checker and autofill, the screen's own timing, the users it made removed, the lock taken off, airplane mode off if a step turned it on. A device that already has a lock is left alone, and the run stops unless the flow's PIN is that lock's.
 4. **Install, clear, permit.** Each app is installed (on Android, again only when its APK changed), its stored data cleared, and the permissions its block lists given their answer: `allow` (granted, so the app is never asked), `deny` (refused as a person's final no, so asking shows nothing) or `ask` (not granted, so the system's dialog shows). Names are short (`camera`, `microphone`, `location`, `notifications`, `contacts`, `calendar`, `photos`, `phone`, `sms`, `bluetooth`, `backgroundLocation`) or Android's own (`android.permission.CAMERA`).
 5. **Setup.** The flow's `setup:` commands run in order: `run` to its end, `start` until its `ready` check passes with the process still alive. On Android, the ports that `ready` checks and `reverse:` name are forwarded from the device to this machine (`adb reverse`), so `localhost:8080` inside the app reaches the server started here.
 6. **Listen and launch.** The core opens a WebSocket on a free loopback port and makes a token for this run, then starts each app, handing it the address, the token and the app's name as it starts (see The Flutter Driver).
@@ -196,7 +196,7 @@ A Flutter web build runs in a browser on this machine: `web: build/web` in the a
 
 #### Any Web Page
 
-A page built without Flutter (React, plain HTML, anything a browser shows) runs with `driver: outside` in its app's block: `app: { web: site, driver: outside }`, a folder or an address as above. The page carries nothing of Rehearse: its address is opened as it is, and the browser's own outside driver reads and touches it through the DevTools protocol, spoken over two pipes the browser inherits (`--remote-debugging-pipe`), not a port. The flows, steps and selectors are a Flutter app's.
+A page built without Flutter (React, plain HTML, anything a browser shows) runs with `driver: outside` in its app's block: `app: { web: site, driver: outside }`, a folder or an address as above. The page carries nothing of Rehearse: its address is opened as it is (the app counts as launched once the browser shows it, or after 30 s, so that a page slow to come takes none of the first step's time), and the browser's own outside driver reads and touches it through the DevTools protocol, spoken over two pipes the browser inherits (`--remote-debugging-pipe`), not a port. The flows, steps and selectors are a Flutter app's.
 
 - **Elements.** The page's own, in document order: `id` from `data-testid`, else the element's `id`; the role from ARIA, else the element's own (`button`, `a` with an `href`, `input` by its type, `select`, `h1`–`h6`, `img`, lists); the label its accessible name (`aria-label`, `aria-labelledby`, its `<label>`, an image's `alt`, else its words); an element's words are read as a person reads them, not as `innerText` gives them: a space between a block and the next (a flex or grid item is one), and beside a box set apart inline (a badge: an `inline-block` or `inline-flex`, or one with a margin, padding or border at its side), so `<span>84 students<span class="badge">12 overdue</span></span>` reads `84 students 12 overdue`; the value a field's (never a password's), and for a list drawn as a button (`role="combobox"`, a Radix Select's) the words it shows; the hint its `placeholder`. A control's words are its own, and a line of text, its inline formatting included, is one `text` element. Hidden elements (`display: none`, `aria-hidden`) are left out; those off screen are marked hidden. Shadow roots are read however deep, closed ones too (closed to the page's own scripts, not to the DevTools protocol, which finds them and hands them to the driver's), and every frame as part of the page, its elements where they show on it: one of the page's origin from the page's own world; one of another origin of the same site in a world of the driver's own made in it; one of another site, which Chrome runs in a process of its own, as a target of its own, attached once. Taps reach a frame's elements where they show; typing goes to the one focused, in whichever frame. A list (`select`) has its options as its children, each where the list is, the list's value the words of the one chosen.
 - **Acting.** Taps, presses and keys are the browser's own mouse and key events at the element's centre, after it is scrolled into view, so the page's handlers see what a person's would. A swipe is a finger's (touch events), as on a phone: what is under it scrolls, and the page's touch and pointer handlers see it; a mouse dragged would select the words it passes over. `setText` focuses the field, selects what is in it and types over it; a read-only field (a date field its calendar fills) fails the step, saying so: tap in its picker, as a person would. A date, month, week or time field (`<input type="month">`), which Chrome draws in parts that take no typing, is set as its own picker sets it, `to: "2027-01"`, and the page hears `input` and `change`; a value it won't take fails the step, naming the form it takes, and leaves the field as it was. A page that controls such a field may put the old value back and draw the new one a moment later, so the step waits up to 2 s for that, then fails, saying the page put the old one back. A tap waits up to 5 s for what covers its element's middle (a toast, an overlay) to go, rather than click that, then fails naming it. What the page then does with what was typed (caps it, formats it) is the app's, for a later step to check. A key that submits a form or a click that leaves the page is done once sent.
@@ -207,7 +207,8 @@ A page built without Flutter (React, plain HTML, anything a browser shows) runs 
 - **Offline.** `network: offline` is the browser's own network emulation: every request of the page fails, WebSockets included.
 - **Logs.** What the page writes to its console is the app's log, and an uncaught error its error.
 - **Choosing.** A tap on a list's option chooses it, as a person picking it would: the list draws its options itself (outside the page, and not at all in a headless browser), so no click could reach one; the page hears `input` and `change`.
-- **Files.** `chooseFile` taps the element its selector names and, in place of the chooser that opens, gives the field its files; the page hears `input` and `change`, as when a person picks them. So it takes the field itself, or the button or label in front of one that isn't drawn, in any frame. A file is named from the workspace's folder and stays inside it. A tap that opens no chooser fails the step after 3 s; so do several files for a field without `multiple`. The field's value is its files' names. `setText` on a file field fails, naming `chooseFile`.
+- **Files.** `chooseFile` taps the element its selector names and, in place of the chooser that opens, gives the field its files; the page hears `input` and `change`, as when a person picks them. So it takes the field itself, or the button or label in front of one that isn't drawn, in any frame. A file is named from the workspace's folder and stays inside it. A tap that opens no chooser fails the step after 3 s; so do several files for a field without `multiple`. The field's value is its files' names. `setText` on a file field fails, naming `chooseFile`. A Flutter app on the web, with its own driver, takes it too, by the button that opens the chooser through a plugin (`file_selector`, `file_picker`, `image_picker`): the app's driver taps the button, and the browser's outside driver holds the chooser back and gives its field the files, whether or not that field is on the page. In a session a tap on such a button is told of (see [Sessions](#sessions)).
+- **A person's act.** A browser lets a page do some things only just after a person did something on it: open a file chooser or a new tab, fill the screen, write to the clipboard. A tap the app's own driver makes inside a Flutter app is none it saw, so it is told of a person before each tap, press and key there: a button that opens a link in a new tab does so, in a run as in a session.
 - **The clipboard.** `clipboard:` and `paste:` use the page's own clipboard, which its profile lets it read and write: in a headless browser that is the browser's, not the machine's. `paste:` is the browser's own Ctrl+V, so the page hears its `paste` event and the focused field takes the text.
 - **Words to keys.** `t:` works as for any app, from the files `texts:` names in the app's block: JSON files as i18next and its kind keep them, one per language (`en.json`), nested keys joined with dots; the language is the one the browser reports.
 
@@ -337,7 +338,7 @@ The arguments a verb takes inside its map (such as `to`, `as`, `point`, `until`,
 | `swipe` | By `direction`, or from `start` to `end`, or from an element (`from:`) in a direction; `duration:` says how long it takes |
 | `scroll` | Once in a `direction`, or `until:` a selector shows |
 | `setText` | Replaces a field's text: `{ id: pin, to: "1234" }` |
-| `chooseFile` | Files of the workspace chosen for a web page's file field: `{ id: upload, file: fixtures/import.xlsx }`, or a list for a field that takes several. The selector names the field, or the button or label a person taps to choose (the web, with `driver: outside`) |
+| `chooseFile` | Files of the workspace chosen for a web page's file field: `{ id: upload, file: fixtures/import.xlsx }`, or a list for a field that takes several. The selector names the field, or the button or label a person taps to choose; in a Flutter app, its button (the web) |
 | `type`, `erase` | Types into the field that has the focus; removes characters from it. While no field has it, the step waits for one, as `paste` does |
 | `key` | A key or a shortcut inside the app: `enter`, `tab`, `escape`, `ctrl+s` |
 | `see`, `notSee` | Passes when a selector matches, or stops matching, within the timeout |
@@ -596,7 +597,7 @@ All of this keeps from accidents, not from someone who means to: who can edit th
 | Command | Does |
 | --- | --- |
 | `rehearse test [paths…]` | Runs flows (files or folders; with none, the workspace's `flows`), each from a fresh app start, and exits as How a Run Works says. Takes `--environment` (`-e`), `--platform`, `--var name=value`, `--include-tags`, `--exclude-tags`, `--workspace`, `--output`, `--screenshots all|failures|none`, `--device name=serial`, `--retries n` (a flow that failed runs again, up to n more times; see Retries), `--plan name` (one of the workspace's `plans:`, in place of paths), `--seed n`, `--no-ai` (skip `ai:` steps), `--video`, `--watch` (run again each time a flow, steps file, script or translation file is saved; build and results folders are not watched), `--shards N|all` (the flows dealt across N attached Android devices, side by side, or every flow on each; each shard's results in `shard-<n>/`, its lines marked `[n]`, `${rehearse.shard}` its number; the exit code the worst shard's) |
-| `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video`, `--guides <folder>` |
+| `rehearse guide [paths…]` | Runs flows and writes them up as how-to guides (see Guides). Takes `rehearse test`'s options, and `--all-steps`, `--crop`, `--locale`, `--format md|html|video|pdf`, `--guides <folder>`; for a video, `--style`, `--no-voice`, and `--render <folder>`, which draws a finished one again without its app |
 | `rehearse check [paths…]` | Reads and checks flows and the workspace, and every plan, without running them, and says the line of what is wrong. A step that no build of its app can do (`back` in a flow with only an `ios` build) is refused, unless it is `optional` or a `${…}` condition says when it runs; `--plan name` checks one plan and its flows |
 | `rehearse check --release <build>` | Fails (exit 1) when a built app (an APK, a build folder) carries the driver: a line for the pipeline that ships, so a test build never does |
 | `rehearse devices` | What there is to run on, and what killed runs left to put back |
@@ -627,6 +628,7 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **Refs.** `rehearse tree` names each element with a ref, `e12`, for as long as that element is on screen. A step may use `{ ref: e12 }` as its selector. A ref whose element has gone fails with `stale_ref`, at once: read the tree again, as after a `launch`, which gives every element of the app a new name. A ref names one app's element, so a ref from `rehearse tree system` is used in a `system:` step.
 - **The tree, compact.** One line per element that says anything (words, an id, a value, an action), indented by depth: `e12 button "Pay" id=pay t=till.pay checked disabled focused`. `t=` appears when exactly one translation key gives those words. Wrappers that say nothing are left out; their children stay.
 - **What changed.** After a step, the answer lists the app's tree as it changed: `+` an element new, `-` one gone, `~` one changed, as it is now.
+- **File choosers (the web).** Nothing about an element says that tapping it opens a file chooser, so a session finds out: one that opens within 200 ms of a `tap` is held back, and the answer says so, with the step to take next (`instead` in its JSON: `chooseFile`, its file still to be named). That step gives the chooser its files without another tap, since what was tapped may be gone, as a menu's item is; the record then holds it in place of the tap, and in a flow it taps too. A file that can't be given leaves the chooser open for another. Any other step closes it first, and the page hears `cancel`, as when a person closes one.
 - **From what was done to a flow.** The session records each step that passed (a failed one is not recorded). Where a step used a ref, the record holds a selector written for that element at the moment the step was taken: its `id`, else its translation key, else its words, else its role and words, whichever matches that element alone in the tree; else the first that matches it, with an `index`. Text typed that equals what an earlier step captured (`read`, `run`) is written as that variable. `rehearse steps` gives the record as a flow, with the app, devices and setup the session was started from; an app that flow only names (`app: till`) is named here too.
 - **Pictures** come when asked for, and with a failure's bundle.
 - **The host.** `rehearse session start` starts this program again, detached, as the session's host, and returns once the apps have dialled in, or says why they didn't. The host writes `session.json` in its results folder (its id, its process, where it listens, its apps, its workspace's folder), and a line naming that folder in this user's index of sessions (`sessions/` beside the devices' records), so the workspace's `tree`, `do`, `session list` and `test` find it whatever `--output` it was started with; it serves one request per connection, and, when stopped or after 30 minutes with no request, stops the session and marks the file ended. It listens where only its user can connect: a named pipe that refuses remote clients and whose access list names only that user and the system, on Windows; elsewhere a Unix socket in a folder made for that user alone. Both are named by the session's id, 128 random bits, so nobody can guess the name and take it first.
@@ -637,7 +639,7 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 `rehearse studio` is a page in the browser for writing flows by hand. It is a client like the others: each click is a flow step sent to a session, and what it saves is a flow file.
 
 - **The screen**, live, with every element outlined from the tree, both of one moment. It is looked at again each second while nothing runs, and drawn again only when the tree changed; the device's own screens (`system`), which can take seconds to read, only when asked for.
-- **A click** on an element offers the steps that fit it, each with the selector a session's record would give it. The step is taken, and joins the flow if it passes; "only add" leaves it untaken. So a flow is written without touching YAML.
+- **A click** on an element offers the steps that fit it, each with the selector a session's record would give it. The step is taken, and joins the flow if it passes; "only add" leaves it untaken. A tap that opens a file chooser is no step yet: Studio asks which file, and the `chooseFile` step joins the flow in its place. So a flow is written without touching YAML.
 - **The flow**, as YAML, with completion from the steps there are and from what is on screen, and what is wrong with it as it is typed. Run one step on the screen as it is; run to here, or all, from a fresh start. These take the flow's `steps`, not its `teardown`. The text is the person's: a step is added after the last one, and nothing else in the file moves. A file that changed on the disk since it was opened is not saved over without asking.
 - **The steps, without YAML.** The flow's steps are a list beneath its text: one is dragged or moved to another place, duplicated, deleted, or changed in a form of its values, where a click on the screen points it at another element. A new step goes after the one chosen, else at the end. The text stays the person's: a step takes the comments over it along, and nothing else in the file changes. Steps that are about no element (a pause, a key, the network, waiting for words) are added from a menu.
 - **Record.** The screen is used as the app is, and what is done becomes steps at once: a click taps, a click on a field asks what to type, the wheel scrolls, Enter, Tab, Escape and Backspace are pressed, and a click with Alt checks that something is there.
@@ -646,6 +648,7 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **Sizes.** A web page (`driver: outside`) is shown as on a phone or a tablet by a `window:` step, so the flow replays in the size it was written in.
 - **Runs.** Flows, all or those chosen, run one after another as `rehearse test` runs them, as they are saved, after ending the session. They can be stopped, and their results are with the others. **Options** gives them `rehearse test`'s for one run: a video of each flow, retries, screenshots, tags to take or leave, a seed, and no `ai:` steps, variables (`--var`, as `name=value` lines: no secrets, which go under `secrets:`), the platform (`--platform`), and for each device name the flows and plans give, the attached device it is (`--device`), each over what the plan says; they are kept in the browser, and each Run button's title is the command line that does the same. Once a run is over, its report opens in the machine's browser, prints to `report.pdf`, or its folder opens, and `junit.xml` and `run.json` download.
 - **Guides.** **Make a guide** runs a plan, the flows picked or those in no plan as `rehearse guide` does, as Markdown, a web page, a PDF or a video, with all steps, cropping and a language to choose. The flow editor's **…**, after Save, does it for the open flow, and runs that flow as `rehearse test` does, with its report; both follow on the Runs page. The pages, the PDF and the MP4 it made open in the machine's own apps.
+- **How a video looks** is chosen on the **Guides** page, on a finished one, with no app run and no YAML to write. The guide plays there, and each change is seen on it at once: its style, colours, captions, frame, cards, size and pace, for this guide (written in its flow's `guide:`) or for every one (in the workspace's), and how the step on screen is shown (its `show:`: how close, words beside it, all else darkened, how long it holds). **Save and draw the video** writes them, with every other line and comment left as it was, and draws `guide.mp4` again as `rehearse guide --render` does; stopped midway, the video there was stays. The preview is silent: music and a voice are made with the video. Two things need the guide made again, as they are in its pictures: other words, and what is covered. For that, **Cover in guides**, on a step's form in the flow, takes a click on the live screen.
 - **Plans.** Each of the workspace's plans has a Run button, with how many flows it would run (its tags and its environment's applied) and the environment it names. It runs as `rehearse test --plan` does: in its environment, else the one chosen in the page. One that can't run (its flows match nothing, its environment isn't there) says why, and its button is off. The workspace's flows that no plan runs are beside them as **Not in a plan**, with a Run button of their own, so none is forgotten.
 - **The flows** are a tree in the sidebar, by the workspace's plans (each plan's flows, then those in no plan) or by folder, as chosen; the folders every flow shares are shown once. Finding a flow keeps only those whose path holds what is typed, with their folders open.
 - **Files.** A flow can be renamed, duplicated and deleted, each asked first; never over another file, and a delete only of the version the page read.
@@ -654,6 +657,7 @@ A session is a run stopped before its steps: the same core, the same pipeline, t
 - **Another flow opened** while the app runs goes on with that app when the two have the same apps, devices, setup, accounts, variables and ports: login flows that all use the workspace's `app: auth` share it. Where they differ, a line says so, with a button that starts the app again with the open flow's.
 - **A new flow** takes its apps, devices, setup and variables from the one that is open.
 - **Beside them:** the tree, the log, the variables (secrets masked), and the model.
+- **What moves** says something: on the screen, an outline glides to the element the running step is for and turns green or red with it, and a touch leaves a ripple; beside the steps a tick or a cross draws itself; the line under the header and Rehearse's mark show how far a run is and how it ended. An outline is shown only where the page can tell the element by itself: one match by `id`, `t`, `text`, `role` or `value`, with no pattern, variable or neighbour in the selector. No movement holds up a step, and all of them go for a person whose system asks for less motion, as Windows does over Remote Desktop.
 - **Past runs**, from their `run.json`: each step with its screen, log and tree, and the steps that pass only sometimes, which are those whose result went back and forth over the last 100 runs. One that began to fail, or was fixed, changed once and is not among them. A session's steps were taken by hand, so they count in neither. A run's videos play under its flows; its report, PDF and folder open as a run's just over does; and **Run again, same data** runs its plan or flows with its seed, so `random.*` makes the same values. Studio serves a run's pictures and videos to the page and the rest only as text: a report is opened in the machine's own browser, from its file, never as a page of Studio's, and only reports, guides, videos, PDFs and the run's data open from there.
 - **Settings:** the workspace's own file, `rehearse.yaml`, as YAML, beside a list of every setting with what it is for; a click adds one to start from. It is checked as it is typed, and one that can't be read is not saved. Studio goes by the file as it is on the disk, so an edit made in another editor counts too; the app that runs goes by the settings it was started with until it is started again.
 - **Environments:** where the workspace has any, a menu switches between them. The app starts again there if it was running, after a question when steps are; a flow not saved stays as it is. Where the environment's tags leave the open flow out, Run flow is off and says why, and single steps can still be clicked. Settings has a tab for each file, and adds an environment as a copy of the first.
@@ -699,7 +703,7 @@ A failed step, or a tool that could not do its work, answers with `isError`, so 
 | Step | Carried out by | Through |
 | --- | --- | --- |
 | `tap`, `doubleTap`, `longPress`, `swipe`, `scroll`, `setText`, `type`, `erase`, `key` | The app's driver | `settle`, `tree`, then `act` |
-| `chooseFile` | The browser's outside driver | `choose_files`: its own call, not one of the protocol's, since the files are this machine's |
+| `chooseFile` | The browser's outside driver; for a Flutter app on the web, the app's own driver taps and the browser's gives the files | `choose_files`; for another driver's tap `hold_chooser` around it, then `answer_chooser`: calls of its own, not the protocol's, since the files are this machine's |
 | `see`, `notSee` | The app's driver, the runner keeping time | `settle`, then `tree` after each `changed` |
 | `read` | The app's driver | `tree`: an element's value when it has one, else its label |
 | `screenshot` | The app's driver, or the outside driver | `screenshot` |
@@ -729,30 +733,163 @@ steps:
 
 - **Which steps.** Those with `say:`, and no others: setup, checks and waits stay out. `--all-steps` takes every step that touches an app, with words made from the step ("Tap **Sign in**.", in English).
 - **Words.** `say:` is Markdown, with `${…}` resolved and `${label}` standing for the touched element's words as the app showed them. Several languages: `say:` per language (`say: { en: Enter your PIN., de: Geben Sie Ihre PIN ein. }`), or a key from the app's translation files (`say: { t: guide.enterPin }`). A secret is masked in the words.
-- **Pictures.** Taken once the step has found its element and before it acts, so the picture shows what the reader is about to touch, ringed in red. A scroll rings the area it scrolls, when it names one, and never what it scrolls until, which is not there before it has scrolled. `--crop` cuts each to the area around the element. An element whose text holds a secret is covered. A screen the system keeps out of pictures (Android's lock screen) comes out black, and the guide says so under it.
+- **Pictures.** Taken once the step has found its element and before it acts, so the picture shows what the reader is about to touch, ringed in red; what is further down a web page is scrolled to first, as the tap would. A scroll rings the area it scrolls, when it names one, and never what it scrolls until, which is not there before it has scrolled. `--crop` cuts each to the area around the element. An element whose text holds a secret (its placeholder's too) is covered, and stays covered while it shows through the shade of a dialog over it. What is to be covered has to stand still for its picture: the picture is taken again until it does, for up to 3 seconds, and then the step has none, and the guide says why. `blur:` hides more (see below). A screen the system keeps out of pictures (Android's lock screen) comes out black, and the guide says so under it.
 - **Several people.** A step on another app says whose it is ("On **manager**:"); `system:` steps are pictured from the device.
 - **Languages and platforms.** `--locale de-DE` sets the app's own language on Android 13 and later (`cmd locale set-app-locales`, put back at the end) and on iOS (for that start alone); on a desktop, `${rehearse.locale}` is there for the app's `args:`. With no `--locale`, the guide is in the language the app reports. `--platform` and the rest are `rehearse test`'s. With `t:` selectors and `say: { t: … }`, one flow makes the guide in every language the app has.
-- **What it writes.** `guides/<flow>/<locale>/index.md` (`--guides` names another folder) and its pictures, `01.png` on, in order; files an earlier, longer guide left there go, so a guide checked into a docs folder changes only where the screens did. `--format html` writes one page per flow; `--format pdf` writes it and prints it to `index.pdf` beside it, in Chrome or Edge, a step and its picture kept on one page. A guide run is a run: results go to `rehearse-results/`, a flow that fails writes no guide, and the exit code is `rehearse test`'s.
+- **What it writes.** `guides/<flow>/<locale>/index.md` (`--guides` names another folder) and its pictures, `01.png` on, in order; files an earlier, longer guide left there go, so a guide checked into a docs folder changes only where the screens did. `--format html` writes one page per flow; `--format pdf` writes it and prints it to `index.pdf` beside it, in Chrome or Edge, a step and its picture kept on one page. A guide run is a run: results go to `rehearse-results/`, a flow that fails writes no guide, and the exit code is `rehearse test`'s, or 3 when a guide could not be written.
 
 ### Guides as Video
 
 `rehearse guide --format video` writes the same guide as an animation: an MP4 to share, and a page that plays it with controls. It is composed from the guide run, not recorded from the screen, so it is clean (no loading, no stutter), the same on every platform, and the same video for the same screens.
 
-- **What it shows.** A title card, then each step: the screen in a frame, the camera easing towards the element, a pointer gliding to it, a press and a ripple, the element outlined with a soft glow, the step's words in a caption card (with what it types, typed out; a secret as dots), then the screen after the step fading in; then an end card. A guide run for video keeps each step's screen as it is (the animation marks the element), and takes another once the step has acted.
-- **What it writes.** Beside the pictures, `guide.html` (the page: it plays in a browser, with play, pause, step by step and a scrubber, and keys), `storyboard.json` (every scene and its timing), and `guide.mp4` (H.264, at the look's size, 30 frames a second).
-- **How the MP4 is made.** Inside Rehearse, with nothing to install: the page draws itself as a function of time, and each frame is drawn and taken in this machine's Chrome or Edge (headless, several pages at once), then encoded with OpenH264 and written into the MP4. With no Chrome or Edge, the page is still written, and the run says so. The page is also a HyperFrames composition, for anyone who wants that tool's other formats. H.264 is a patented format: Cisco pays its licence only for its own builds of OpenH264, so Rehearse's own copy matters to a company that sells or widely redistributes Rehearse; for internal use it doesn't.
-- **How it looks.** Chosen in a flow's `guide:`, else the workspace's `guide:`:
+- **What it shows.** A title card, then each step: the screen in a frame, the camera going from one element to the next, a pointer, a press and a ripple, the element outlined, the step's words in a caption (with what it types, typed out; a secret as dots), then the screen after the step; then an end card. A guide run for video keeps each step's screen as it is (the animation marks the element), sharper than the app shows it where its driver can (Flutter and the web: about 2560 pixels on the long side, or 3840 for a video of `size: 2160p`), and takes another once the step has acted.
+- **How long.** Each movement takes the same fraction of a second whatever the words; what grows is the time to read a caption, type, or say a line. `pace:` sets the seconds of every step, `hold:` how long the screen after one stays.
+- **What it writes.** Beside the pictures: `guide.mp4` (H.264, at the look's size), its steps the chapters a player lists; `guide.html`, the page it is drawn from, which plays in a browser with controls and keys; `guide.vtt`, its subtitles; `chapters.txt`, the same chapters a line each (`0:14 Tap Sign in.`), to paste under a shared video (YouTube makes chapters of them when there are three or more, none shorter than 10 seconds); `guide.m4a`, when it has a sound; and `storyboard.json`, every scene and its timing.
+- **How the MP4 is made.** Inside Rehearse, with nothing to install: the page draws itself as a function of time, and each frame is drawn and taken in this machine's Chrome or Edge (headless, several pages at once), then encoded with OpenH264 and written into the MP4. The same browser mixes and encodes its sound, as AAC; one that has no AAC encoder (as on Linux) gives Opus, which some players don't play, and the run says so. With no Chrome or Edge, the page is still written, and the run says so. The page is also a HyperFrames composition, for anyone who wants that tool's other formats. H.264 is a patented format: Cisco pays its licence only for its own builds of OpenH264, so Rehearse's own copy matters to a company that sells or widely redistributes Rehearse; for internal use it doesn't.
+- **What a larger size costs.** `2160p` takes three to four times as long to draw as `1080p`, and its file is two to three times as large: a guide of eight steps, 32 seconds long, took 165 seconds and 20 MB in place of 57 seconds and 8 MB on a 16-core desktop. `fps: 60` draws twice the frames. Try a look at `1080p`, and choose the size last. A guide made before keeps its pictures: run `rehearse guide` again, rather than `--render`, for ones as fine as 4K shows.
 
-  | Key | Values | Default |
-  | --- | --- | --- |
-  | `frame` | `phone`, `browser`, `window`, `none`, `auto` | `auto`: a phone for a tall screen, a browser window otherwise |
-  | `pointer` | `finger`, `cursor`, `none`, `auto` | `auto`: a finger on a tall screen |
-  | `theme`, `accent` | `light` or `dark`; a colour such as `#4f46e5` | `light`, indigo |
-  | `font` | a font family | the system's |
-  | `size` | `1080p`, `720p`, `square`, `vertical` | `1080p` |
-  | `pace` | seconds a step holds | by its words and what it types |
-  | `titleCard`, `logo` | `true` or `false`; a picture from the workspace's folder | a title card, no logo |
+**How it looks.** Chosen in a flow's `guide:`, else the workspace's `guide:`, key by key:
 
+| Key | Values | Default |
+| --- | --- | --- |
+| `style` | `guide` (calm: for showing how), `promo` (lively: for showing off), or a folder of the workspace (a style of your own, below) | `guide` |
+| `theme`, `accent` | `light` or `dark`; a colour such as `#4f46e5` | the style's |
+| `background` | a colour (`"#101426"`), or a picture in the workspace | the style's |
+| `font` | a font family | the system's |
+| `captions` | where the words are: `bottom`, `top`, `side`, `none`, `auto`; or a map, to say how they are set too (below) | `auto`: beside a phone, else below |
+| `frame` | `phone`, `browser`, `window`, `none`, `auto` | `auto`: a phone for a tall screen, a browser window otherwise |
+| `pointer` | `finger`, `cursor`, `none`, `auto` | `auto`: a finger on a tall screen |
+| `size`, `fps` | `1080p`, `720p`, `1440p`, `2160p` (4K), `square`, `vertical`; `30` or `60` | `1080p`, `30` |
+| `pace` | seconds a step holds | by its words and what it types |
+| `titleCard`, `logo` | `true` or `false`; a picture from the workspace's folder | a title card, no logo |
+| `endCard`, `done` | `true` or `false`; its words, or words per language | an end card; "Done" in English, a tick alone in any other language |
+| `music` | `{ file: audio/bed.mp3, volume: 0.25 }`, or `false` | none |
+| `voice` | who speaks (below): `{ provider: system }`, `{ provider: elevenlabs, voice: <its id> }`; or `false` | none |
+| `speak` | what is heard over the title card: words, `false`, or a recording of your own (below) | the title and the intro, with a `voice` |
+
+**Captions.** `captions: top` moves the words. A map says how they are set, and what it leaves out stays as it was, so a flow that moves its captions keeps the workspace's design:
+
+```yaml
+guide:
+  captions:
+    style: bar      # bar, title, lower or card
+    at: bottom      # bottom, top, side, none or auto
+    size: 1.2       # 0.6 to 1.6; 1 is the design's own
+    count: false    # the step's number, "4 / 8"
+```
+
+| `style` | Is |
+| --- | --- |
+| `bar` | white words on a dark bar, as films have: read over any background. The `guide` look's own |
+| `title` | larger words with no box, what is pressed drawn as a button |
+| `lower` | larger words to the left, under the app's edge, the button's name underlined |
+| `card` | a light card (dark in a dark theme), what is pressed drawn as a button in the `accent` |
+
+With no `style`, the `promo` look has large words of its own, without the number. Words too long for their room are set smaller, so none is cut off.
+
+**How one step is shown.** `show:` beside the step's verb:
+
+```yaml
+- tap: { id: pay }
+  say: "Tap **${label}**."
+  show:
+    zoom: 2                      # how close: 1 to 3, or false for the whole screen
+    hold: 2s                     # how long the screen after it stays
+    callout: Takes card or cash  # beside the element: words, or words per language
+    dim: true                    # all but the element darkened
+    blur: [{ id: customerName }] # not to be read in its pictures
+    speak: Now take the payment. # what the voice says in place of `say:`; false for nothing; or a recording (below)
+```
+
+A callout goes to the side of its element (above, below, left or right) where it hides the least text of the app's, and never over the caption.
+
+`blur:` is for Markdown and HTML guides too: the elements are painted over in the picture itself, with a pattern that holds nothing of what was there. A blurred element's words are in none of the guide's own either: `${label}` and the words made for a step say what it is ("Tap **the button**."), and what is typed in it is dots. One that matches nothing fails the step, so a renamed element doesn't show what was hidden; where the step is `optional`, its words go in without the picture. `guide: { blur: […] }` hides them on every screen, and the run warns when one was never found.
+
+**A voice.** `voice:` has the guide's words spoken: its title and intro, then a line a step, each step lasting as long as its line.
+
+| `provider` | Speaks | Sends the words to |
+| --- | --- | --- |
+| `elevenlabs` (the default) | with a voice of [ElevenLabs](https://elevenlabs.io), by its id | ElevenLabs |
+| `google` | with a voice of [Google Cloud's text to speech](https://cloud.google.com/text-to-speech), by its whole name | Google |
+| `system` | with a voice this machine has: Windows' own, macOS' `say`, or `espeak-ng` on Linux | nobody |
+| `openai` | with a server of your own that speaks OpenAI's speech API (`POST /v1/audio/speech`), such as Kokoro-FastAPI, LocalAI or Speaches | that server, at `url` |
+
+```yaml
+guide:
+  voice:
+    provider: elevenlabs
+    voice: JBFqnCBsd6RMkjVDRZzb      # or one per language: { en: …, de: … }
+    model: eleven_multilingual_v2    # the default
+    settings: { stability: 0.5, similarity: 0.75, style: 0, speed: 1 }   # each optional
+```
+
+```yaml
+guide: { voice: { provider: system } }                      # the machine's voice for the guide's language
+guide: { voice: { provider: system, voice: { en: Hazel, de: Hedda }, settings: { speed: 1.1 } } }
+guide: { voice: { provider: openai, url: "http://localhost:8880/v1", model: kokoro, voice: af_heart } }
+guide: { voice: { provider: google, voice: { en: en-GB-Neural2-A, de: de-DE-Neural2-F }, settings: { speed: 1.1, pitch: -2 } } }
+```
+
+- **The machine's own voice** is a plain one, and free. With no `voice:` it is the first the machine has for the guide's language; a name or a language it has none for fails the video, and the run says which it has. Its lines are kept too, so a guide made on Windows is drawn again on Linux with the same voice.
+- **Google's** voices are named with their language first (`de-DE-Neural2-F`), which is the one they speak. Those of a model are not (`Kore`): `model:` names it, and they speak the guide's language. `speed` is 0.5 to 2 and `pitch` -20 to 20 semitones; not every voice takes both, and Google says so when one does not. `url: https://eu-texttospeech.googleapis.com` keeps the words in the EU's region.
+- **OpenAI itself** shuts its speech models down on 6 January 2027, and what it names in their place is not on this API: so `openai` has no address of its own, and `url:`, `model:` and `voice:` are the server's.
+- **The key** is read from `ELEVENLABS_API_KEY`, from `GOOGLE_API_KEY` (a key of a project with the Text-to-Speech API turned on), or from `OPENAI_API_KEY` for a server that is not on this machine (or the variable `keyEnv:` names), in the environment or in `.env` beside `rehearse.yaml`. It is in no result, event or storyboard. A key that is missing is said before the flows run.
+- **What is sent** is the words to speak, without their Markdown and without a masked secret, and nothing else of the guide: no picture, no flow. Only with `voice:`, and `--no-voice` leaves it out. The run says how many characters it sent, and to whom, which is what ElevenLabs counts credit by.
+- **Each line is made once**, and paid for once. It is kept in `guides/.voice/`, by its words, provider, voice, model and settings. With that folder checked in, CI needs no key until a line changes.
+- **A voice that fails** (a wrong key, no credit) is said with the service's own words, the run fails, and there is no MP4, rather than one that is silent.
+
+**Your own recordings.** `speak:` with a `file:` plays a recording, on a step or over the title card. The step lasts as long as it does, and nothing is sent anywhere:
+
+```yaml
+guide:
+  speak: { file: audio/hello.m4a, words: Here is how you take a payment. }
+steps:
+  - tap: { id: pay }
+    say: "Tap **${label}**."
+    show:
+      speak:
+        file: audio/pay.m4a        # or one per language: { en: audio/en/pay.m4a, de: … }
+        words: Now take the payment.   # what it says, where that is not the step's `say:`
+```
+
+- **The files** are MP3, M4A, WAV, OGG or FLAC, named from the workspace's folder. One that is not there is said before the flows run. In a language that has none, the voice says the words if there is a `voice:`, and the run says so either way.
+- **The subtitles** are `words:`, else the step's own.
+- **With a `voice:`** the recordings play where there are some, and the voice says the rest. `--no-voice` leaves out the voice alone.
+- **When a step's words change** and its recording is the same file as before, the run says so, with both. What each was recorded for is kept in `guides/.voice/recorded.json`: check it in, so the next person is told too. Commas and capitals don't count.
+
+**Drawing it again.** `rehearse guide --render guides/sign-in` draws a finished video guide again from its `storyboard.json`, with no app: the look, music, voice and each step's `show:` as the YAML has them now, and the recordings' files as they are now; the steps, words, pictures and what is blurred as they were when the flow ran. A step's `show:` stays as it was too where the flow has another step in its place by now, for one inside another step or a steps file, and for words only the run knew (a variable's, the app's own, a masked secret's). It takes a folder of guides too, `--style promo` to try another look without changing the YAML, and `--no-voice`.
+
+**A style of your own** is a folder in the workspace, `style: styles/acme`, with a `style.css` that comes after the `guide` style's. It is copied beside the guide, with the fonts and pictures it names. Most of a design is in the variables on `#stage`, some of which set how things move:
+
+```css
+/* styles/acme/style.css */
+@font-face { font-family: Acme; src: url(acme.woff2); }
+#stage {
+  --accent: #ff5a1f; --bg: #1c1410; --ink: #fff4ec; --muted: #cbb4a6; --card: #2b1f18;
+  --font: Acme, sans-serif;
+  --theme: dark; --zoom: 2.4; --spring: .8; --screens: push; --words-in: words;
+}
+#caption { border-radius: 0; }
+```
+
+| Variable | Is | `guide`, `promo` |
+| --- | --- | --- |
+| `--accent`, `--on-accent` | the highlight's colour, and words on it (`accent:` in the YAML wins) | |
+| `--bg`, `--card`, `--edge`, `--ink`, `--muted` | behind it all, a caption's card, thin lines, words, quieter words | |
+| `--font` | the words' font family | |
+| `--theme` | `light` or `dark`, when the YAML chooses none | `light`, `dark` |
+| `--move` | seconds the camera takes | `.72`, `.68` |
+| `--zoom` | the closest it goes by itself, 1 to 3 | `2`, `2.4` |
+| `--spring` | how far a movement overshoots: 0 glides, 1.2 bounces | `0`, `.75` |
+| `--tilt`, `--float` | degrees the device leans, seen whole; degrees it drifts | `0`, `9` and `.7` |
+| `--screens` | how a new screen comes in: `fade`, `push` or `zoom` | `fade`, `push` |
+| `--words-in` | how a caption does: `rise`, or `words`, one by one | `rise`, `words` |
+| `--captions` | how its words are set, when the YAML doesn't say: `bar`, `title`, `lower`, `card`, or `own`, for a style that sets them itself | `bar`, `own` |
+| `--room` | the caption's share of the height, above or below | `.2`, `.2` |
+
+The parts are `#backdrop`, `#device`, `#chrome`, `#screen`, `#glow`, `#ripple`, `#pointer`, `#callout`, `#title`, `#caption`, `#end` and `#progress`; the engine places them and sets their opacity and transform, and a style may do as it likes with the rest. `--u` is a hundredth of the video's shorter side, so one style fits every size. Nothing moves by a CSS animation or transition, since each frame is drawn on its own: what moves by itself is written with `--t`, the video's seconds, or `--s`, the step's (`rotate: calc(var(--t) * 4deg)`).
+
+A `page.html` in the folder replaces the page altogether. In it `__STORYBOARD__` stands for the storyboard's JSON, `__STYLE__` for the styles, `__ENGINE__` for the script that draws the parts above, `__TITLE__` and `__LANG__` for the guide's. A page that draws itself sets `window.__seek = (seconds) => …`, which draws that moment and nothing left over from another, and `window.__ready`, a promise kept once its pictures are loaded. `storyboard.json` is versioned (`rehearse-storyboard/1`): fields may be added. On Studio's Guides page a page that draws itself is shown as it opens in a browser, and choosing a step doesn't move it.
   The camera never enlarges a picture past its own pixels, so text stays sharp.
 
 ## Results
@@ -818,6 +955,8 @@ An agent that also has a shell is as trusted as that shell: these rules are for 
 
 The page shows text from the app: all of it as text, with a content security policy that lets in its own script file and nothing else, and nothing from outside. It reads and writes only `.yaml` files inside the workspace's folder, and the workspace's own file, and reads the files of past runs, links followed in both.
 
+A guide being given its look is a page with a script of its own, and, in a style of one's own, whatever its maker wrote there. So Studio shows it in a frame that has no origin, which can neither read Studio's page nor ask its server for anything: its policy lets it load its own files and no others, and the two pages tell each other nothing but which moment is shown. A frame can't send a token, so its address has a key instead (random, made for the run). That key opens only the files of the one guide being looked at, for reading, and only at this address; it is not the token, and opens nothing else.
+
 **What an app shows never becomes code in a flow.** A flow runs `${…}` as JavaScript and reads `/…/` as a pattern, so a selector written for an element never holds words that contain either: it names the element by its role and place instead.
 
 **A model that takes steps by itself** (Studio's agent) reads what the app shows, so the core holds it to what hands and eyes could do on the screen: `tap`, `setText`, `see`, `read`, `scroll` and the like, and `system:` holding one of them. No `run`, `http`, `script`, `eval`, `flow`, no link, no change to the device, no wait over a minute; in `${…}` only a variable's name; and a `read` only into a variable of its own. No option lifts this. It can still press anything the app has: use a test account, on a test system.
@@ -856,12 +995,13 @@ examples/                     # a shop (till and server) and a team (two apps an
 docs/
 xtask/                        # cargo xtask check, deps, driver
 .github/workflows/ci.yml      # what a change must pass, on Linux, Windows and an Android emulator
+.github/workflows/voice.yml   # each OS's own voice, for a change to rehearse-voice
 deny.toml                     # which licences and sources dependencies may have
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) lists the crates, what each may depend on, and how to add a step, a platform, a driver, a client or a report.
 
 - **Tests.** The core is tested against a fake driver and a fake device, with no app. The protocol's messages are shared vectors that the Rust crates and the Dart driver both run. The driver's parts (its reading of the tree, its input, the protocol, the offline gates) have unit tests under `flutter test`; the driver as a whole is tested by running Rehearse's flows against a real build of its example app (`packages/flutter_driver/example`), on this desktop and, with one attached, an Android device, since `flutter test`'s fake clock and mocked HTTP can't hold the driver's socket. `cargo xtask driver` does both. `cargo xtask examples` builds the two example products (`examples/`) and runs their flows, the till on this desktop and the team apps on an attached Android device. Sessions and the MCP server are tested the same two ways: against the fakes, through a real pipe and a scripted MCP client; and against the example app, from a shell and over MCP.
-- **CI.** Every pull request runs `cargo xtask check` on Linux and Windows; `cargo deny` for known faults and licences that don't sit with AGPL-3.0 and MPL-2.0; the driver and the example's flows on both (Linux under `xvfb`); and the Android flows on an emulator. CI has no Mac: `cargo xtask check` and `cargo xtask driver` are run on one by hand, for macOS and iOS. Actions are pinned to a commit. Flows from a fork's pull request run with no secrets, as any code from a fork must.
+- **CI.** Every pull request runs `cargo xtask check` on Linux and Windows; `cargo deny` for known faults and licences that don't sit with AGPL-3.0 and MPL-2.0; the driver and the example's flows on both (Linux under `xvfb`); and the Android flows on an emulator. A change to `rehearse-voice` has Linux, Windows and macOS each say a line, in a workflow of its own; that is all CI does on a Mac: `cargo xtask check` and `cargo xtask driver` are run on one by hand, for macOS and iOS. Actions are pinned to a commit. Flows from a fork's pull request run with no secrets, as any code from a fork must.
 - **Releases.** A tag `vX.Y.Z` builds the Windows and Linux binaries on GitHub into a draft release, and publishes the driver on pub.dev. `scripts/release-macos.sh`, on a Mac, builds the macOS binaries, signs them with a Developer ID certificate, has Apple notarize them, adds them and publishes the release; if Apple refuses one, nothing is added. The certificate and the login for notarizing stay in that Mac's keychain, and CI has neither.
 - **Versions.** The driver and the binary release together, and `hello` refuses a protocol version the runner doesn't speak, naming both.

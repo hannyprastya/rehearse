@@ -5,7 +5,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { CheckCircle2, FileCode2, ListOrdered, PanelBottomClose, Plus, Square, X, XCircle } from "lucide-react";
+import { FileCode2, ListOrdered, PanelBottomClose, Plus, Square, X } from "lucide-react";
 import { scalar } from "../flow/yaml";
 import { cn } from "../lib/utils";
 import type { Studio } from "../useStudio";
@@ -14,6 +14,7 @@ import { StepList } from "./StepList";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardHeader, CardTitle } from "./ui/card";
+import { Mark } from "./ui/mark";
 import { YamlEditor, type StepGutterItem } from "./YamlEditor";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
@@ -167,7 +168,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
       {!studio.runInProgress && studio.lastRun && (
         <div
           className={cn(
-            "flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-xs",
+            "enter-strip flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-xs",
             studio.lastRun.status === "passed" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
             studio.lastRun.status === "failed" && "bg-rose-500/10 text-rose-700 dark:text-rose-300",
             studio.lastRun.status === "stopped" && "bg-muted/60 text-muted-foreground",
@@ -175,9 +176,9 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
         >
           <span className="flex min-w-0 items-center gap-1.5">
             {studio.lastRun.status === "passed" ? (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <Mark status="passed" />
             ) : studio.lastRun.status === "failed" ? (
-              <XCircle className="h-3.5 w-3.5 shrink-0" />
+              <Mark status="failed" />
             ) : (
               <Square className="h-3 w-3 shrink-0" />
             )}
@@ -231,7 +232,7 @@ export function FlowEditor({ studio, dark, onCollapse }: Props) {
       )}
 
       {problems.length > 0 && (
-        <div className="max-h-20 shrink-0 overflow-y-auto border-t border-border bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+        <div className="enter-strip max-h-20 shrink-0 overflow-y-auto border-t border-border bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
           {problems.map((p, i) => (
             <div key={i}>
               {p.line !== null && `Line ${p.line}: `}
