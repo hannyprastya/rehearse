@@ -278,6 +278,11 @@ impl AndroidDevice {
         lock(&self.people).pin = Some(pin.to_string());
     }
 
+    /// Whether the flow gave the device a PIN.
+    pub(crate) fn has_a_pin(&self) -> bool {
+        lock(&self.people).pin.is_some()
+    }
+
     /// Whether this is the PIN the flow gave the device, which opens its lock.
     pub(crate) fn is_the_flows(&self, pin: &str) -> bool {
         lock(&self.people).pin.as_deref() == Some(pin)
@@ -318,7 +323,7 @@ impl AndroidDevice {
     /// that they are locked, not even `dumpsys trust`: taken for unlocked, they would be behind their PIN
     /// pad for the steps to come. So where one is sure to come, it is waited for as long as it may take.
     async fn lock_screen_within(&self, user: u32) -> Result<Duration, DeviceError> {
-        let has_a_lock = lock(&self.people).pin.is_some() && self.everyone().await?.contains(&user);
+        let has_a_lock = self.has_a_pin() && self.everyone().await?.contains(&user);
         Ok(if has_a_lock { LOCKED_SCREEN } else { LOCK_SCREEN })
     }
 

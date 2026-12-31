@@ -866,6 +866,38 @@ fn an_agent_over_mcp_explores_the_real_app_and_its_flow_replays() {
     assert!(status.success(), "the server ends when its input does");
 }
 
+/// The PIN is set and the screen open, and it locks again before the app starts: a phone left alone while
+/// the flow's `setup:` ran, or a person's lock screen that comes up long after they do.
+#[test]
+#[ignore = "needs the example's APK and an Android device or emulator: cargo xtask driver"]
+fn android_a_screen_that_locks_before_the_app_starts_is_opened_with_the_flows_pin() {
+    let _device = device();
+    let apk = example().join("build/app/outputs/flutter-apk/app-release.apk");
+    assert!(apk.is_file(), "{} is not built: run `cargo xtask driver` with a device attached", apk.display());
+    let adb = rehearse_platform_android::Adb::find().expect("adb");
+    let dir = tempfile::tempdir().unwrap();
+    // JSON is YAML too.
+    let flow = serde_json::json!({
+        "name": "locked",
+        "devices": { "phone": { "pin": "2580" } },
+        "app": {
+            "android": { "apk": apk, "package": "dev.rehearse.rehearse_example" },
+            "device": "phone",
+            "driver": "outside",
+        },
+        "setup": [{ "run": [adb.program(), "shell", "input keyevent KEYCODE_SLEEP"] }],
+        "steps": [{ "see": { "id": "pin" } }],
+    });
+    std::fs::write(dir.path().join("rehearse.yaml"), "name: locked\nflows: [flows/*.yaml]\n").unwrap();
+    std::fs::create_dir(dir.path().join("flows")).unwrap();
+    std::fs::write(dir.path().join("flows/locked.yaml"), flow.to_string()).unwrap();
+    let out = dir.path().join("out");
+    let o = rehearse(dir.path(), &["test", "--platform", "android", "--output", out.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    // The lock the run set is taken off again.
+    assert!(on_device("locksettings verify").contains("verified successfully"));
+}
+
 #[test]
 #[ignore = "needs the example's APK and two Android devices or emulators: cargo xtask driver"]
 fn android_two_people_on_two_phones() {
