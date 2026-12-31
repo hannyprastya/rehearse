@@ -69,22 +69,24 @@ impl Music {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VoiceSpec {
-    /// `elevenlabs` (the default); `system`: a voice this machine has; or `openai`: a server that speaks
-    /// OpenAI's speech API, at `url`.
+    /// `elevenlabs` (the default); `google`: Google Cloud's text to speech; `system`: a voice this machine
+    /// has; or `openai`: a server that speaks OpenAI's speech API, at `url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    /// The voice's name, or its id at ElevenLabs, or one per language: `{ en: …, de: … }`. The machine
-    /// has one of its own for a language when none is named.
+    /// The voice's name (Google's whole: `de-DE-Neural2-F`), or its id at ElevenLabs, or one per language:
+    /// `{ en: …, de: … }`. The machine has one of its own for a language when none is named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<Words>,
-    /// `eleven_multilingual_v2` when none, at ElevenLabs; a server's must be named.
+    /// `eleven_multilingual_v2` when none, at ElevenLabs; a server's must be named; at Google only for the
+    /// voices of a model, whose names have no language (`Kore`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The environment variable the key is read from: `ELEVENLABS_API_KEY` or `OPENAI_API_KEY` when
-    /// none. A server on this machine needs no key.
+    /// The environment variable the key is read from: `ELEVENLABS_API_KEY`, `GOOGLE_API_KEY` or
+    /// `OPENAI_API_KEY` when none. A server on this machine needs no key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_env: Option<String>,
-    /// The API's address. For ElevenLabs, one of its regions: `https://api.elevenlabs.io` when none; for
+    /// The API's address. For ElevenLabs and Google, one of their regions: `https://api.elevenlabs.io` and
+    /// `https://texttospeech.googleapis.com` when none; for
     /// `openai`, what the server's paths start from, `/v1` included: `http://localhost:8880/v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -92,7 +94,8 @@ pub struct VoiceSpec {
     pub settings: Option<VoiceSettings>,
 }
 
-/// How the voice speaks: with none, as is its own. All but `speed` are ElevenLabs' alone.
+/// How the voice speaks: with none, as is its own. `pitch` is Google's alone, and all the others but
+/// `speed` are ElevenLabs'.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VoiceSettings {
@@ -108,17 +111,34 @@ pub struct VoiceSettings {
     /// 1 is the voice's own: 0.7 to 1.2 at ElevenLabs, 0.5 to 2 for the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
+    /// In semitones, -20 to 20; 0 is the voice's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
 }
 
 impl VoiceSpec {
-    pub const PROVIDERS: &'static [&'static str] = &["elevenlabs", "openai", "system"];
-    pub const MODEL: &'static str = "eleven_multilingual_v2";
-    pub const KEY_ENV: &'static str = "ELEVENLABS_API_KEY";
-    pub const URL: &'static str = "https://api.elevenlabs.io";
+    pub const PROVIDERS: &'static [&'static str] = &["elevenlabs", "google", "openai", "system"];
+    const KEY_ENV: &'static str = "ELEVENLABS_API_KEY";
 
     /// One of [`Self::PROVIDERS`].
     pub fn provider(&self) -> &str {
         self.provider.as_deref().unwrap_or("elevenlabs")
+    }
+
+    /// The API's address: the one given, or the service's own.
+    pub fn address(&self) -> &str {
+        let own = if self.provider() == "google" {
+            "https://texttospeech.googleapis.com"
+        } else {
+            "https://api.elevenlabs.io"
+        };
+        self.url.as_deref().unwrap_or(own)
+    }
+
+    /// The model asked for; empty where a voice's name says it.
+    pub fn model(&self) -> &str {
+        let usual = if self.provider() == "elevenlabs" { "eleven_multilingual_v2" } else { "" };
+        self.model.as_deref().unwrap_or(usual)
     }
 
     /// The environment variable the key is read from; none where no key is asked for.
@@ -128,6 +148,7 @@ impl VoiceSpec {
             // With http:// it is on this machine: `check` lets no other through.
             "openai" if self.url.as_ref().is_some_and(|u| u.starts_with("http://")) => None,
             "openai" => Some("OPENAI_API_KEY"),
+            "google" => Some("GOOGLE_API_KEY"),
             _ => Some(Self::KEY_ENV),
         };
         self.key_env.as_deref().or(usual)
@@ -149,6 +170,15 @@ impl VoiceSpec {
             let id = |v: &&str| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
             if names.is_empty() || !names.iter().all(id) {
                 return Err("guide: `voice: { voice: … }` is the voice's id, as ElevenLabs gives it".into());
+            }
+        }
+        // Its language is read from it, where no model is named.
+        if provider == "google" {
+            let whole = |v: &&str| self.model.is_some() || v.splitn(3, '-').filter(|p| !p.is_empty()).count() == 3;
+            if names.is_empty() || !names.iter().all(whole) {
+                return Err("guide: `voice: { voice: … }` is the voice's whole name, as Google gives it: \
+                            `de-DE-Neural2-F`"
+                    .into());
             }
         }
         // A dash first would be an option of the program that speaks.
@@ -181,7 +211,11 @@ impl VoiceSpec {
         let s = self.settings.clone().unwrap_or_default();
         let theirs = [("stability", s.stability), ("similarity", s.similarity), ("style", s.style)];
         if let Some((key, _)) = theirs.iter().find(|(_, v)| v.is_some() && provider != "elevenlabs") {
-            return Err(format!("guide: the voice's `{key}` is ElevenLabs' alone: `{provider}` has `speed`"));
+            let has = if provider == "google" { "`speed` and `pitch`" } else { "`speed`" };
+            return Err(format!("guide: the voice's `{key}` is ElevenLabs' alone: `{provider}` has {has}"));
+        }
+        if s.pitch.is_some() && provider != "google" {
+            return Err(format!("guide: the voice's `pitch` is Google's alone: `{provider}` has none"));
         }
         let (slowest, fastest) = if provider == "elevenlabs" { (0.7, 1.2) } else { (0.5, 2.0) };
         for (key, v, least, most) in [
@@ -189,6 +223,7 @@ impl VoiceSpec {
             ("similarity", s.similarity, 0.0, 1.0),
             ("style", s.style, 0.0, 1.0),
             ("speed", s.speed, slowest, fastest),
+            ("pitch", s.pitch, -20.0, 20.0),
         ] {
             if v.is_some_and(|v| !(least..=most).contains(&v)) {
                 return Err(format!("guide: the voice's `{key}` is {least} to {most}"));

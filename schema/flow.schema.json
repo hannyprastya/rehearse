@@ -517,25 +517,32 @@
               ],
               "properties": {
                 "keyEnv": {
-                  "description": "The environment variable the key is read from: ELEVENLABS_API_KEY or OPENAI_API_KEY when none",
+                  "description": "The environment variable the key is read from: ELEVENLABS_API_KEY, GOOGLE_API_KEY or OPENAI_API_KEY when none",
                   "type": "string"
                 },
                 "model": {
-                  "description": "eleven_multilingual_v2 when none, at ElevenLabs",
+                  "description": "eleven_multilingual_v2 when none, at ElevenLabs; at Google only for the voices of a model",
                   "type": "string"
                 },
                 "provider": {
-                  "description": "elevenlabs when none; system: a voice this machine has, nothing sent; openai: a server that speaks OpenAI's speech API, at url",
+                  "description": "elevenlabs when none; google: Google Cloud's text to speech; system: a voice this machine has, nothing sent; openai: a server that speaks OpenAI's speech API, at url",
                   "enum": [
                     "elevenlabs",
+                    "google",
                     "openai",
                     "system"
                   ]
                 },
                 "settings": {
                   "additionalProperties": false,
-                  "description": "All but speed are ElevenLabs' alone",
+                  "description": "All but speed and pitch are ElevenLabs' alone",
                   "properties": {
+                    "pitch": {
+                      "description": "In semitones, Google's voices alone; 0 is the voice's own",
+                      "maximum": 20,
+                      "minimum": -20,
+                      "type": "number"
+                    },
                     "similarity": {
                       "description": "How close to the voice it was made from",
                       "maximum": 1,
@@ -564,13 +571,13 @@
                   "type": "object"
                 },
                 "url": {
-                  "description": "The API's address: one of ElevenLabs' regions, or a server's, /v1 included",
+                  "description": "The API's address: one of ElevenLabs' or Google's regions, or a server's, /v1 included",
                   "type": "string"
                 },
                 "voice": {
                   "oneOf": [
                     {
-                      "description": "The voice's name, or its id at ElevenLabs; the machine's own for the language when none",
+                      "description": "The voice's name (Google's whole: de-DE-Neural2-F), or its id at ElevenLabs; the machine's own for the language when none",
                       "type": "string"
                     },
                     {

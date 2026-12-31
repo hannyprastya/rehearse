@@ -424,15 +424,16 @@ async fn recorded(
 /// The voice a look asks for, in the guide's language.
 fn voice(spec: &VoiceSpec, locale: &str, looks: &Looks) -> rehearse_voice::Voice {
     let service = Service {
-        url: spec.url.clone().unwrap_or_else(|| VoiceSpec::URL.into()),
+        url: spec.address().into(),
         key: spec.key_var().and_then(|name| looks.keys.get(name)).cloned(),
         key_from: spec.key_var().unwrap_or_default().into(),
-        model: spec.model.clone().unwrap_or_else(|| VoiceSpec::MODEL.into()),
+        model: spec.model().into(),
     };
     rehearse_voice::Voice {
         from: match spec.provider() {
             "system" => Provider::System,
             "openai" => Provider::OpenAi(service),
+            "google" => Provider::Google(service),
             _ => Provider::ElevenLabs(service),
         },
         voice: spec.voice.as_ref().map(|v| v.in_language(locale)).unwrap_or_default().into(),
@@ -442,6 +443,7 @@ fn voice(spec: &VoiceSpec, locale: &str, looks: &Looks) -> rehearse_voice::Voice
             similarity_boost: s.similarity,
             style: s.style,
             speed: s.speed,
+            pitch: s.pitch,
         }),
         wait: Duration::from_secs(1),
     }

@@ -683,22 +683,23 @@ fn voice() -> Value {
             "stability": share("0 (varied) to 1 (even)"),
             "similarity": share("How close to the voice it was made from"),
             "style": share("How much of the voice's own style"),
-            "speed": { "type": "number", "minimum": 0.5, "maximum": 2, "description": "1 is the voice's own; 0.7 to 1.2 at ElevenLabs" }
+            "speed": { "type": "number", "minimum": 0.5, "maximum": 2, "description": "1 is the voice's own; 0.7 to 1.2 at ElevenLabs" },
+            "pitch": { "type": "number", "minimum": -20, "maximum": 20, "description": "In semitones, Google's voices alone; 0 is the voice's own" }
         },
         "additionalProperties": false,
-        "description": "All but speed are ElevenLabs' alone"
+        "description": "All but speed and pitch are ElevenLabs' alone"
     });
     json!({ "oneOf": [{ "const": false }, {
         "type": "object",
         "properties": {
-            "provider": { "enum": crate::VoiceSpec::PROVIDERS, "description": "elevenlabs when none; system: a voice this machine has, nothing sent; openai: a server that speaks OpenAI's speech API, at url" },
+            "provider": { "enum": crate::VoiceSpec::PROVIDERS, "description": "elevenlabs when none; google: Google Cloud's text to speech; system: a voice this machine has, nothing sent; openai: a server that speaks OpenAI's speech API, at url" },
             "voice": { "oneOf": [
-                text("The voice's name, or its id at ElevenLabs; the machine's own for the language when none"),
+                text("The voice's name (Google's whole: de-DE-Neural2-F), or its id at ElevenLabs; the machine's own for the language when none"),
                 { "type": "object", "additionalProperties": { "type": "string" }, "description": "A voice per language: { en: …, de: … }" }
             ] },
-            "model": text("eleven_multilingual_v2 when none, at ElevenLabs"),
-            "keyEnv": text("The environment variable the key is read from: ELEVENLABS_API_KEY or OPENAI_API_KEY when none"),
-            "url": text("The API's address: one of ElevenLabs' regions, or a server's, /v1 included"),
+            "model": text("eleven_multilingual_v2 when none, at ElevenLabs; at Google only for the voices of a model"),
+            "keyEnv": text("The environment variable the key is read from: ELEVENLABS_API_KEY, GOOGLE_API_KEY or OPENAI_API_KEY when none"),
+            "url": text("The API's address: one of ElevenLabs' or Google's regions, or a server's, /v1 included"),
             "settings": settings
         },
         "anyOf": [

@@ -810,6 +810,7 @@ A callout goes to the side of its element (above, below, left or right) where it
 | `provider` | Speaks | Sends the words to |
 | --- | --- | --- |
 | `elevenlabs` (the default) | with a voice of [ElevenLabs](https://elevenlabs.io), by its id | ElevenLabs |
+| `google` | with a voice of [Google Cloud's text to speech](https://cloud.google.com/text-to-speech), by its whole name | Google |
 | `system` | with a voice this machine has: Windows' own, macOS' `say`, or `espeak-ng` on Linux | nobody |
 | `openai` | with a server of your own that speaks OpenAI's speech API (`POST /v1/audio/speech`), such as Kokoro-FastAPI, LocalAI or Speaches | that server, at `url` |
 
@@ -826,11 +827,13 @@ guide:
 guide: { voice: { provider: system } }                      # the machine's voice for the guide's language
 guide: { voice: { provider: system, voice: { en: Hazel, de: Hedda }, settings: { speed: 1.1 } } }
 guide: { voice: { provider: openai, url: "http://localhost:8880/v1", model: kokoro, voice: af_heart } }
+guide: { voice: { provider: google, voice: { en: en-GB-Neural2-A, de: de-DE-Neural2-F }, settings: { speed: 1.1, pitch: -2 } } }
 ```
 
 - **The machine's own voice** is a plain one, and free. With no `voice:` it is the first the machine has for the guide's language; a name or a language it has none for fails the video, and the run says which it has. Its lines are kept too, so a guide made on Windows is drawn again on Linux with the same voice.
+- **Google's** voices are named with their language first (`de-DE-Neural2-F`), which is the one they speak. Those of a model are not (`Kore`): `model:` names it, and they speak the guide's language. `speed` is 0.5 to 2 and `pitch` -20 to 20 semitones; not every voice takes both, and Google says so when one does not. `url: https://eu-texttospeech.googleapis.com` keeps the words in the EU's region.
 - **OpenAI itself** shuts its speech models down on 6 January 2027, and what it names in their place is not on this API: so `openai` has no address of its own, and `url:`, `model:` and `voice:` are the server's.
-- **The key** is read from `ELEVENLABS_API_KEY`, or `OPENAI_API_KEY` for a server that is not on this machine (or the variable `keyEnv:` names), in the environment or in `.env` beside `rehearse.yaml`. It is in no result, event or storyboard. A key that is missing is said before the flows run.
+- **The key** is read from `ELEVENLABS_API_KEY`, from `GOOGLE_API_KEY` (a key of a project with the Text-to-Speech API turned on), or from `OPENAI_API_KEY` for a server that is not on this machine (or the variable `keyEnv:` names), in the environment or in `.env` beside `rehearse.yaml`. It is in no result, event or storyboard. A key that is missing is said before the flows run.
 - **What is sent** is the words to speak, without their Markdown and without a masked secret, and nothing else of the guide: no picture, no flow. Only with `voice:`, and `--no-voice` leaves it out. The run says how many characters it sent, and to whom, which is what ElevenLabs counts credit by.
 - **Each line is made once**, and paid for once. It is kept in `guides/.voice/`, by its words, provider, voice, model and settings. With that folder checked in, CI needs no key until a line changes.
 - **A voice that fails** (a wrong key, no credit) is said with the service's own words, the run fails, and there is no MP4, rather than one that is silent.
