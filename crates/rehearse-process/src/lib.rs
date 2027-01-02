@@ -10,6 +10,7 @@
 mod detached;
 mod devtools;
 mod pipe;
+mod profile;
 mod theme;
 mod window;
 
@@ -24,6 +25,7 @@ pub use detached::{keep_standard_handles, spawn_detached};
 pub use devtools::{Devtools, DevtoolsEvent, spawn_browser};
 #[cfg(windows)]
 pub use pipe::{current_user_sid, pipe_trustees, private_pipe};
+pub use profile::Profile;
 pub use theme::{apps_theme, set_apps_theme};
 pub use window::{
     Shot, Window, bring_to_front, capture_screen, capture_window, foreground_window, resize_window, see_real_pixels,
