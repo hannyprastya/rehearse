@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Released together with Rehearse 1.2.1. Nothing else changes in the driver: an app built with 1.2.0
+  works as before.
+
 ## 1.2.0
 
 - The driver takes finer pictures than the screen's own when Rehearse asks for them, as it does for
