@@ -18,7 +18,7 @@ use openh264::encoder::{
     BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, QpRange, RateControlMode, VuiConfig,
 };
 use openh264::formats::YUVBuffer;
-use rehearse_process::Devtools;
+use rehearse_process::{Devtools, Profile};
 use serde_json::{Value, json};
 
 mod chapters;
@@ -347,17 +347,12 @@ where
     F: FnOnce(Arc<Devtools>) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    let profile = std::env::temp_dir().join(format!(
-        "rehearse-render-{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
-    ));
-    std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
-    let profile = Passing(profile);
+    let profile = Profile::new("render").map_err(|e| format!("preparing the browser's profile: {e}"))?;
     let mut command = tokio::process::Command::new(browser);
     command
         .args([
             "--headless=new".to_string(),
-            format!("--user-data-dir={}", profile.0.display()),
+            format!("--user-data-dir={}", profile.path().display()),
             format!("--window-size={},{}", r.width, r.height),
             "--force-device-scale-factor=1".into(),
             "--hide-scrollbars".into(),
@@ -370,7 +365,7 @@ where
             "--disable-backgrounding-occluded-windows".into(),
             // Many pages asking at once is no flood, and none of them sleeps in the background.
             "--disable-ipc-flooding-protection".into(),
-            "--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion,BackForwardCache".into(),
+            "--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion,BackForwardCache,OptimizationHints".into(),
             "about:blank".into(),
         ])
         .stdin(std::process::Stdio::null())
@@ -382,12 +377,7 @@ where
     let result = work(Arc::new(devtools)).await;
     let _ = child.kill().await;
     let _ = child.wait().await;
-    for _ in 0..10 {
-        if std::fs::remove_dir_all(&profile.0).is_ok() || !profile.0.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    profile.remove().await;
     result
 }
 

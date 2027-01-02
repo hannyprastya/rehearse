@@ -50,8 +50,10 @@ async fn a_page_drawn_by_time_becomes_an_mp4() {
 
 /// Where a browser keeps its things while it draws.
 fn profiles() -> Vec<PathBuf> {
-    let all = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.path());
-    all.filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("rehearse-render-")).collect()
+    // Not there before the first.
+    let all = std::fs::read_dir(rehearse_process::state_dir().with_file_name("browsers"));
+    let all = all.into_iter().flatten().flatten().map(|e| e.path());
+    all.filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("render-")).collect()
 }
 
 #[tokio::test]

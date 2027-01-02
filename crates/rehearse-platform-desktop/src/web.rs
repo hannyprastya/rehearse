@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use rehearse_flow::AppSpec;
 use rehearse_ports::{Device, DeviceError, DeviceStep, Launch, Running};
+use rehearse_process::Profile;
 use rehearse_protocol::launch;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -100,27 +101,6 @@ impl Web {
     /// The browsers of pages with a driver inside that still run, newest last.
     fn insides(&self) -> Vec<(Option<u32>, Arc<Inside>)> {
         crate::lock(&self.inside).iter().filter_map(|(pid, i)| Some((*pid, i.upgrade()?))).collect()
-    }
-
-    /// The profile an app's browser keeps: a new one each launch, so a flow
-    /// starts as a first visit; one that lasts for `keepState`. Under this user's own state
-    /// folder, in a folder only they may open: in the machine's shared temporary folder another
-    /// user could make the folder first, and so own the profile a browser is then started with.
-    fn profile(&self, name: &str, keep: bool) -> PathBuf {
-        let root = rehearse_process::state_dir().with_file_name("browsers");
-        let mut made = std::fs::DirBuilder::new();
-        made.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
-        // A folder that can't be made is told of when the profile is prepared in it.
-        let _ = made.create(&root);
-        // An app's name is a flow's to choose: as one part of a path, it names nothing above this folder.
-        let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
-        if keep {
-            return root.join(format!("kept-{name}"));
-        }
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        root.join(format!("{name}-{stamp}"))
     }
 }
 
@@ -288,8 +268,9 @@ async fn serve(root: PathBuf) -> std::io::Result<(u16, tokio::task::JoinHandle<(
 struct WebRunning {
     browser: DesktopRunning,
     server: Option<tokio::task::JoinHandle<()>>,
-    /// A profile made for this launch alone, removed when it stops.
-    profile: Option<PathBuf>,
+    /// A profile made for this launch alone, removed when it stops. It stands after `browser`, so that
+    /// when this is dropped the browser ends first.
+    profile: Mutex<Option<Profile>>,
     /// The browser's outside driver, for an app with `driver: outside`.
     driver: Option<Arc<dyn rehearse_ports::Driver>>,
     /// The page that opened the app, with the run's token in it: removed when it stops, kept profile or not.
@@ -316,14 +297,9 @@ impl Running for WebRunning {
         if let Some(p) = &self.opening {
             let _ = std::fs::remove_file(p);
         }
-        if let Some(p) = &self.profile {
-            // The browser may hold its files a moment after it ends.
-            for _ in 0..10 {
-                if std::fs::remove_dir_all(p).is_ok() || !p.exists() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            }
+        let profile = crate::lock(&self.profile).take();
+        if let Some(p) = profile {
+            p.remove().await;
         }
         r
     }
@@ -426,8 +402,14 @@ impl Device for Web {
         let outside = app.driver == rehearse_flow::AppDriver::Outside;
         // A page with no driver inside reads none of the run's settings: its own address, as it is.
         let page = if outside { base.clone() } else { page_address(&base, l) };
-        let profile = self.profile(&l.name, app.keep_state);
-        grant(&profile, &origin_of(&base)).map_err(|e| DeviceError(format!("preparing the browser's profile: {e}")))?;
+        let preparing = |e: std::io::Error| DeviceError(format!("preparing the browser's profile: {e}"));
+        // A new one each launch, so a flow starts as a first visit; one that lasts for `keepState`.
+        let passing = if app.keep_state { None } else { Some(Profile::new(&l.name).map_err(preparing)?) };
+        let profile = match &passing {
+            Some(p) => p.path().to_path_buf(),
+            None => Profile::kept(&l.name).map_err(preparing)?,
+        };
+        grant(&profile, &origin_of(&base)).map_err(preparing)?;
         // The settings reach the browser in a file only this user can read, never in its arguments.
         let target = if outside {
             page
@@ -440,7 +422,8 @@ impl Device for Web {
             "--no-first-run".into(),
             "--no-default-browser-check".into(),
             "--disable-extensions".into(),
-            "--disable-features=Translate,PasswordManagerOnboarding".into(),
+            // OptimizationHints: some seconds in, the browser fetches 45 MB of models for itself into each new profile.
+            "--disable-features=Translate,PasswordManagerOnboarding,OptimizationHints".into(),
             "--window-size=1280,900".into(),
             // A window behind another still draws, and its timers still run: else a
             // Flutter frame waiting on the browser never comes, and nothing settles.
@@ -475,7 +458,7 @@ impl Device for Web {
         let mut running = WebRunning {
             browser,
             server,
-            profile: (!app.keep_state).then_some(profile.clone()),
+            profile: Mutex::new(passing),
             driver: None,
             opening: (!outside).then(|| profile.join(OPENING)),
             inside,
